@@ -307,7 +307,10 @@ fn rollout_message(row: &Value, payload: &Value) -> Option<(Role, u8, String)> {
             Some((
                 role,
                 3,
-                content_text(&item["content"], &["text", "input_text", "output_text"])?,
+                content_text(
+                    &item["content"],
+                    &["text", "Text", "input_text", "output_text"],
+                )?,
             ))
         }
         ("event_msg", "user_message") => {
