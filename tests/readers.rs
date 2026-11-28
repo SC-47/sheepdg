@@ -189,3 +189,21 @@ fn codex_reads_structured_assistant_text_without_a_duplicate_response_row() {
     let rows = read_codex(root.path()).unwrap();
     assert_eq!(rows[0].preview[0].text, "Structured reply");
 }
+
+#[test]
+fn claude_skips_local_commands_and_removes_reminders_from_preview() {
+    let root = tempdir_in(".").unwrap();
+    write(
+        root.path(),
+        "projects/-work/a.jsonl",
+        r#"
+{"type":"user","cwd":"/work","entrypoint":"cli","message":{"content":"<local-command-caveat>automatic note</local-command-caveat>"}}
+{"type":"user","message":{"content":"<command-name>/help</command-name>\n<command-args></command-args>"}}
+{"type":"user","message":{"content":"<system-reminder>context</system-reminder>\n actual prompt \n<system-reminder>more context</system-reminder>"}}
+"#,
+    );
+    let row = read_claude(root.path()).unwrap().pop().unwrap();
+    assert_eq!(row.first_message.as_deref(), Some("actual prompt"));
+    assert_eq!(row.preview.len(), 1);
+    assert_eq!(row.preview[0].text, "actual prompt");
+}

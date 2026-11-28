@@ -120,7 +120,12 @@ fn read_session(path: &Path, history: &BTreeMap<String, History>) -> Result<Opti
                 } else {
                     Role::Assistant
                 };
-                if let Some(text) = content_text(&row["message"]["content"], &["text"]) {
+                let content = content_text(&row["message"]["content"], &["text"]);
+                let content = match role {
+                    Role::User => content.as_deref().and_then(user_text).map(str::to_owned),
+                    Role::Assistant => content,
+                };
+                if let Some(text) = content {
                     if role == Role::User {
                         first_message.get_or_insert_with(|| text.clone());
                     }
@@ -167,4 +172,32 @@ fn read_session(path: &Path, history: &BTreeMap<String, History>) -> Result<Opti
         interactive: interactive || (!known_entrypoint && history.is_some()),
         preview: preview.into(),
     }))
+}
+
+fn user_text(mut content: &str) -> Option<&str> {
+    const REMINDER_START: &str = "<system-reminder>";
+    const REMINDER_END: &str = "</system-reminder>";
+    content = content.trim();
+    while let Some((_, rest)) = content
+        .strip_prefix(REMINDER_START)
+        .and_then(|reminder| reminder.split_once(REMINDER_END))
+    {
+        content = rest.trim_start();
+    }
+    while let Some((rest, _)) = content
+        .strip_suffix(REMINDER_END)
+        .and_then(|reminder| reminder.rsplit_once(REMINDER_START))
+    {
+        content = rest.trim_end();
+    }
+    let local_output = [
+        "<local-command-caveat>",
+        "<local-command-stdout>",
+        "<local-command-stderr>",
+        "<command-name>",
+        "<command-message>",
+        "<command-args>",
+    ];
+    (!content.is_empty() && !local_output.iter().any(|tag| content.starts_with(tag)))
+        .then_some(content)
 }
