@@ -174,3 +174,18 @@ fn absent_agent_directories_are_empty() {
     assert!(read_claude(&absent).unwrap().is_empty());
     assert!(read_codex(&absent).unwrap().is_empty());
 }
+
+#[test]
+fn codex_reads_structured_assistant_text_without_a_duplicate_response_row() {
+    let root = tempdir_in(".").unwrap();
+    write(
+        root.path(),
+        "sessions/rollout.jsonl",
+        r#"
+{"type":"session_meta","payload":{"id":"cli","cwd":"/repo","source":"cli"}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","content":[{"type":"Text","text":"Structured reply"}]}}}
+"#,
+    );
+    let rows = read_codex(root.path()).unwrap();
+    assert_eq!(rows[0].preview[0].text, "Structured reply");
+}
