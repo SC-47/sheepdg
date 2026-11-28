@@ -14,3 +14,9 @@ mod store;
 
 pub use settings::{Config, Paths};
 pub use store::{State, Store};
+
+mod catalog;
+mod hc;
+
+pub use catalog::{Catalog, FolderGroup, ListedConversation};
+pub use hc::{HcClient, HcStatus, HcTerminal};
