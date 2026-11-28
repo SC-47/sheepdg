@@ -1,0 +1,170 @@
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context, Result};
+
+use crate::{
+    source::{content_text, entries, jsonl, push_recent, text, timestamp, Times},
+    Agent, Conversation, Message, Role,
+};
+
+#[derive(Default)]
+struct History {
+    folder: PathBuf,
+    first_prompt: Option<(i64, String)>,
+    times: Times,
+}
+
+pub fn read_claude(home: &Path) -> Result<Vec<Conversation>> {
+    let mut history = BTreeMap::<String, History>::new();
+    let history_path = home.join("history.jsonl");
+    jsonl(&history_path, |row| {
+        let (Some(id), Some(folder), Some(at)) = (
+            text(&row["sessionId"]),
+            text(&row["project"]),
+            row["timestamp"].as_i64(),
+        ) else {
+            return;
+        };
+        let session = history.entry(id.to_owned()).or_default();
+        if session.times.last.is_none_or(|last| at >= last) {
+            session.folder = folder.into();
+        }
+        session.times.record(at);
+        if let Some(prompt) = text(&row["display"]) {
+            if session
+                .first_prompt
+                .as_ref()
+                .is_none_or(|(first, _)| at < *first)
+            {
+                session.first_prompt = Some((at, prompt.to_owned()));
+            }
+        }
+    })
+    .with_context(|| format!("reading {}", history_path.display()))?;
+
+    let mut sessions = BTreeMap::<String, Conversation>::new();
+    for project in entries(&home.join("projects"))? {
+        if !project.file_type()?.is_dir() {
+            continue;
+        }
+        for file in entries(&project.path())? {
+            let path = file.path();
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "jsonl")
+                && file.file_type()?.is_file()
+            {
+                if let Some(session) = read_session(&path, &history)
+                    .with_context(|| format!("reading {}", path.display()))?
+                {
+                    let id = session.id.clone();
+                    if sessions
+                        .get(&id)
+                        .is_none_or(|old| session.updated_at_ms > old.updated_at_ms)
+                    {
+                        sessions.insert(id, session);
+                    }
+                }
+            }
+        }
+    }
+    Ok(sessions.into_values().collect())
+}
+
+fn read_session(path: &Path, history: &BTreeMap<String, History>) -> Result<Option<Conversation>> {
+    let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+        return Ok(None);
+    };
+    let mut folder = None;
+    let mut relocated = None;
+    let mut native_title = None;
+    let mut agent_title = None;
+    let mut first_message = None;
+    let mut preview = VecDeque::new();
+    let mut times = Times::default();
+    let mut known_entrypoint = false;
+    let mut interactive = false;
+    let mut has_rows = false;
+    jsonl(path, |row| {
+        if row["isSidechain"] == true || text(&row["sessionId"]).is_some_and(|id| id != stem) {
+            return;
+        }
+        has_rows = true;
+        if let Some(cwd) = text(&row["cwd"]) {
+            folder = Some(PathBuf::from(cwd));
+        }
+        if let Some(at) = timestamp(&row["timestamp"]) {
+            times.record(at);
+        }
+        match row["type"].as_str() {
+            Some("relocated") => relocated = text(&row["relocatedCwd"]).map(PathBuf::from),
+            Some("custom-title") => native_title = text(&row["customTitle"]).map(str::to_owned),
+            Some("ai-title") => agent_title = text(&row["aiTitle"]).map(str::to_owned),
+            Some("user" | "assistant") => {
+                if let Some(entrypoint) = text(&row["entrypoint"]) {
+                    known_entrypoint = true;
+                    interactive |= entrypoint == "cli";
+                }
+                if row["isMeta"] == true
+                    || row["isCompactSummary"] == true
+                    || row["promptSource"] == "system"
+                    || row["isApiErrorMessage"] == true
+                {
+                    return;
+                }
+                let role = if row["type"] == "user" {
+                    Role::User
+                } else {
+                    Role::Assistant
+                };
+                if let Some(text) = content_text(&row["message"]["content"], &["text"]) {
+                    if role == Role::User {
+                        first_message.get_or_insert_with(|| text.clone());
+                    }
+                    push_recent(&mut preview, Message { role, text });
+                }
+            }
+            _ => {}
+        }
+    })?;
+    if !has_rows {
+        return Ok(None);
+    }
+
+    let history = history.get(stem);
+    let Some(folder) = relocated
+        .or(folder)
+        .or_else(|| history.map(|row| row.folder.clone()))
+    else {
+        // Escaped project directory names cannot be reversed unambiguously.
+        return Ok(None);
+    };
+    let history_first = history.and_then(|row| row.times.first);
+    let history_last = history.and_then(|row| row.times.last);
+    let created_at_ms = times.first.or(history_first).unwrap_or_default();
+    Ok(Some(Conversation {
+        agent: Agent::Claude,
+        id: stem.to_owned(),
+        folder,
+        native_title,
+        agent_title,
+        first_message: first_message.or_else(|| {
+            history?
+                .first_prompt
+                .as_ref()
+                .map(|(_, prompt)| prompt.clone())
+        }),
+        created_at_ms,
+        updated_at_ms: times
+            .last
+            .into_iter()
+            .chain(history_last)
+            .max()
+            .unwrap_or(created_at_ms),
+        interactive: interactive || (!known_entrypoint && history.is_some()),
+        preview: preview.into(),
+    }))
+}
