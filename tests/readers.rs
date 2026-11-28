@@ -207,3 +207,37 @@ fn claude_skips_local_commands_and_removes_reminders_from_preview() {
     assert_eq!(row.preview.len(), 1);
     assert_eq!(row.preview[0].text, "actual prompt");
 }
+
+#[test]
+fn codex_uses_the_newest_state_file_and_sees_committed_wal_rows() {
+    use std::fs::{File, FileTimes};
+    use std::time::{Duration, SystemTime};
+
+    let root = tempdir_in(".").unwrap();
+    let older = root.path().join("state_4.sqlite");
+    let stale = Connection::open(&older).unwrap();
+    stale
+        .execute_batch(
+            "CREATE TABLE threads(id TEXT, cwd TEXT);
+        INSERT INTO threads VALUES('stale', '/older');",
+        )
+        .unwrap();
+    drop(stale);
+    let mtime = SystemTime::now() - Duration::from_secs(3600);
+    File::open(older)
+        .unwrap()
+        .set_times(FileTimes::new().set_modified(mtime))
+        .unwrap();
+    let fresh = Connection::open(root.path().join("state_5.sqlite")).unwrap();
+    fresh
+        .execute_batch(
+            "PRAGMA journal_mode = WAL;
+        PRAGMA wal_autocheckpoint = 0;
+        CREATE TABLE threads(id TEXT, cwd TEXT);
+        INSERT INTO threads VALUES('fresh', '/newer');",
+        )
+        .unwrap();
+    let rows = read_codex(root.path()).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, "fresh");
+}
