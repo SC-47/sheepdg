@@ -1,0 +1,137 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, File, OpenOptions},
+    io::{BufReader, ErrorKind, Write},
+    path::PathBuf,
+};
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use tempfile::NamedTempFile;
+
+use crate::{Agent, Paths, SessionKey};
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+pub struct State {
+    renames: BTreeMap<Agent, BTreeMap<String, String>>,
+    pub pinned_folders: BTreeSet<PathBuf>,
+    pub hidden_folders: BTreeSet<PathBuf>,
+    pub recent_folders: Vec<PathBuf>,
+    trash: BTreeMap<Agent, BTreeMap<String, i64>>,
+}
+
+impl State {
+    pub fn rename_for(&self, key: &SessionKey) -> Option<&str> {
+        self.renames
+            .get(&key.agent)?
+            .get(&key.id)
+            .map(String::as_str)
+    }
+
+    pub fn rename(&mut self, key: &SessionKey, title: Option<&str>) {
+        if let Some(title) = title.filter(|title| !title.trim().is_empty()) {
+            self.renames
+                .entry(key.agent)
+                .or_default()
+                .insert(key.id.clone(), title.to_owned());
+        } else if let Some(renames) = self.renames.get_mut(&key.agent) {
+            renames.remove(&key.id);
+        }
+    }
+
+    pub fn remember_folder(&mut self, folder: PathBuf) {
+        self.recent_folders.retain(|recent| recent != &folder);
+        self.recent_folders.insert(0, folder);
+    }
+
+    /// A Unix timestamp in milliseconds.
+    pub fn deleted_at(&self, key: &SessionKey) -> Option<i64> {
+        self.trash.get(&key.agent)?.get(&key.id).copied()
+    }
+
+    pub fn trashed_sessions(&self) -> impl Iterator<Item = (SessionKey, i64)> + '_ {
+        self.trash.iter().flat_map(|(&agent, rows)| {
+            rows.iter().map(move |(id, &deleted_at)| {
+                (
+                    SessionKey {
+                        agent,
+                        id: id.clone(),
+                    },
+                    deleted_at,
+                )
+            })
+        })
+    }
+
+    pub fn trash(&mut self, key: &SessionKey, deleted_at_ms: i64) {
+        self.trash
+            .entry(key.agent)
+            .or_default()
+            .entry(key.id.clone())
+            .or_insert(deleted_at_ms);
+    }
+
+    pub fn restore(&mut self, key: &SessionKey) {
+        if let Some(trash) = self.trash.get_mut(&key.agent) {
+            trash.remove(&key.id);
+        }
+    }
+}
+
+pub struct Store {
+    dir: PathBuf,
+    default_pin: PathBuf,
+}
+
+impl Store {
+    pub fn new(paths: &Paths) -> Self {
+        Self {
+            dir: paths.data_dir.clone(),
+            default_pin: paths.chat_folder(),
+        }
+    }
+
+    pub fn load(&self) -> Result<State> {
+        let path = self.dir.join("state.json");
+        let file = match File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Ok(State {
+                    pinned_folders: BTreeSet::from([self.default_pin.clone()]),
+                    ..State::default()
+                });
+            }
+            Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+        };
+        serde_json::from_reader(BufReader::new(file))
+            .with_context(|| format!("parsing {}", path.display()))
+    }
+
+    /// Serialize read-modify-write operations across processes.
+    pub fn update<T>(&self, change: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
+        fs::create_dir_all(&self.dir)
+            .with_context(|| format!("creating {}", self.dir.display()))?;
+        let lock = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.dir.join("state.lock"))
+            .context("opening sheepdg state lock")?;
+        lock.lock().context("locking sheepdg state")?;
+        let mut state = self.load()?;
+        let result = change(&mut state)?;
+        self.write(&state).context("saving sheepdg state")?;
+        Ok(result)
+    }
+
+    fn write(&self, state: &State) -> Result<()> {
+        let mut file = NamedTempFile::new_in(&self.dir)?;
+        serde_json::to_writer_pretty(&mut file, state)?;
+        writeln!(file)?;
+        file.as_file().sync_all()?;
+        file.persist(self.dir.join("state.json"))?;
+        File::open(&self.dir)?.sync_all()?;
+        Ok(())
+    }
+}
