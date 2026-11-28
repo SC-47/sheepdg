@@ -1,0 +1,75 @@
+# sheepdg 設計
+
+sheepdg 是 herdr 的牧羊犬：一個在 herdr-core（`hc`）裡常駐的終端機小工具，
+用來管理 Claude Code 和 Codex 的對話，取代 Claude 和 ChatGPT 的桌面 app。
+這份文件是已和使用者確認的設計，實作要照它做；有衝突或做不到的地方先回報，不要自己改設計。
+
+## 基本
+
+- Rust + ratatui，單一執行檔。Repo：`~/Repositories/sheepdg`（之後推到私人 GitHub repo）。
+- 常駐在 hc 裡，hc 終端機名字叫 `sheepdg`。電腦用 Super+Shift+A 打開（已開就聚焦）；手機 Herdr app 的清單也看得到它。
+- 介面文字一律繁體中文。
+- 手機不能按 Ctrl：Enter 跳出數字選單（1、2、3… 選動作）；電腦另外保留單鍵快捷鍵。不可有只能靠 Ctrl 才能做的事。
+
+## 資料來源（只讀，不改 agent 的紀錄，刪除除外）
+
+- Claude Code：`$CLAUDE_CONFIG_DIR`（預設 `~/.claude`）。對話在 `projects/<路徑非英數字元換成 ->/<uuid>.jsonl`，輸入歷史在 `history.jsonl`（有 `project`、`sessionId`）。resume：在該資料夾執行 `claude --resume <uuid>`。
+- Codex：`$CODEX_HOME`（預設 `~/.codex`）。threads 在最新的 `state_*.sqlite`（有 `cwd` 等欄位），另有 `sessions/`、`archived_sessions/`、`session_index.jsonl`、`history.jsonl`。resume：`codex resume <id>`。刪除：`codex delete --force <id>`。
+- 實際欄位名稱和格式要先讀本機真實檔案確認（只讀）。測試用的假資料要自己合成，不可把真實對話內容複製進 repo。
+- 無痕資料夾 `~/Projects/chat/incognito` 的對話不列入歷史，該資料夾也不出現在清單。
+
+## 清單
+
+- 先依資料夾分組，再列對話。Claude 和 Codex 混在同一清單，每筆標明來源。
+- 正在跑的對話（hc 裡有活著的終端機）標 ●，排最上面。
+- 每個資料夾顯示最近 5 筆，其餘收在「更多…」。
+- 已關掉的對話也列出，選了就 resume。
+- 預設只列在終端機互動聊過的對話（排除 `claude -p`、`codex exec` 這類非互動的），一個按鍵切換成顯示全部。
+- 標題來源依序：使用者改的名字 → agent 產生的標題 → 第一句使用者訊息。
+- 旁邊預覽最後幾則訊息。
+- 搜尋預設只搜標題和資料夾，一個按鍵切換成全文搜尋。
+
+## 資料夾
+
+- 釘選 + 自動記住最近用過的。預設釘選 `~/Projects/chat`。
+- 資料夾可以從清單隱藏（取消隱藏要有辦法做）。
+- 在資料夾開新對話可選：Claude、Codex、無痕 Claude（`claude-incognito`）、無痕 Codex（`codex-incognito`）、bash。
+  無痕兩個不管選哪個資料夾，腳本都固定在 `~/Projects/chat/incognito` 跑。
+
+## 操作
+
+- 選正在跑的對話 → attach 到它的 hc 終端機；選已關的 → 開新 hc 終端機 resume。
+- sheepdg 開的 hc 終端機要加 label（例如 `sheepdg=1`、agent、session id），用來對應對話。
+- 改名存在 sheepdg 自己的檔案，不改 agent 的紀錄。
+- 只有刪除，沒有封存。刪除前要確認。刪除先進垃圾桶（sheepdg 自己記錄，對話從清單消失但檔案還在），可從垃圾桶救回；30 天後才真正刪掉 agent 的紀錄。
+
+## 自動清理（`sheepdg cleanup` 子指令，systemd 使用者計時器每小時跑）
+
+- 閒置超過 24 小時的對話終端機自動關掉（`hc kill`，對話紀錄保留，之後可 resume）。
+- 垃圾桶超過 30 天的對話真正刪除。
+- Codex 超過 30 天的舊對話刪除。Claude 靠它自己預設的 30 天（`cleanupPeriodDays`），sheepdg 不處理。
+- 提供 `--dry-run`，列出會做什麼但不動手。
+
+## 存放位置
+
+- 資料（改名、釘選、隱藏、最近資料夾、垃圾桶）：`~/.local/share/sheepdg/`（遵守 `XDG_DATA_HOME`）。
+- 設定：`~/.config/sheepdg/config.toml`（遵守 `XDG_CONFIG_HOME`）。
+
+## hc 參考
+
+`hc run [--bg] [--cwd] [--name] [--label k=v] [--rm] [--keep] [--outlive-parent] <cmd>`、`hc ls [--all]`（JSON，欄位 `address`）、
+`hc get`、`hc attach [t]`（Ctrl+\ 離開）、`hc read`、`hc kill <t>`、`hc rm <t>`（kill/rm 一次一個）、`hc label`、
+`hc send`、`hc keys <t> <keys...>`、`hc wait`、`hc events`。環境變數 `HC_TERMINAL_ID` 是目前所在的 hc 終端機。
+
+## 測試
+
+- TDD：先寫會失敗的測試，再寫程式。一次一件事，Conventional Commits。
+- 單元測試涵蓋上面每一條規則。
+- 畫面測試：ratatui `TestBackend` 輸出純文字快照比對。
+- 整合測試：暫存資料夾假造 `~/.claude`、`~/.codex`；假的 `hc` 放進 PATH 記錄被呼叫的指令。測試絕不碰真實的家目錄資料。
+- 截圖：每個畫面情境寫一個 VHS 腳本，PNG 存到 `docs/screenshots/`，用假資料。
+
+## 文件
+
+- `README.md`（英文）和 `README.zh-TW.md`（繁中），內容一致，最上面互相連結；
+  包含簡介與截圖、安裝（編譯、快捷鍵、systemd 計時器）、使用（快捷鍵與手機數字選單）、設定與資料位置、刪除／垃圾桶／自動清理。
