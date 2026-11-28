@@ -1,0 +1,333 @@
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context, Result};
+use rusqlite::{Connection, OpenFlags};
+use serde_json::Value;
+
+use crate::{
+    source::{content_text, entries, jsonl, push_recent, text, timestamp, Times, PREVIEW_LIMIT},
+    Agent, Conversation, Message, Role,
+};
+
+#[derive(Default)]
+struct Thread {
+    folder: Option<PathBuf>,
+    source: Option<String>,
+    originator: Option<String>,
+    title: Option<String>,
+    name: Option<String>,
+    first_message: Option<String>,
+    created_at_ms: Option<i64>,
+    updated_at_ms: Option<i64>,
+    rollout_path: Option<PathBuf>,
+}
+
+struct IndexEntry {
+    title: Option<String>,
+    updated_at_ms: Option<i64>,
+}
+
+pub fn read_codex(home: &Path) -> Result<Vec<Conversation>> {
+    let mut threads = match newest_db(home)? {
+        Some(path) => read_threads(&path).with_context(|| format!("reading {}", path.display()))?,
+        None => BTreeMap::new(),
+    };
+    let mut index = BTreeMap::new();
+    let index_path = home.join("session_index.jsonl");
+    jsonl(&index_path, |row| {
+        if let Some(id) = text(&row["id"]) {
+            index.insert(
+                id.to_owned(),
+                IndexEntry {
+                    title: text(&row["thread_name"]).map(str::to_owned),
+                    updated_at_ms: timestamp(&row["updated_at"]),
+                },
+            );
+        }
+    })
+    .with_context(|| format!("reading {}", index_path.display()))?;
+
+    let mut files = BTreeSet::new();
+    rollout_files(&home.join("sessions"), &mut files)?;
+    rollout_files(&home.join("archived_sessions"), &mut files)?;
+    for thread in threads.values() {
+        if let Some(path) = &thread.rollout_path {
+            files.insert(home.join(path));
+        }
+    }
+
+    let mut rollouts = BTreeMap::<String, Rollout>::new();
+    for path in files {
+        let rollout = read_rollout(&path).with_context(|| format!("reading {}", path.display()))?;
+        if let Some(id) = rollout.id.clone() {
+            if rollouts
+                .get(&id)
+                .is_none_or(|old| rollout.times.last > old.times.last)
+            {
+                rollouts.insert(id, rollout);
+            }
+        }
+    }
+    for id in rollouts.keys() {
+        threads.entry(id.clone()).or_default();
+    }
+
+    Ok(threads
+        .into_iter()
+        .filter_map(|(id, thread)| {
+            let entry = index.remove(&id);
+            let rollout = rollouts.remove(&id).unwrap_or_default();
+            let folder = thread.folder.or(rollout.folder)?;
+            let first_message = thread.first_message.or(rollout.user.first);
+            let agent_title = thread
+                .name
+                .or_else(|| entry.as_ref().and_then(|row| row.title.clone()))
+                .or_else(|| {
+                    thread
+                        .title
+                        .filter(|title| Some(title) != first_message.as_ref())
+                });
+            let created_at_ms = thread
+                .created_at_ms
+                .or(rollout.times.first)
+                .unwrap_or_default();
+            let updated_at_ms = [
+                thread.updated_at_ms,
+                rollout.times.last,
+                entry.and_then(|row| row.updated_at_ms),
+            ]
+            .into_iter()
+            .flatten()
+            .max()
+            .unwrap_or(created_at_ms);
+            let source = thread.source.or(rollout.source);
+            let originator = thread.originator.or(rollout.originator);
+            let interactive = match source.as_deref() {
+                Some("cli") => originator.as_deref() != Some("codex_exec"),
+                None => originator.as_deref() == Some("codex_cli_rs"),
+                _ => false,
+            };
+            let mut preview: Vec<_> = rollout
+                .user
+                .recent
+                .into_iter()
+                .chain(rollout.assistant.recent)
+                .collect();
+            preview.sort_by_key(|(sequence, _)| *sequence);
+            let start = preview.len().saturating_sub(PREVIEW_LIMIT);
+            Some(Conversation {
+                agent: Agent::Codex,
+                id,
+                folder,
+                native_title: None,
+                agent_title,
+                first_message,
+                created_at_ms,
+                updated_at_ms,
+                interactive,
+                preview: preview
+                    .into_iter()
+                    .skip(start)
+                    .map(|(_, message)| message)
+                    .collect(),
+            })
+        })
+        .collect())
+}
+
+fn newest_db(home: &Path) -> Result<Option<PathBuf>> {
+    let mut newest = None;
+    for file in entries(home)? {
+        let path = file.path();
+        let Some(version) = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix("state_"))
+            .and_then(|name| name.strip_suffix(".sqlite"))
+            .and_then(|version| version.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        let metadata = file.metadata()?;
+        if metadata.is_file() {
+            let candidate = (metadata.modified()?, version, path);
+            if newest.as_ref().is_none_or(|old| candidate > *old) {
+                newest = Some(candidate);
+            }
+        }
+    }
+    Ok(newest.map(|(_, _, path)| path))
+}
+
+fn read_threads(path: &Path) -> Result<BTreeMap<String, Thread>> {
+    let database = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let columns: BTreeSet<String> = database
+        .prepare("PRAGMA table_info(threads)")?
+        .query_map([], |row| row.get(1))?
+        .collect::<rusqlite::Result<_>>()?;
+    let column = |name: &'static str| if columns.contains(name) { name } else { "NULL" };
+    let mut query = database.prepare(&format!(
+        "SELECT id, cwd, {}, {}, {}, {}, {}, {}, {}, {}, {}, {} FROM threads",
+        column("source"),
+        column("originator"),
+        column("title"),
+        column("name"),
+        column("first_user_message"),
+        column("created_at_ms"),
+        column("created_at"),
+        column("updated_at_ms"),
+        column("updated_at"),
+        column("rollout_path"),
+    ))?;
+    let rows = query.query_map([], |row| {
+        let nonempty = |index| -> rusqlite::Result<Option<String>> {
+            Ok(row
+                .get::<_, Option<String>>(index)?
+                .filter(|value| !value.trim().is_empty()))
+        };
+        let millis = |ms_index, seconds_index| -> rusqlite::Result<Option<i64>> {
+            let ms = row.get::<_, Option<i64>>(ms_index)?;
+            let seconds = row.get::<_, Option<i64>>(seconds_index)?;
+            Ok(ms.or_else(|| seconds.and_then(|value| value.checked_mul(1000))))
+        };
+        let source = nonempty(2)?.map(|value| value.trim_matches('"').to_owned());
+        Ok((
+            row.get(0)?,
+            Thread {
+                folder: nonempty(1)?.map(PathBuf::from),
+                source,
+                originator: nonempty(3)?,
+                title: nonempty(4)?,
+                name: nonempty(5)?,
+                first_message: nonempty(6)?,
+                created_at_ms: millis(7, 8)?,
+                updated_at_ms: millis(9, 10)?,
+                rollout_path: nonempty(11)?.map(PathBuf::from),
+            },
+        ))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn rollout_files(directory: &Path, files: &mut BTreeSet<PathBuf>) -> Result<()> {
+    for entry in entries(directory)? {
+        let kind = entry.file_type()?;
+        let path = entry.path();
+        if kind.is_dir() {
+            rollout_files(&path, files)?;
+        } else if kind.is_file()
+            && path
+                .extension()
+                .is_some_and(|extension| extension == "jsonl")
+        {
+            files.insert(path);
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct Rollout {
+    id: Option<String>,
+    folder: Option<PathBuf>,
+    source: Option<String>,
+    originator: Option<String>,
+    times: Times,
+    user: RoleMessages,
+    assistant: RoleMessages,
+}
+
+#[derive(Default)]
+struct RoleMessages {
+    priority: u8,
+    first: Option<String>,
+    recent: VecDeque<(usize, Message)>,
+}
+
+impl RoleMessages {
+    fn record(&mut self, priority: u8, sequence: usize, role: Role, text: String) {
+        if priority < self.priority {
+            return;
+        }
+        if priority > self.priority {
+            self.priority = priority;
+            self.first = None;
+            self.recent.clear();
+        }
+        if role == Role::User {
+            self.first.get_or_insert_with(|| text.clone());
+        }
+        push_recent(&mut self.recent, (sequence, Message { role, text }));
+    }
+}
+
+fn read_rollout(path: &Path) -> Result<Rollout> {
+    let mut rollout = Rollout::default();
+    let mut sequence = 0;
+    jsonl(path, |row| {
+        sequence += 1;
+        if let Some(at) = timestamp(&row["timestamp"]) {
+            rollout.times.record(at);
+        }
+        let payload = &row["payload"];
+        if row["type"] == "session_meta" {
+            rollout.id = text(&payload["id"]).map(str::to_owned);
+            rollout.folder = text(&payload["cwd"]).map(PathBuf::from);
+            rollout.source = text(&payload["source"]).map(str::to_owned);
+            rollout.originator = text(&payload["originator"]).map(str::to_owned);
+            if let Some(at) = timestamp(&payload["timestamp"]) {
+                rollout.times.record(at);
+            }
+        }
+        if let Some((role, priority, text)) = rollout_message(&row, payload) {
+            let messages = match role {
+                Role::User => &mut rollout.user,
+                Role::Assistant => &mut rollout.assistant,
+            };
+            messages.record(priority, sequence, role, text);
+        }
+    })?;
+    Ok(rollout)
+}
+
+fn rollout_message(row: &Value, payload: &Value) -> Option<(Role, u8, String)> {
+    // Prefer user-facing events over model input, which can contain injected context
+    // with the user role. Pick one representation per role to avoid duplicates.
+    match (row["type"].as_str()?, payload["type"].as_str()?) {
+        ("event_msg", "item_completed") => {
+            let item = &payload["item"];
+            let role = match item["type"].as_str()? {
+                "UserMessage" => Role::User,
+                "AgentMessage" => Role::Assistant,
+                _ => return None,
+            };
+            Some((
+                role,
+                3,
+                content_text(&item["content"], &["text", "input_text", "output_text"])?,
+            ))
+        }
+        ("event_msg", "user_message") => {
+            Some((Role::User, 2, text(&payload["message"])?.to_owned()))
+        }
+        ("event_msg", "agent_message") => {
+            Some((Role::Assistant, 2, text(&payload["message"])?.to_owned()))
+        }
+        ("response_item", "message") => {
+            let role = match payload["role"].as_str()? {
+                "user" => Role::User,
+                "assistant" => Role::Assistant,
+                _ => return None,
+            };
+            Some((
+                role,
+                1,
+                content_text(&payload["content"], &["input_text", "output_text"])?,
+            ))
+        }
+        _ => None,
+    }
+}
