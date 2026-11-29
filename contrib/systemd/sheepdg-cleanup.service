@@ -3,4 +3,7 @@ Description=Clean up sheepdg conversations and idle terminals
 
 [Service]
 Type=oneshot
+# hc and the omarchy agent wrappers (codex, claude) live outside the
+# default systemd user PATH.
+Environment=PATH=%h/.local/bin:%h/.local/share/omarchy/agent-accounts/bin:/usr/local/bin:/usr/bin
 ExecStart=%h/.local/bin/sheepdg cleanup
