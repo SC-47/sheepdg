@@ -57,7 +57,6 @@ cargo build --release --locked
 install -Dm755 target/release/sheepdg "$HOME/.local/bin/sheepdg"
 install -Dm644 contrib/systemd/sheepdg-cleanup.service "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/sheepdg-cleanup.service"
 install -Dm644 contrib/systemd/sheepdg-cleanup.timer "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/sheepdg-cleanup.timer"
-systemctl --user import-environment PATH
 systemctl --user daemon-reload
 systemctl --user enable --now sheepdg-cleanup.timer
 ```
