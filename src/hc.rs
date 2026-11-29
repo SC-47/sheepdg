@@ -62,7 +62,7 @@ struct TerminalSummary {
 }
 
 pub struct HcClient {
-    executable: OsString,
+    pub(crate) executable: OsString,
 }
 
 impl Default for HcClient {
