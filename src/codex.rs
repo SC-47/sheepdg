@@ -8,7 +8,10 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
 use crate::{
-    source::{content_text, entries, jsonl, push_recent, text, timestamp, Times, PREVIEW_LIMIT},
+    source::{
+        add_search_text, content_text, entries, jsonl, push_recent, text, timestamp, Times,
+        PREVIEW_LIMIT,
+    },
     Agent, Conversation, Message, Role,
 };
 
@@ -31,6 +34,16 @@ struct IndexEntry {
 }
 
 pub fn read_codex(home: &Path) -> Result<Vec<Conversation>> {
+    Ok(read_codex_with_text(home, false)?
+        .into_iter()
+        .map(|(conversation, _)| conversation)
+        .collect())
+}
+
+pub(crate) fn read_codex_with_text(
+    home: &Path,
+    index_text: bool,
+) -> Result<Vec<(Conversation, String)>> {
     let mut threads = match newest_db(home)? {
         Some(path) => read_threads(&path).with_context(|| format!("reading {}", path.display()))?,
         None => BTreeMap::new(),
@@ -61,7 +74,8 @@ pub fn read_codex(home: &Path) -> Result<Vec<Conversation>> {
 
     let mut rollouts = BTreeMap::<String, Rollout>::new();
     for path in files {
-        let rollout = read_rollout(&path).with_context(|| format!("reading {}", path.display()))?;
+        let rollout = read_rollout(&path, index_text)
+            .with_context(|| format!("reading {}", path.display()))?;
         if let Some(id) = rollout.id.clone() {
             if rollouts
                 .get(&id)
@@ -118,22 +132,27 @@ pub fn read_codex(home: &Path) -> Result<Vec<Conversation>> {
                 .collect();
             preview.sort_by_key(|(sequence, _)| *sequence);
             let start = preview.len().saturating_sub(PREVIEW_LIMIT);
-            Some(Conversation {
-                agent: Agent::Codex,
-                id,
-                folder,
-                native_title: None,
-                agent_title,
-                first_message,
-                created_at_ms,
-                updated_at_ms,
-                interactive,
-                preview: preview
-                    .into_iter()
-                    .skip(start)
-                    .map(|(_, message)| message)
-                    .collect(),
-            })
+            let mut search_text = rollout.user.search_text;
+            search_text.push_str(&rollout.assistant.search_text);
+            Some((
+                Conversation {
+                    agent: Agent::Codex,
+                    id,
+                    folder,
+                    native_title: None,
+                    agent_title,
+                    first_message,
+                    created_at_ms,
+                    updated_at_ms,
+                    interactive,
+                    preview: preview
+                        .into_iter()
+                        .skip(start)
+                        .map(|(_, message)| message)
+                        .collect(),
+                },
+                search_text,
+            ))
         })
         .collect())
 }
@@ -245,10 +264,31 @@ struct RoleMessages {
     priority: u8,
     first: Option<String>,
     recent: VecDeque<(usize, Message)>,
+    search_priority: u8,
+    search_text: String,
 }
 
 impl RoleMessages {
-    fn record(&mut self, priority: u8, sequence: usize, role: Role, text: String) {
+    fn record(
+        &mut self,
+        priority: u8,
+        sequence: usize,
+        role: Role,
+        text: String,
+        index_text: bool,
+    ) {
+        if index_text {
+            // Both event formats can contain distinct messages. Keep response items
+            // only as a fallback because they can include injected model context.
+            let search_priority = priority.min(2);
+            if search_priority > self.search_priority {
+                self.search_text.clear();
+                self.search_priority = search_priority;
+            }
+            if search_priority == self.search_priority {
+                add_search_text(&mut self.search_text, &text);
+            }
+        }
         if priority < self.priority {
             return;
         }
@@ -264,7 +304,7 @@ impl RoleMessages {
     }
 }
 
-fn read_rollout(path: &Path) -> Result<Rollout> {
+fn read_rollout(path: &Path, index_text: bool) -> Result<Rollout> {
     let mut rollout = Rollout::default();
     let mut sequence = 0;
     jsonl(path, |row| {
@@ -287,7 +327,7 @@ fn read_rollout(path: &Path) -> Result<Rollout> {
                 Role::User => &mut rollout.user,
                 Role::Assistant => &mut rollout.assistant,
             };
-            messages.record(priority, sequence, role, text);
+            messages.record(priority, sequence, role, text, index_text);
         }
     })?;
     Ok(rollout)

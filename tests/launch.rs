@@ -78,7 +78,7 @@ impl Fixture {
         ];
         for n in 0..8 {
             let body = if n == 0 {
-                "older-codex-needle"
+                "OLDER-CODEX-NEEDLE"
             } else {
                 "recent turn"
             };
@@ -86,6 +86,11 @@ impl Fixture {
                 json!({"type":"event_msg","payload":{"type":"agent_message","message":body}}),
             );
         }
+        rows.push(
+            json!({"type":"event_msg","payload":{"type":"item_completed","item":{
+                "type":"AgentMessage","content":[{"type":"text","text":"new structured turn"}]
+            }}}),
+        );
         fs::write(
             home.join("codex/sessions/rollout.jsonl"),
             rows.iter()
@@ -409,4 +414,19 @@ fn desktop_open_resume_and_new() {
 #[test]
 fn phone_open_resume_and_new() {
     launch_in_mode(true);
+}
+
+#[test]
+fn full_text_search_can_find_messages_older_than_the_preview() {
+    let fixture = Fixture::new();
+    let mut tui = fixture.start(true);
+    tui.send("/older-claude-needle\r");
+    tui.expect_screen("找不到符合的對話");
+    tui.send("f");
+    tui.expect_screen("Claude Draft");
+    tui.send("\x1b");
+    tui.expect_screen("Live Chat");
+    tui.send("/older-codex-needle\r");
+    tui.expect_screen("Codex Notes");
+    tui.quit();
 }

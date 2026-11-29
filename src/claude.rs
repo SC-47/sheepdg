@@ -6,7 +6,7 @@ use std::{
 use anyhow::{Context, Result};
 
 use crate::{
-    source::{content_text, entries, jsonl, push_recent, text, timestamp, Times},
+    source::{add_search_text, content_text, entries, jsonl, push_recent, text, timestamp, Times},
     Agent, Conversation, Message, Role,
 };
 
@@ -18,6 +18,16 @@ struct History {
 }
 
 pub fn read_claude(home: &Path) -> Result<Vec<Conversation>> {
+    Ok(read_claude_with_text(home, false)?
+        .into_iter()
+        .map(|(conversation, _)| conversation)
+        .collect())
+}
+
+pub(crate) fn read_claude_with_text(
+    home: &Path,
+    index_text: bool,
+) -> Result<Vec<(Conversation, String)>> {
     let mut history = BTreeMap::<String, History>::new();
     let history_path = home.join("history.jsonl");
     jsonl(&history_path, |row| {
@@ -45,7 +55,7 @@ pub fn read_claude(home: &Path) -> Result<Vec<Conversation>> {
     })
     .with_context(|| format!("reading {}", history_path.display()))?;
 
-    let mut sessions = BTreeMap::<String, Conversation>::new();
+    let mut sessions = BTreeMap::<String, (Conversation, String)>::new();
     for project in entries(&home.join("projects"))? {
         if !project.file_type()?.is_dir() {
             continue;
@@ -57,15 +67,15 @@ pub fn read_claude(home: &Path) -> Result<Vec<Conversation>> {
                 .is_some_and(|extension| extension == "jsonl")
                 && file.file_type()?.is_file()
             {
-                if let Some(session) = read_session(&path, &history)
+                if let Some((session, search_text)) = read_session(&path, &history, index_text)
                     .with_context(|| format!("reading {}", path.display()))?
                 {
                     let id = session.id.clone();
                     if sessions
                         .get(&id)
-                        .is_none_or(|old| session.updated_at_ms > old.updated_at_ms)
+                        .is_none_or(|(old, _)| session.updated_at_ms > old.updated_at_ms)
                     {
-                        sessions.insert(id, session);
+                        sessions.insert(id, (session, search_text));
                     }
                 }
             }
@@ -74,7 +84,11 @@ pub fn read_claude(home: &Path) -> Result<Vec<Conversation>> {
     Ok(sessions.into_values().collect())
 }
 
-fn read_session(path: &Path, history: &BTreeMap<String, History>) -> Result<Option<Conversation>> {
+fn read_session(
+    path: &Path,
+    history: &BTreeMap<String, History>,
+    index_text: bool,
+) -> Result<Option<(Conversation, String)>> {
     let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
         return Ok(None);
     };
@@ -84,6 +98,7 @@ fn read_session(path: &Path, history: &BTreeMap<String, History>) -> Result<Opti
     let mut agent_title = None;
     let mut first_message = None;
     let mut preview = VecDeque::new();
+    let mut search_text = String::new();
     let mut times = Times::default();
     let mut known_entrypoint = false;
     let mut interactive = false;
@@ -129,6 +144,9 @@ fn read_session(path: &Path, history: &BTreeMap<String, History>) -> Result<Opti
                     if role == Role::User {
                         first_message.get_or_insert_with(|| text.clone());
                     }
+                    if index_text {
+                        add_search_text(&mut search_text, &text);
+                    }
                     push_recent(&mut preview, Message { role, text });
                 }
             }
@@ -150,28 +168,31 @@ fn read_session(path: &Path, history: &BTreeMap<String, History>) -> Result<Opti
     let history_first = history.and_then(|row| row.times.first);
     let history_last = history.and_then(|row| row.times.last);
     let created_at_ms = times.first.or(history_first).unwrap_or_default();
-    Ok(Some(Conversation {
-        agent: Agent::Claude,
-        id: stem.to_owned(),
-        folder,
-        native_title,
-        agent_title,
-        first_message: first_message.or_else(|| {
-            history?
-                .first_prompt
-                .as_ref()
-                .map(|(_, prompt)| prompt.clone())
-        }),
-        created_at_ms,
-        updated_at_ms: times
-            .last
-            .into_iter()
-            .chain(history_last)
-            .max()
-            .unwrap_or(created_at_ms),
-        interactive: interactive || (!known_entrypoint && history.is_some()),
-        preview: preview.into(),
-    }))
+    Ok(Some((
+        Conversation {
+            agent: Agent::Claude,
+            id: stem.to_owned(),
+            folder,
+            native_title,
+            agent_title,
+            first_message: first_message.or_else(|| {
+                history?
+                    .first_prompt
+                    .as_ref()
+                    .map(|(_, prompt)| prompt.clone())
+            }),
+            created_at_ms,
+            updated_at_ms: times
+                .last
+                .into_iter()
+                .chain(history_last)
+                .max()
+                .unwrap_or(created_at_ms),
+            interactive: interactive || (!known_entrypoint && history.is_some()),
+            preview: preview.into(),
+        },
+        search_text,
+    )))
 }
 
 fn user_text(mut content: &str) -> Option<&str> {
