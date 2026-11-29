@@ -55,6 +55,8 @@ If you use custom agent or XDG paths, make those environment variables available
 
 ## Usage
 
+sheepdg shows two panes. The conversation list is on the left. The right pane previews the selected conversation: a running one shows its live terminal, read-only, and any other shows its messages. Opening a conversation, or clicking the live terminal, connects it in the right pane, and your keys, paste and mouse then go to Claude Code or Codex. Press F12 or click the list to return to the list. The conversation keeps running in hc when you pick another one. Drag the divider, or press `<` and `>`, to resize the panes. sheepdg remembers the width.
+
 ### Keys
 
 | Key | Action |
@@ -71,6 +73,8 @@ If you use custom agent or XDG paths, make those environment variables available
 | `r` | Reload the list, including in Trash and Hidden Folders. |
 | `m` | Open Manage. |
 | `0` or Esc | Cancel a numbered menu or return from Trash, Hidden Folders, or the full-width preview. Enter and `p` also close the full-width preview. Esc clears the search on the main list. |
+| F12 | Return focus to the list from the connected terminal or the preview. |
+| `<` and `>` | Narrow or widen the list pane. |
 | `q` | Quit outside text entry. |
 
 In Rename and Add Folder, type or paste text. Use ←/→ or Home/End to move the cursor, and Backspace/Delete to edit. Enter saves and Esc cancels. An empty rename restores the original title.

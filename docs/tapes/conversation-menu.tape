@@ -8,11 +8,11 @@ Set Height 494
 Set Padding 12
 Set TypingSpeed 30ms
 
-Type "./.sheepdg-vhs-launch desktop"
+Type "./.sheepdg-vhs-launch"
 Enter
 Sleep 750ms
 Down
-Enter
+Space
 Sleep 500ms
 Screenshot conversation-menu.png
 Sleep 500ms

@@ -8,11 +8,11 @@ Set Height 494
 Set Padding 12
 Set TypingSpeed 30ms
 
-Type "./.sheepdg-vhs-launch desktop"
+Type "./.sheepdg-vhs-launch"
 Enter
 Sleep 750ms
 Down
-Enter
+Space
 Type "3"
 Sleep 500ms
 Screenshot delete-confirmation.png
