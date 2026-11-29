@@ -14,8 +14,6 @@ use portable_pty::{native_pty_system, Child, CommandBuilder, PtySize};
 use serde_json::json;
 use tempfile::{tempdir_in, TempDir};
 
-const DETACH_HINT: &str = r"按 Ctrl+\ 可離開對話並回到 sheepdg。";
-
 struct Fixture {
     dir: TempDir,
     home: PathBuf,
@@ -152,11 +150,11 @@ printf '%s\n' "$*" >> "$HOME/codex.log"
         Self { dir, home, work }
     }
 
-    fn start(&self, phone: bool) -> Tui {
-        self.start_with_title(phone, "Live Chat")
+    fn start(&self) -> Tui {
+        self.start_with_title("Live Chat")
     }
 
-    fn start_with_title(&self, phone: bool, title: &str) -> Tui {
+    fn start_with_title(&self, title: &str) -> Tui {
         let pty = native_pty_system()
             .openpty(PtySize {
                 rows: 24,
@@ -185,9 +183,6 @@ printf '%s\n' "$*" >> "$HOME/codex.log"
             ("XDG_RUNTIME_DIR", "runtime"),
         ] {
             command.env(key, self.home.join(folder));
-        }
-        if phone {
-            command.env("HC_TERMINAL_ID", "t-phone");
         }
         let child = pty.slave.spawn_command(command).unwrap();
         drop(pty.slave);
@@ -342,9 +337,10 @@ fn run_args(
     args.into_iter().map(str::to_owned).collect()
 }
 
-fn launch_in_mode(phone: bool) {
+#[test]
+fn desktop_open_resume_and_new() {
     let fixture = Fixture::new();
-    let mut tui = fixture.start(phone);
+    let mut tui = fixture.start();
     let expected = [
         ("jj\r1", "live-chat", None),
         (
@@ -420,11 +416,6 @@ fn launch_in_mode(phone: bool) {
     let mut expected_calls: Vec<Vec<String>> = listing.to_vec();
     for (index, (keys, name, run)) in expected.into_iter().enumerate() {
         tui.send(keys);
-        if !phone {
-            tui.expect_screen(DETACH_HINT);
-            assert_eq!(fixture.calls().len(), expected_calls.len());
-            tui.send("\r");
-        }
         if index < 3 {
             expected_calls.extend(listing.clone());
         }
@@ -437,13 +428,8 @@ fn launch_in_mode(phone: bool) {
         } else {
             "t1"
         };
-        if phone {
-            tui.expect_screen(&format!("已開好『{name}』，請從 Herdr 清單打開"));
-            assert!(!tui.parser.screen().contents().contains(DETACH_HINT));
-        } else {
-            tui.expect_attach();
-            expected_calls.push(vec!["attach".into(), address.into()]);
-        }
+        tui.expect_attach();
+        expected_calls.push(vec!["attach".into(), address.into()]);
         expected_calls.extend(listing.clone());
     }
     tui.quit();
@@ -474,72 +460,9 @@ fn launch_in_mode(phone: bool) {
 }
 
 #[test]
-fn desktop_open_resume_and_new() {
-    launch_in_mode(false);
-}
-
-#[test]
-fn phone_open_resume_and_new() {
-    launch_in_mode(true);
-}
-
-#[test]
-fn desktop_detach_hint_escape_or_zero_cancels_before_opening_any_terminal() {
-    let fixture = Fixture::new();
-    let mut tui = fixture.start(false);
-    let initial_calls = fixture.calls();
-
-    tui.send("jjj\r1");
-    tui.expect_screen(DETACH_HINT);
-    tui.send("\x1b");
-    tui.expect_screen("p 預覽  m 管理");
-    assert_eq!(fixture.calls(), initial_calls);
-
-    tui.send("n1");
-    tui.expect_screen(DETACH_HINT);
-    tui.send("0");
-    tui.expect_screen("p 預覽  m 管理");
-    tui.quit();
-    assert_eq!(fixture.calls(), initial_calls);
-    assert!(!fixture.home.join("data/sheepdg/state.json").exists());
-}
-
-#[test]
-fn desktop_detach_hint_can_be_hidden_across_opens_and_restarts() {
-    let fixture = Fixture::new();
-    let mut tui = fixture.start(false);
-    tui.send("jjo");
-    tui.expect_screen(DETACH_HINT);
-    tui.send("d");
-    tui.expect_attach();
-    tui.expect_screen("Live Chat");
-
-    let state_path = fixture.home.join("data/sheepdg/state.json");
-    let mut state: serde_json::Value =
-        serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
-    assert_eq!(state["hide_detach_hint"], true);
-
-    tui.send("o");
-    tui.expect_attach();
-    tui.quit();
-
-    let mut tui = fixture.start(false);
-    tui.send("jjo");
-    tui.expect_attach();
-    tui.quit();
-
-    state["hide_detach_hint"] = json!(false);
-    fs::write(state_path, serde_json::to_vec(&state).unwrap()).unwrap();
-    let mut tui = fixture.start(false);
-    tui.send("jjo");
-    tui.expect_screen(DETACH_HINT);
-    tui.quit();
-}
-
-#[test]
 fn full_text_search_can_find_messages_older_than_the_preview() {
     let fixture = Fixture::new();
-    let mut tui = fixture.start(true);
+    let mut tui = fixture.start();
     tui.send("/older-claude-needle\r");
     tui.expect_screen("找不到符合的對話");
     tui.send("f");
@@ -554,9 +477,9 @@ fn full_text_search_can_find_messages_older_than_the_preview() {
 #[test]
 fn refresh_links_newest_unclaimed_codex_thread_in_the_launch_folder() {
     let fixture = Fixture::new();
-    let mut tui = fixture.start(true);
+    let mut tui = fixture.start();
     tui.send("\r12");
-    tui.expect_screen("已開好『codex』");
+    tui.expect_attach();
     let calls = fixture.calls();
     let start = calls.iter().find(|call| call[0] == "run").unwrap();
     let launched: i64 = start
@@ -595,14 +518,14 @@ fn refresh_links_newest_unclaimed_codex_thread_in_the_launch_folder() {
 #[test]
 fn rename_persists_and_empty_input_restores_the_agent_title() {
     let fixture = Fixture::new();
-    let mut tui = fixture.start(true);
+    let mut tui = fixture.start();
     tui.send("jj\r2");
     tui.expect_screen("改名");
     tui.send(&format!("{}新標題\r", "\x7f".repeat("Live Chat".len())));
     tui.expect_screen("● [Claude] 新標題");
     tui.quit();
 
-    let mut tui = fixture.start_with_title(true, "新標題");
+    let mut tui = fixture.start_with_title("新標題");
     tui.send("jj\r2\x7f\x7f\x7f\r");
     tui.expect_screen("● [Claude] Live Chat");
     tui.quit();
@@ -613,7 +536,7 @@ fn add_pin_hide_and_unhide_folder() {
     let fixture = Fixture::new();
     let added = fixture.home.join("手動加入");
     fs::create_dir(&added).unwrap();
-    let mut tui = fixture.start(true);
+    let mut tui = fixture.start();
     tui.send("m1~/missing\r");
     tui.expect_screen("資料夾不存在");
     tui.send("m1~/手動加入\r");
@@ -646,7 +569,7 @@ fn trash_displays_the_local_deletion_date() {
     )
     .unwrap();
 
-    let mut tui = fixture.start(true);
+    let mut tui = fixture.start();
     tui.send("m3");
     tui.expect_screen("2025-01-01 [Claude] Claude Draft");
     assert!(tui.parser.screen().contents().contains("刪除日期 ─"));
@@ -674,7 +597,7 @@ fn trash_running_conversation_then_restore_and_permanently_delete() {
     )
     .unwrap();
 
-    let mut tui = fixture.start(true);
+    let mut tui = fixture.start();
     tui.send("jj\r30");
     tui.expect_screen("● [Claude] Live Chat");
     assert!(!fixture.calls().iter().any(|call| call[0] == "kill"));
@@ -707,7 +630,7 @@ fn trash_running_conversation_then_restore_and_permanently_delete() {
 #[test]
 fn trash_permanent_codex_delete_invokes_the_fake_cli() {
     let fixture = Fixture::new();
-    let mut tui = fixture.start(true);
+    let mut tui = fixture.start();
     tui.send("/Codex Notes\rj\r31");
     tui.expect_screen("已移至垃圾桶");
     tui.send("m3\r21");

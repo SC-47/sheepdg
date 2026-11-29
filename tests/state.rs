@@ -177,3 +177,13 @@ fn concurrent_updates_do_not_lose_renames() {
     assert_eq!(state.rename_for(&key(Agent::Claude)), Some("Title"));
     assert_eq!(state.rename_for(&key(Agent::Codex)), Some("Title"));
 }
+
+#[test]
+fn obsolete_detach_preference_is_ignored() {
+    let state: sheepdg::State = serde_json::from_str(r#"{"hide_detach_hint":true}"#).unwrap();
+    assert_eq!(state, sheepdg::State::default());
+    assert!(serde_json::to_value(state)
+        .unwrap()
+        .get("hide_detach_hint")
+        .is_none());
+}

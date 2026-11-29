@@ -15,8 +15,8 @@ use ratatui::{backend::CrosstermBackend, Terminal};
 use sheepdg::{
     cleanup, now_ms,
     trash::{move_to_trash, purge_trash, CodexCli},
-    tui::{launch, Action, App, FolderAction, LaunchTarget, Mode},
-    Catalog, HcClient, Herdr, OpenedTerminal, Paths, Store,
+    tui::{launch, Action, App, FolderAction, LaunchTarget},
+    Catalog, HcClient, Herdr, Paths, Store,
 };
 
 fn main() -> ExitCode {
@@ -60,12 +60,7 @@ fn run(herdr: &impl Herdr) -> Result<()> {
         }
         _ => anyhow::bail!("用法：sheepdg [cleanup [--dry-run]]"),
     }
-    let mode = if env::var_os("HC_TERMINAL_ID").is_some() {
-        Mode::Phone
-    } else {
-        Mode::Desktop
-    };
-    let mut app = App::new(Catalog::load(&paths, herdr)?, mode, paths.home.clone());
+    let mut app = App::new(Catalog::load(&paths, herdr)?, paths.home.clone());
     let mut screen = Screen::new()?;
     loop {
         screen.0.draw(|frame| app.draw(frame))?;
@@ -88,7 +83,7 @@ fn run(herdr: &impl Herdr) -> Result<()> {
         if action == Action::Quit {
             return Ok(());
         }
-        if let Err(error) = perform(action, &mut app, &mut screen, mode, &paths, herdr) {
+        if let Err(error) = perform(action, &mut app, &mut screen, &paths, herdr) {
             app.status(format!("操作失敗：{error:#}"));
         }
     }
@@ -98,20 +93,12 @@ fn perform(
     action: Action,
     app: &mut App,
     screen: &mut Screen,
-    mode: Mode,
     paths: &Paths,
     herdr: &impl Herdr,
 ) -> Result<()> {
     let (opened, folder) = match action {
-        Action::Launch { target, hide_hint } => {
+        Action::Launch(target) => {
             let store = Store::new(paths);
-            if hide_hint {
-                store.update(|state| {
-                    state.hide_detach_hint = true;
-                    Ok(())
-                })?;
-                app.hide_detach_hint();
-            }
             match target {
                 LaunchTarget::Open(key) => {
                     let entry = app.conversation(&key).context("找不到這筆對話")?;
@@ -218,11 +205,8 @@ fn perform(
         .as_deref()
         .map(|folder| remember_folder(paths, folder))
         .transpose();
-    finish(screen, mode, &opened, herdr)?;
+    screen.with_suspended(|| herdr.attach(&opened.address))?;
     let refresh = refresh(app, paths, herdr);
-    if mode == Mode::Phone {
-        app.opened(&opened.name);
-    }
     if let Err(error) = remember.map(|_| ()).and(refresh) {
         app.append_status(format!("更新清單失敗：{error:#}"));
     }
@@ -234,18 +218,6 @@ fn remember_folder(paths: &Paths, folder: &Path) -> Result<()> {
         state.remember_folder(folder.to_path_buf());
         Ok(())
     })
-}
-
-fn finish(
-    screen: &mut Screen,
-    mode: Mode,
-    opened: &OpenedTerminal,
-    herdr: &impl Herdr,
-) -> Result<()> {
-    if mode == Mode::Desktop {
-        screen.with_suspended(|| herdr.attach(&opened.address))?;
-    }
-    Ok(())
 }
 
 fn refresh(app: &mut App, paths: &Paths, herdr: &impl Herdr) -> Result<()> {

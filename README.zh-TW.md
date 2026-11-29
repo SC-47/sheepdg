@@ -6,8 +6,6 @@ sheepdg 是 herdr 的牧羊犬，用來管理 Claude Code 和 Codex 的對話。
 
 ![電腦模式的對話清單、執行中的對話和訊息預覽](docs/screenshots/main-list.png)
 
-![手機模式顯示要從 Herdr 開啟的終端機名稱](docs/screenshots/phone-opened.png)
-
 ## 需求
 
 - herdr-core（`hc`）
@@ -40,14 +38,6 @@ o.rebind("SUPER + SHIFT + A", "sheepdg", {
 })
 ```
 
-### 手機模式常駐終端機
-
-在執行 herdr-core 的電腦上，背景啟動名為 `sheepdg` 的終端機。接著從 Herdr app 的終端機清單開啟它。
-
-```sh
-hc run --bg --name sheepdg --outlive-parent -- "$HOME/.local/bin/sheepdg"
-```
-
 ### 每小時清理計時器
 
 服務會執行 `~/.local/bin/sheepdg`。啟用計時器前，可以先用 `sheepdg cleanup --dry-run` 查看會清理哪些項目。
@@ -64,10 +54,6 @@ systemctl --user enable --now sheepdg-cleanup.timer
 如果自訂了 agent 或 XDG 路徑，請讓使用者服務也能讀到這些環境變數。
 
 ## 使用方式
-
-**電腦模式。** 在 `hc` 終端機之外執行 `sheepdg`。開啟對話時，會連接執行中的終端機，或先開新終端機繼續對話再連接。按 `Ctrl+\` 離開連接並回到 sheepdg。若曾按 `d` 關閉離開提示，可在結束 sheepdg 後將 `state.json` 的 `"hide_detach_hint"` 設為 `false` 以恢復顯示。
-
-**手機模式。** 在 `hc` 終端機內，`HC_TERMINAL_ID` 會讓 sheepdg 進入手機模式。開啟對話時，會使用現有終端機，或在背景開一個。看到「已開好」後，從 Herdr 清單開啟畫面上顯示的終端機。兩種模式共用設定和資料。
 
 ### 快捷鍵
 
@@ -91,7 +77,7 @@ systemctl --user enable --now sheepdg-cleanup.timer
 
 ### 數字選單
 
-選取資料夾或對話後按 Enter，再按數字選擇動作。兩種模式都可使用數字選單。
+選取資料夾或對話後按 Enter，再按數字選擇動作。
 
 | 選單 | 選項 |
 | --- | --- |

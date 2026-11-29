@@ -18,7 +18,6 @@ pub struct State {
     pub pinned_folders: Vec<PathBuf>,
     pub hidden_folders: BTreeSet<PathBuf>,
     pub recent_folders: Vec<PathBuf>,
-    pub hide_detach_hint: bool,
     trash: BTreeMap<Agent, BTreeMap<String, i64>>,
 }
 
