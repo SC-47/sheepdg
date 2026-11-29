@@ -12,7 +12,7 @@ pub use model::{Agent, Conversation, Message, Role, SessionKey};
 mod settings;
 mod store;
 
-pub use settings::{Config, Paths};
+pub use settings::{CleanupConfig, Config, Paths};
 pub use store::{State, Store};
 
 mod catalog;
@@ -21,5 +21,6 @@ mod hc;
 pub use catalog::{Catalog, FolderGroup, ListedConversation};
 pub use hc::{now_ms, HcClient, HcStatus, HcTerminal, Herdr, OpenedTerminal, StartTerminal};
 
+pub mod cleanup;
 pub mod trash;
 pub mod tui;
