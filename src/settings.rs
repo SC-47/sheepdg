@@ -58,12 +58,32 @@ impl Paths {
 #[serde(default)]
 pub struct Config {
     pub interactive_only: bool,
+    pub cleanup: CleanupConfig,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
             interactive_only: true,
+            cleanup: CleanupConfig::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(default)]
+pub struct CleanupConfig {
+    pub idle_hours: u32,
+    pub trash_days: u32,
+    pub codex_days: u32,
+}
+
+impl Default for CleanupConfig {
+    fn default() -> Self {
+        Self {
+            idle_hours: 24,
+            trash_days: 30,
+            codex_days: 30,
         }
     }
 }

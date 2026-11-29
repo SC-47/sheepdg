@@ -83,14 +83,7 @@ impl HcClient {
             .context("無法解析 Herdr 終端機清單")?;
         let mut terminals = Vec::new();
         for summary in list.terminals.into_iter().filter(|row| row.state == "live") {
-            // A terminal may disappear or finish after ls.
-            let details = match self.request(&["get", "--json", &summary.address]) {
-                Err(error) if is_error(&error, "not_found") => continue,
-                result => result?,
-            };
-            let terminal: HcTerminal = serde_json::from_value(details)
-                .with_context(|| format!("無法解析 Herdr 終端機 {}", summary.address))?;
-            if terminal.state == "live" {
+            if let Some(terminal) = self.live_terminal(&summary.address)? {
                 terminals.push(terminal);
             }
         }
@@ -158,6 +151,13 @@ pub trait Herdr {
     fn live_terminals(&self) -> Result<Vec<HcTerminal>>;
     fn start(&self, terminal: StartTerminal<'_>) -> Result<OpenedTerminal>;
     fn attach(&self, address: &str) -> Result<()>;
+
+    fn live_terminal(&self, address: &str) -> Result<Option<HcTerminal>> {
+        Ok(self
+            .live_terminals()?
+            .into_iter()
+            .find(|terminal| terminal.address == address && terminal.state == "live"))
+    }
 
     fn label_session(&self, _address: &str, _id: &str) -> Result<()> {
         bail!("Herdr 無法設定對話標籤")
@@ -232,6 +232,16 @@ impl Herdr for HcClient {
             }
         }
         bail!("Herdr 沒有可用的終端機名稱「{base}」");
+    }
+
+    fn live_terminal(&self, address: &str) -> Result<Option<HcTerminal>> {
+        let details = match self.request(&["get", "--json", address]) {
+            Err(error) if is_error(&error, "not_found") => return Ok(None),
+            result => result?,
+        };
+        let terminal: HcTerminal = serde_json::from_value(details)
+            .with_context(|| format!("無法解析 Herdr 終端機 {address}"))?;
+        Ok((terminal.state == "live").then_some(terminal))
     }
 
     fn label_session(&self, address: &str, id: &str) -> Result<()> {

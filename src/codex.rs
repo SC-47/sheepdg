@@ -162,6 +162,18 @@ pub(crate) fn link_live_threads(
     hc: &impl Herdr,
     terminals: &mut [HcTerminal],
 ) -> Result<()> {
+    for (index, id) in pending_thread_links(home, terminals)? {
+        let terminal = &mut terminals[index];
+        hc.label_session(&terminal.address, &id)?;
+        terminal.labels.insert("session_id".into(), id);
+    }
+    Ok(())
+}
+
+pub(crate) fn pending_thread_links(
+    home: &Path,
+    terminals: &[HcTerminal],
+) -> Result<Vec<(usize, String)>> {
     let mut claimed: BTreeSet<_> = terminals
         .iter()
         .filter_map(HcTerminal::session_key)
@@ -169,8 +181,9 @@ pub(crate) fn link_live_threads(
         .map(|SessionKey { id, .. }| id)
         .collect();
     let mut pending: Vec<_> = terminals
-        .iter_mut()
-        .filter_map(|terminal| {
+        .iter()
+        .enumerate()
+        .filter_map(|(index, terminal)| {
             let launched = terminal.labels.get("launch_ms")?.parse::<i64>().ok()?;
             (terminal.state == "live"
                 && terminal
@@ -183,19 +196,21 @@ pub(crate) fn link_live_threads(
                     .is_some_and(|label| label == "codex")
                 && terminal.session_key().is_none()
                 && terminal.cwd.is_some())
-            .then_some((launched, terminal))
+            .then_some((launched, &terminal.address, index))
         })
         .collect();
     if pending.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let Some(path) = newest_db(home)? else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let threads = read_threads(&path).with_context(|| format!("reading {}", path.display()))?;
     // Assign the newest launch first so it cannot lose its thread to an older launch.
-    pending.sort_by(|(a, ta), (b, tb)| (b, &tb.address).cmp(&(a, &ta.address)));
-    for (launched, terminal) in pending {
+    pending.sort_unstable_by(|a, b| b.cmp(a));
+    let mut links = Vec::new();
+    for (launched, _, index) in pending {
+        let terminal = &terminals[index];
         let candidate = threads
             .iter()
             .filter(|(id, row)| !claimed.contains(*id) && row.folder == terminal.cwd)
@@ -203,12 +218,11 @@ pub(crate) fn link_live_threads(
             .filter(|(created, _)| *created > launched)
             .max();
         if let Some((_, id)) = candidate {
-            hc.label_session(&terminal.address, id)?;
-            terminal.labels.insert("session_id".into(), id.clone());
+            links.push((index, id.clone()));
             claimed.insert(id.clone());
         }
     }
-    Ok(())
+    Ok(links)
 }
 
 fn newest_db(home: &Path) -> Result<Option<PathBuf>> {

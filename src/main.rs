@@ -13,6 +13,7 @@ use crossterm::{
 };
 use ratatui::{backend::CrosstermBackend, Terminal};
 use sheepdg::{
+    cleanup, now_ms,
     trash::{move_to_trash, purge_trash, CodexCli},
     tui::{launch, Action, App, FolderAction, Mode},
     Catalog, HcClient, Herdr, OpenedTerminal, Paths, Store,
@@ -30,6 +31,35 @@ fn main() -> ExitCode {
 
 fn run(herdr: &impl Herdr) -> Result<()> {
     let paths = Paths::from_env()?;
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    match args.as_slice() {
+        [] => {}
+        [command, flags @ ..] if command == "cleanup" => {
+            let dry_run = match flags {
+                [] => false,
+                [flag] if flag == "--dry-run" => true,
+                [flag] if flag == "--help" || flag == "-h" => {
+                    println!("用法：sheepdg cleanup [--dry-run]");
+                    println!("設定 [cleanup]：idle_hours = 24、trash_days = 30、codex_days = 30");
+                    return Ok(());
+                }
+                _ => anyhow::bail!("用法：sheepdg cleanup [--dry-run]"),
+            };
+            return cleanup::run(
+                &paths,
+                herdr,
+                &CodexCli,
+                dry_run,
+                now_ms(),
+                &mut io::stdout().lock(),
+            );
+        }
+        [flag] if flag == "--help" || flag == "-h" => {
+            println!("用法：sheepdg [cleanup [--dry-run]]");
+            return Ok(());
+        }
+        _ => anyhow::bail!("用法：sheepdg [cleanup [--dry-run]]"),
+    }
     let mode = if env::var_os("HC_TERMINAL_ID").is_some() {
         Mode::Phone
     } else {
@@ -75,10 +105,13 @@ fn perform(
     let (opened, folder) = match action {
         Action::Open(key) => {
             let entry = app.conversation(&key).context("找不到這筆對話")?;
-            (
-                launch::open(herdr, &entry)?,
-                Some(entry.conversation.folder.clone()),
-            )
+            let opened = Store::new(paths).update(|state| {
+                anyhow::ensure!(state.deleted_at(&key).is_none(), "對話已在垃圾桶");
+                let opened = launch::open(herdr, &entry)?;
+                state.remember_folder(entry.conversation.folder.clone());
+                Ok(opened)
+            })?;
+            (opened, None)
         }
         Action::New(folder, program) => (
             launch::start(herdr, paths, &folder, program)?,
