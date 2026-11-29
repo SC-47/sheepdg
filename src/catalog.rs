@@ -7,8 +7,8 @@ use std::{
 use anyhow::Result;
 
 use crate::{
-    read_claude, read_codex, Config, Conversation, HcTerminal, Herdr, Paths, SessionKey, State,
-    Store,
+    claude::read_claude_with_text, codex::read_codex_with_text, Config, Conversation, HcTerminal,
+    Herdr, Paths, SessionKey, State, Store,
 };
 
 const FOLDER_LIMIT: usize = 5;
@@ -19,6 +19,7 @@ pub struct Catalog {
     state: State,
     conversations: Vec<Conversation>,
     live: BTreeMap<SessionKey, HcTerminal>,
+    search_text: Option<BTreeMap<SessionKey, String>>,
 }
 
 #[derive(Clone)]
@@ -70,12 +71,41 @@ impl<'a> FolderGroup<'a> {
 
 impl Catalog {
     pub fn load(paths: &Paths, hc: &impl Herdr) -> Result<Self> {
+        Self::load_with_text(paths, hc, false)
+    }
+
+    pub fn load_with_text(paths: &Paths, hc: &impl Herdr, index_text: bool) -> Result<Self> {
         let config = Config::load(paths)?;
         let state = Store::new(paths).load()?;
-        let mut conversations = read_claude(&paths.claude_home)?;
-        conversations.extend(read_codex(&paths.codex_home)?);
-        let terminals = hc.live_terminals()?;
-        Ok(Self::new(paths, config, state, conversations, terminals))
+        let mut rows = read_claude_with_text(&paths.claude_home, index_text)?;
+        rows.extend(read_codex_with_text(&paths.codex_home, index_text)?);
+        let mut search_text = index_text.then(BTreeMap::new);
+        let incognito = paths.incognito_folder();
+        let conversations = rows
+            .into_iter()
+            .map(|(conversation, text)| {
+                if let Some(index) = &mut search_text {
+                    if !conversation.folder.starts_with(&incognito) {
+                        index.insert(conversation.key(), text);
+                    }
+                }
+                conversation
+            })
+            .collect();
+        let mut catalog = Self::new(paths, config, state, conversations, hc.live_terminals()?);
+        catalog.search_text = search_text;
+        Ok(catalog)
+    }
+
+    pub(crate) fn indexed(&self) -> bool {
+        self.search_text.is_some()
+    }
+
+    pub(crate) fn contains_text(&self, conversation: &Conversation, query: &str) -> bool {
+        self.search_text
+            .as_ref()
+            .and_then(|text| text.get(&conversation.key()))
+            .is_some_and(|text| text.contains(query))
     }
 
     pub fn new(
@@ -102,6 +132,7 @@ impl Catalog {
             state,
             conversations,
             live,
+            search_text: None,
         }
     }
 

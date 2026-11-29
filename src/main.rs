@@ -83,8 +83,18 @@ fn perform(
             launch::start(herdr, paths, &folder, program)?,
             (!program.incognito()).then_some(folder),
         ),
+        Action::Index => {
+            app.status("正在讀取對話全文…".into());
+            screen.0.draw(|frame| app.draw(frame))?;
+            let result = refresh(app, paths, herdr);
+            app.clear_status();
+            if result.is_err() {
+                app.disable_full_text();
+            }
+            return result;
+        }
         Action::Refresh => return refresh(app, paths, herdr),
-        Action::Index | Action::Quit => return Ok(()),
+        Action::Quit => return Ok(()),
     };
     let remember = folder
         .as_deref()
@@ -121,7 +131,7 @@ fn finish(
 }
 
 fn refresh(app: &mut App, paths: &Paths, herdr: &impl Herdr) -> Result<()> {
-    app.replace_catalog(Catalog::load(paths, herdr)?);
+    app.replace_catalog(Catalog::load_with_text(paths, herdr, app.full_text())?);
     Ok(())
 }
 

@@ -16,6 +16,11 @@ pub(crate) fn push_recent<T>(items: &mut VecDeque<T>, item: T) {
     items.push_back(item);
 }
 
+pub(crate) fn add_search_text(buffer: &mut String, text: &str) {
+    buffer.push_str(&text.to_lowercase());
+    buffer.push('\n');
+}
+
 pub(crate) fn entries(path: &Path) -> io::Result<Vec<fs::DirEntry>> {
     match fs::read_dir(path) {
         Ok(entries) => entries.collect(),

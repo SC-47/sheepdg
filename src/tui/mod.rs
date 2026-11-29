@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     path::{Path, PathBuf},
 };
 
@@ -109,7 +109,6 @@ pub struct App {
     query: String,
     editing: bool,
     full_text: bool,
-    transcripts: Option<BTreeMap<SessionKey, String>>,
     menu: Option<Menu>,
     selected: usize,
     list: ListState,
@@ -127,7 +126,6 @@ impl App {
             query: String::new(),
             editing: false,
             full_text: false,
-            transcripts: None,
             menu: None,
             selected: 0,
             list: ListState::default(),
@@ -188,11 +186,7 @@ impl App {
                 .preview
                 .iter()
                 .any(|message| message.text.to_lowercase().contains(query))
-            || self
-                .transcripts
-                .as_ref()
-                .and_then(|transcripts| transcripts.get(&conversation.key()))
-                .is_some_and(|text| text.contains(query))
+            || self.catalog.contains_text(conversation, query)
     }
 
     pub fn selected(&self) -> Option<Row<'_>> {
@@ -202,12 +196,12 @@ impl App {
     fn preserve_selection(&mut self, update: impl FnOnce(&mut Self)) {
         let previous = self.selected().map(|row| row.id());
         update(self);
-        self.selected = self
+        let position = self
             .rows()
             .iter()
-            .position(|row| Some(row.id()) == previous)
-            .unwrap_or(0);
-        if self.selected().map(|row| row.id()) != previous {
+            .position(|row| Some(row.id()) == previous);
+        self.selected = position.unwrap_or(0);
+        if position.is_none() {
             self.preview_back = 0;
         }
     }
@@ -219,12 +213,12 @@ impl App {
         self.preserve_selection(|app| app.catalog = catalog);
     }
 
-    pub fn set_transcripts(&mut self, transcripts: BTreeMap<SessionKey, String>) {
-        self.preserve_selection(|app| app.transcripts = Some(transcripts));
+    pub fn full_text(&self) -> bool {
+        self.full_text
     }
 
-    pub fn has_transcripts(&self) -> bool {
-        self.transcripts.is_some()
+    pub fn disable_full_text(&mut self) {
+        self.preserve_selection(|app| app.full_text = false);
     }
 
     pub fn conversation(&self, key: &SessionKey) -> Option<ListedConversation<'_>> {
@@ -244,6 +238,10 @@ impl App {
 
     pub fn status(&mut self, message: String) {
         self.status = Some(message);
+    }
+
+    pub fn clear_status(&mut self) {
+        self.status = None;
     }
 
     pub fn append_status(&mut self, message: String) {
@@ -287,7 +285,7 @@ impl App {
             }
             KeyCode::Char('f') => {
                 self.preserve_selection(|app| app.full_text = !app.full_text);
-                if self.full_text && !self.has_transcripts() {
+                if self.full_text && !self.catalog.indexed() {
                     return Some(Action::Index);
                 }
             }
