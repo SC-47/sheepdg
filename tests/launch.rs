@@ -106,7 +106,7 @@ case "$1" in
   get) echo '{"address":"t1","state":"live","name":"live-chat","labels":{"sheepdg":"1","agent":"claude","session_id":"claude-live"}}' ;;
   run)
     if [ "$9" = bash ]; then
-      echo '{"error":{"kind":"name_taken"}}'
+      echo '{"error":{"kind":"name_taken"}}' >&2
       exit 1
     fi
     echo '{"address":"t99","state":"live"}' ;;

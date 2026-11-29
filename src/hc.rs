@@ -102,12 +102,15 @@ impl HcClient {
             .output()
             .with_context(|| format!("無法執行 hc {verb}"))?;
         let json = serde_json::from_slice::<Value>(&output.stdout);
-        if let Ok(value) = &json {
-            if let Some(error) = value.get("error") {
-                return Err(HcError(error.clone()).into());
-            }
+        if let Some(error) = json.as_ref().ok().and_then(|value| value.get("error")) {
+            return Err(HcError(error.clone()).into());
         }
         if !output.status.success() {
+            if let Ok(value) = serde_json::from_slice::<Value>(&output.stderr) {
+                if let Some(error) = value.get("error") {
+                    return Err(HcError(error.clone()).into());
+                }
+            }
             bail!(
                 "hc {verb} 執行失敗（{}）{}",
                 output.status,
