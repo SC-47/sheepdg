@@ -6,8 +6,6 @@ sheepdg is herdr's sheepdog for Claude Code and Codex conversations. It groups b
 
 ![Desktop conversation list with a running session and message preview](docs/screenshots/main-list.png)
 
-![Phone mode shows the name of the terminal to open in Herdr](docs/screenshots/phone-opened.png)
-
 ## Requirements
 
 - herdr-core (`hc`)
@@ -40,14 +38,6 @@ o.rebind("SUPER + SHIFT + A", "sheepdg", {
 })
 ```
 
-### Phone instance
-
-On the machine running herdr-core, start a background terminal named `sheepdg`. Open it from the Herdr app's terminal list.
-
-```sh
-hc run --bg --name sheepdg --outlive-parent -- "$HOME/.local/bin/sheepdg"
-```
-
 ### Hourly cleanup timer
 
 The service uses `~/.local/bin/sheepdg`. Check what cleanup would do with `sheepdg cleanup --dry-run` before enabling the timer.
@@ -64,10 +54,6 @@ systemctl --user enable --now sheepdg-cleanup.timer
 If you use custom agent or XDG paths, make those environment variables available to the user service too.
 
 ## Usage
-
-**Desktop mode.** Run `sheepdg` outside an `hc` terminal. Opening a conversation attaches to its running terminal or starts a terminal to resume it and then attaches. Press `Ctrl+\` to detach and return to sheepdg. If you hide the detach hint with `d`, restore it by setting `"hide_detach_hint": false` in `state.json` while sheepdg is closed.
-
-**Phone mode.** Inside an `hc` terminal, `HC_TERMINAL_ID` selects phone mode. Opening a conversation reuses its running terminal or starts it in the background. When you see 「已開好」, open the named terminal from the Herdr list. Both modes share the same settings and state.
 
 ### Keys
 
@@ -91,7 +77,7 @@ In Rename and Add Folder, type or paste text. Use ←/→ or Home/End to move th
 
 ### Numbered menus
 
-Use Enter on a folder or conversation and press the number for the action. The menus work in both modes.
+Use Enter on a folder or conversation and press the number for the action.
 
 | Menu | Choices |
 | --- | --- |

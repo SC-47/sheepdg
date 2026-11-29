@@ -8,7 +8,7 @@ use ratatui::{
     Frame,
 };
 
-use super::{agent_name, row_title, App, DeleteKind, InputKind, Menu, Mode, Program, Row, View};
+use super::{agent_name, row_title, App, DeleteKind, InputKind, Menu, Program, Row, View};
 use crate::Role;
 
 const WIDE_LIST_KEYS: &str = concat!(
@@ -91,11 +91,6 @@ impl App {
             Layout::horizontal([Constraint::Percentage(48), Constraint::Percentage(52)]).areas(body)
         };
 
-        let mode = if self.mode == Mode::Phone {
-            "手機"
-        } else {
-            "電腦"
-        };
         let scope = if self.catalog.interactive_only() {
             "僅互動"
         } else {
@@ -117,7 +112,7 @@ impl App {
         };
         frame.render_widget(
             Paragraph::new(vec![
-                Line::from(format!("sheepdg  ·  {mode}  ·  {scope}")).bold(),
+                Line::from(format!("sheepdg  ·  {scope}")).bold(),
                 Line::from(query).style(if self.editing {
                     Style::new().fg(Color::Yellow)
                 } else {
@@ -155,8 +150,6 @@ impl App {
             "Enter 確定　Esc 清除"
         } else if matches!(self.menu, Some(Menu::Input(..))) {
             "Enter 儲存　Esc 取消"
-        } else if matches!(self.menu, Some(Menu::DetachHint(_))) {
-            ""
         } else if self.menu.is_some() {
             "數字 選擇　0／Esc 取消　q 離開"
         } else if compact_help {
@@ -355,10 +348,10 @@ impl App {
         let width = 46.min(area.width.saturating_sub(4));
         let (title, context, mut lines) = match menu {
             Menu::Conversation(_, title, running) => {
-                let label = match (running, self.mode) {
-                    (true, Mode::Desktop) => "1  連接執行中的對話",
-                    (true, Mode::Phone) => "1  開啟執行中的對話",
-                    (false, _) => "1  繼續對話",
+                let label = if *running {
+                    "1  連接執行中的對話"
+                } else {
+                    "1  繼續對話"
                 };
                 (
                     " 對話操作 ",
@@ -435,24 +428,15 @@ impl App {
                     .map(|(i, program)| Line::from(format!("{}  {}", i + 1, program.label())))
                     .collect(),
             ),
-            Menu::DetachHint(_) => {
-                let mut lines = vec![Line::from(r"按 Ctrl+\ 可離開對話並回到 sheepdg。")];
-                lines.extend(key_hints("Enter 繼續　d 不再提示　Esc 取消"));
-                ("", String::new(), lines)
-            }
         };
         if !context.is_empty() {
             lines.insert(0, Line::from(context).bold());
         }
-        if !matches!(menu, Menu::Input(..) | Menu::DetachHint(_)) {
+        if !matches!(menu, Menu::Input(..)) {
             lines.push(Line::from("0  取消"));
         }
-        let mut height = lines.len();
-        let mut paragraph = Paragraph::new(lines);
-        if matches!(menu, Menu::DetachHint(_)) {
-            paragraph = paragraph.wrap(Wrap { trim: true });
-            height = paragraph.line_count(width.saturating_sub(2));
-        }
+        let height = lines.len();
+        let paragraph = Paragraph::new(lines);
         let height = (height as u16 + 2).min(area.height);
         let menu_area = Rect::new(
             area.x + (area.width - width) / 2,

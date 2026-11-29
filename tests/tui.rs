@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use crossterm::event::KeyCode;
 use ratatui::{backend::TestBackend, Terminal};
 use sheepdg::{
-    tui::{Action, App, LaunchTarget, Mode, Program, Row},
+    tui::{Action, App, LaunchTarget, Program, Row},
     Agent, Catalog, Config, Conversation, HcTerminal, Message, Paths, Role, State,
 };
 
@@ -12,16 +12,6 @@ fn app(sessions: usize, running: bool, second_folder: bool) -> App {
 }
 
 fn app_with_state(sessions: usize, running: bool, second_folder: bool, state: State) -> App {
-    app_in_mode(sessions, running, second_folder, state, Mode::Phone)
-}
-
-fn app_in_mode(
-    sessions: usize,
-    running: bool,
-    second_folder: bool,
-    state: State,
-    mode: Mode,
-) -> App {
     let home = PathBuf::from("/fixture");
     let paths =
         Paths::from_lookup(|name| (name == "HOME").then(|| home.clone().into_os_string())).unwrap();
@@ -67,7 +57,6 @@ fn app_in_mode(
         .collect();
     App::new(
         Catalog::new(&paths, Config::default(), state, rows, terminals),
-        mode,
         home,
     )
 }
@@ -212,19 +201,7 @@ fn action_menu() {
     insta::assert_snapshot!(screen(&mut app, 80, 16));
     assert!(matches!(
         app.key(KeyCode::Char('1')),
-        Some(Action::Launch { target: LaunchTarget::Open(key), hide_hint: false }) if key.id == "2"
-    ));
-}
-
-#[test]
-fn desktop_detach_hint() {
-    let old_state = serde_json::from_str("{}").unwrap();
-    let mut app = app_in_mode(1, true, false, old_state, Mode::Desktop);
-    press(&mut app, [KeyCode::Down, KeyCode::Char('o')]);
-    insta::assert_snapshot!(screen(&mut app, 80, 16));
-    assert!(matches!(
-        app.key(KeyCode::Enter),
-        Some(Action::Launch { target: LaunchTarget::Open(key), hide_hint: false }) if key.id == "1"
+        Some(Action::Launch(LaunchTarget::Open(key))) if key.id == "2"
     ));
 }
 
@@ -235,10 +212,10 @@ fn new_conversation_menu() {
     insta::assert_snapshot!(screen(&mut app, 42, 20));
     assert_eq!(
         app.key(KeyCode::Char('4')),
-        Some(Action::Launch {
-            target: LaunchTarget::New(PathBuf::from("/fixture/牧場"), Program::IncognitoCodex),
-            hide_hint: false,
-        })
+        Some(Action::Launch(LaunchTarget::New(
+            PathBuf::from("/fixture/牧場"),
+            Program::IncognitoCodex
+        )))
     );
 }
 
@@ -257,13 +234,6 @@ fn search_active() {
     );
     assert_eq!(app.rows().len(), 2);
     insta::assert_snapshot!(screen(&mut app, 80, 16));
-}
-
-#[test]
-fn phone_opened() {
-    let mut app = app(1, false, false);
-    app.opened("dui-hua-1");
-    insta::assert_snapshot!(screen(&mut app, 42, 20));
 }
 
 #[test]
@@ -287,7 +257,7 @@ fn keymap_filters_cancels_and_keeps_selection() {
     press(&mut app, [KeyCode::Enter, KeyCode::Char('0')]);
     assert!(matches!(
         app.key(KeyCode::Char('o')),
-        Some(Action::Launch { target: LaunchTarget::Open(key), hide_hint: false }) if key.id == "1"
+        Some(Action::Launch(LaunchTarget::Open(key))) if key.id == "1"
     ));
     press(&mut app, [KeyCode::Char('/'), KeyCode::Char('q')]);
     assert!(app.rows().is_empty());
@@ -311,19 +281,6 @@ fn full_text_search_includes_message_text_and_title_search_does_not() {
     assert!(app.rows().is_empty());
     assert_eq!(app.key(KeyCode::Char('f')), Some(Action::Index));
     assert_eq!(app.rows().len(), 3);
-}
-
-#[test]
-fn phone_list_at_45_columns() {
-    let mut app = app(2, false, false);
-    press(&mut app, [KeyCode::Down]);
-    let list = screen(&mut app, 45, 16);
-    assert!(!list.contains("已整理完畢"));
-    insta::assert_snapshot!(list);
-    press(&mut app, [KeyCode::Enter, KeyCode::Char('4')]);
-    assert!(screen(&mut app, 45, 16).contains("已整理完畢"));
-    press(&mut app, [KeyCode::Esc]);
-    assert!(!screen(&mut app, 45, 16).contains("已整理完畢"));
 }
 
 #[test]

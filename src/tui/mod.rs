@@ -12,12 +12,6 @@ pub mod launch;
 mod screen;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Mode {
-    Desktop,
-    Phone,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Program {
     Claude,
     Codex,
@@ -52,10 +46,7 @@ impl Program {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum Action {
-    Launch {
-        target: LaunchTarget,
-        hide_hint: bool,
-    },
+    Launch(LaunchTarget),
     Rename(SessionKey, String),
     AddFolder(String),
     Folder(PathBuf, FolderAction),
@@ -127,7 +118,6 @@ enum Menu {
     Conversation(SessionKey, String, bool),
     Folder(PathBuf),
     New(PathBuf),
-    DetachHint(LaunchTarget),
     Input(InputKind, TextInput),
     Manage,
     Trashed(SessionKey, String, bool),
@@ -194,7 +184,6 @@ impl TextInput {
 
 pub struct App {
     catalog: Catalog,
-    mode: Mode,
     home: PathBuf,
     expanded: BTreeSet<PathBuf>,
     query: String,
@@ -211,10 +200,9 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(catalog: Catalog, mode: Mode, home: PathBuf) -> Self {
+    pub fn new(catalog: Catalog, home: PathBuf) -> Self {
         Self {
             catalog,
-            mode,
             home,
             expanded: BTreeSet::new(),
             query: String::new(),
@@ -328,14 +316,6 @@ impl App {
                 .find(|row| row.conversation.key() == *key)
                 .cloned()
         })
-    }
-
-    pub fn opened(&mut self, name: &str) {
-        self.status = Some(format!("已開好『{name}』，請從 Herdr 清單打開"));
-    }
-
-    pub fn hide_detach_hint(&mut self) {
-        self.catalog.hide_detach_hint();
     }
 
     pub fn status(&mut self, message: String) {
@@ -496,14 +476,6 @@ impl App {
     fn menu_key(&mut self, key: KeyCode) -> Option<Action> {
         match (self.menu.as_ref()?, key) {
             (_, KeyCode::Esc | KeyCode::Char('0')) => self.menu = None,
-            (Menu::DetachHint(_), KeyCode::Enter | KeyCode::Char('d')) => {
-                if let Some(Menu::DetachHint(target)) = self.menu.take() {
-                    return Some(Action::Launch {
-                        target,
-                        hide_hint: key == KeyCode::Char('d'),
-                    });
-                }
-            }
             (Menu::Conversation(session, ..), KeyCode::Char('1')) => {
                 return self.request_launch(LaunchTarget::Open(session.clone()));
             }
@@ -582,15 +554,8 @@ impl App {
     }
 
     fn request_launch(&mut self, target: LaunchTarget) -> Option<Action> {
-        if self.mode == Mode::Desktop && !self.catalog.detach_hint_hidden() {
-            self.menu = Some(Menu::DetachHint(target));
-            return None;
-        }
         self.menu = None;
-        Some(Action::Launch {
-            target,
-            hide_hint: false,
-        })
+        Some(Action::Launch(target))
     }
 
     fn open_view(&mut self, view: View) {
@@ -667,19 +632,18 @@ mod tests {
         let mut state = State::default();
         state.toggle_pin(home.join("work"));
         let catalog = Catalog::new(&paths, Config::default(), state, vec![], vec![]);
-        let mut app = App::new(catalog, Mode::Desktop, home.clone());
+        let mut app = App::new(catalog, home.clone());
 
         assert_eq!(app.key(KeyCode::Enter), None);
         assert_eq!(app.key(KeyCode::Char('1')), None);
         assert_eq!(app.key(KeyCode::Char('0')), None);
         assert_eq!(app.key(KeyCode::Char('n')), None);
-        assert_eq!(app.key(KeyCode::Char('5')), None);
         assert_eq!(
-            app.key(KeyCode::Enter),
-            Some(Action::Launch {
-                target: LaunchTarget::New(home.join("work"), Program::Bash),
-                hide_hint: false,
-            })
+            app.key(KeyCode::Char('5')),
+            Some(Action::Launch(LaunchTarget::New(
+                home.join("work"),
+                Program::Bash
+            )))
         );
         app.key(KeyCode::Char('/'));
         for letter in "qoa".chars() {
