@@ -7,11 +7,11 @@ sheepdg 是 herdr 的牧羊犬：一個在 herdr-core（`hc`）裡常駐的終�
 ## 基本
 
 - Rust + ratatui，單一執行檔。Repo：`~/Repositories/sheepdg`（之後推到私人 GitHub repo）。
-- 兩種執行模式，共用同一份資料：
-  - **電腦模式**（不在 hc 裡，沒有 `HC_TERMINAL_ID`）：Super+Shift+A 開終端機視窗跑 sheepdg（已開就聚焦）。選對話時以子行程執行 `hc attach <t>`，Ctrl+\ 離開後回到 sheepdg。
-  - **手機模式**（在 hc 裡，有 `HC_TERMINAL_ID`）：常駐一個名叫 `sheepdg` 的 hc 終端機，手機 Herdr app 清單看得到。因為巢狀 `hc attach` 按 Ctrl+\ 會跳出外層、回不來，這個模式不 attach：選對話時在背景開好或 resume 它的 hc 終端機（名字用對話標題），然後顯示「已開好『名稱』，請從 Herdr 清單打開」。
-- 介面文字一律繁體中文。
-- 手機不能按 Ctrl：Enter 跳出數字選單（1、2、3… 選動作）；電腦另外保留單鍵快捷鍵。不可有只能靠 Ctrl 才能做的事。
+- sheepdg 必須透過 herdr-core（`hc`）啟動每段對話，並將對話終端機嵌入右側窗格。即使不使用手機也需要 `hc`。
+- 電腦上用 sheepdg 管理對話；手機則透過 Tailscale 和 Herdr app 直接連到同一台電腦上的對話終端機，不需要在手機安裝或執行 sheepdg。
+- 在電腦以 Super+Shift+A 開啟 sheepdg 終端機視窗（已開啟就聚焦）。選對話時在右側窗格 attach 到其 hc 終端機；離開連線後回到 sheepdg。
+- 介面文字支援英文與繁體中文，預設為英文。
+- Enter 跳出數字選單（1、2、3… 選動作）；電腦另外保留單鍵快捷鍵。不可有只能靠 Ctrl 才能做的事。
 
 ## 資料來源（只讀，不改 agent 的紀錄，刪除除外）
 
@@ -40,7 +40,7 @@ sheepdg 是 herdr 的牧羊犬：一個在 herdr-core（`hc`）裡常駐的終�
 
 ## 操作
 
-- 選正在跑的對話 → attach 到它的 hc 終端機；選已關的 → 開新 hc 終端機 resume（手機模式只開不 attach，見上）。
+- 選正在跑的對話 → 在右側窗格 attach 到它的 hc 終端機；選已關的 → 開新 hc 終端機並 resume。
 - sheepdg 開的 hc 終端機要加 label（例如 `sheepdg=1`、agent、session id），用來對應對話。
 - 改名存在 sheepdg 自己的檔案，不改 agent 的紀錄。
 - 只有刪除，沒有封存。刪除前要確認。刪除先進垃圾桶（sheepdg 自己記錄，對話從清單消失但檔案還在），可從垃圾桶救回；30 天後才真正刪掉 agent 的紀錄。
@@ -56,6 +56,7 @@ sheepdg 是 herdr 的牧羊犬：一個在 herdr-core（`hc`）裡常駐的終�
 
 - 資料（改名、釘選、隱藏、最近資料夾、垃圾桶）：`~/.local/share/sheepdg/`（遵守 `XDG_DATA_HOME`）。
 - 設定：`~/.config/sheepdg/config.toml`（遵守 `XDG_CONFIG_HOME`）。
+- 語言使用設定檔最外層的 `language` 欄位，僅接受 `"en"`（預設的英文）和 `"zh-TW"`（繁體中文）。sheepdg 啟動時讀取設定，終端機介面、命令列說明、清理輸出和程式本身的錯誤訊息共用 `src/i18n.rs` 的翻譯表。對話內容和外部工具的輸出保留原文。
 
 ## hc 參考
 
@@ -67,9 +68,9 @@ sheepdg 是 herdr 的牧羊犬：一個在 herdr-core（`hc`）裡常駐的終�
 
 - TDD：先寫會失敗的測試，再寫程式。一次一件事，Conventional Commits。
 - 單元測試涵蓋上面每一條規則。
-- 畫面測試：ratatui `TestBackend` 輸出純文字快照比對。
+- 畫面測試：ratatui `TestBackend` 輸出純文字快照比對，預設為英文，另有繁體中文畫面快照。
 - 整合測試：暫存資料夾假造 `~/.claude`、`~/.codex`；假的 `hc` 放進 PATH 記錄被呼叫的指令。測試絕不碰真實的家目錄資料。
-- 截圖：每個畫面情境寫一個 VHS 腳本，PNG 存到 `docs/screenshots/`，用假資料。
+- 截圖：每個畫面情境寫一個 VHS 腳本，以各語言的假資料錄製，PNG 分別存到 `docs/screenshots/en/` 和 `docs/screenshots/zh-TW/`。
 
 ## 文件
 

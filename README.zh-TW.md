@@ -2,9 +2,17 @@
 
 # sheepdg
 
-sheepdg 是 herdr 的牧羊犬，用來管理 Claude Code 和 Codex 的對話。它用繁體中文終端機介面，將兩種對話依資料夾分組。執行中的對話排在前面，並標上 ●。每個資料夾最多先顯示五筆對話，其餘收在「更多…」。
+sheepdg 是 herdr 的牧羊犬，用來管理 Claude Code 和 Codex 的對話。它將兩種對話依資料夾分組，介面支援英文與繁體中文。執行中的對話排在前面，並標上 ●。每個資料夾最多先顯示五筆對話，其餘收在「更多…」。
 
-![電腦模式的對話清單、執行中的對話和訊息預覽](docs/screenshots/main-list.png)
+![電腦模式的對話清單、執行中的對話和訊息預覽](docs/screenshots/zh-TW/main-list.png)
+
+## 用手機接續對話
+
+sheepdg 會將每段對話都放在 herdr-core（`hc`）終端機中執行，讓你透過 Tailscale，在 Herdr iOS 或 Android app 接續同一個正在執行的 Claude Code 或 Codex 工作階段（[手機設定說明](https://herdr.dev/mobile/)）。電腦上只需使用 sheepdg，手機不必安裝 sheepdg。即使不使用手機也需要 `hc`，因為 sheepdg 透過它啟動並嵌入每段對話。
+
+1. 在電腦安裝 `hc` 和 sheepdg。
+2. 讓手機和電腦加入同一個 tailnet，並啟用 SSH 或 Tailscale SSH。
+3. 在 Herdr app 新增這台電腦，再點選對話的終端機即可接續。
 
 ## 需求
 
@@ -105,7 +113,10 @@ sheepdg 分成左右兩欄。左欄是對話清單，右欄預覽所選對話：
 
 以下是預設值。將 `interactive_only` 設為 `false`，啟動時就會顯示全部對話。
 
+在設定檔的最外層將 `language` 設為 `"zh-TW"` 可切換成繁體中文，預設值 `"en"` 為英文。此設定適用於終端機介面、命令列說明和清理輸出。修改後請重新啟動 sheepdg。
+
 ```toml
+language = "en"
 interactive_only = true
 
 [cleanup]
@@ -139,4 +150,4 @@ codex_days = 30
 scripts/screenshots.sh
 ```
 
-腳本會編譯 sheepdg，並使用虛構對話、隔離的家目錄和假的 `hc` 執行 `docs/tapes/` 裡的錄製腳本。PNG 會存到 `docs/screenshots/`。
+腳本會編譯 sheepdg，並使用虛構對話、隔離的家目錄和假的 `hc` 執行 `docs/tapes/` 裡的錄製腳本。英文 PNG 存到 `docs/screenshots/en/`，繁體中文 PNG 存到 `docs/screenshots/zh-TW/`。

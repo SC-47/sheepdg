@@ -2,9 +2,17 @@
 
 # sheepdg
 
-sheepdg is herdr's sheepdog for Claude Code and Codex conversations. It groups both agents' conversations by folder in a Traditional Chinese terminal UI. Running conversations appear first and carry a ●. Each folder shows up to five conversations, with the rest under 「更多…」.
+sheepdg is herdr's sheepdog for Claude Code and Codex conversations. It groups both agents' conversations by folder and supports English and Traditional Chinese. Running conversations appear first and carry a ●. Each folder shows up to five conversations, with the rest under **More…**.
 
-![Desktop conversation list with a running session and message preview](docs/screenshots/main-list.png)
+![Desktop conversation list with a running session and message preview](docs/screenshots/en/main-list.png)
+
+## Continue conversations on your phone
+
+sheepdg runs every conversation in a herdr-core (`hc`) terminal so you can pick up the same live Claude Code or Codex session remotely in the Herdr iOS or Android app over Tailscale ([mobile setup](https://herdr.dev/mobile/)). On your computer, use sheepdg; your phone does not need sheepdg. `hc` is required even if you never use a phone, because sheepdg starts and embeds every conversation through it.
+
+1. Install `hc` and sheepdg on your computer.
+2. Put your phone and computer on the same tailnet, with SSH or Tailscale SSH enabled.
+3. Add the computer in the Herdr app, then tap the conversation's terminal to continue.
 
 ## Requirements
 
@@ -62,7 +70,7 @@ sheepdg shows two panes. The conversation list is on the left. The right pane pr
 | Key | Action |
 | --- | --- |
 | ↑ or `k`, ↓ or `j` | Move up or down in a list. |
-| Enter | Open the selected row's menu, expand or collapse 「更多…」, or open Manage when the list is empty. |
+| Enter | Open the selected row's menu, expand or collapse **More…**, or open Manage when the list is empty. |
 | `o` | Open the selected conversation directly. |
 | `n` | Open the new-conversation menu for the selected row's folder. |
 | `p` | Open the selected conversation's full-width preview. |
@@ -105,7 +113,10 @@ Incognito options require the `claude-incognito` and `codex-incognito` commands 
 
 These are the defaults. Set `interactive_only = false` to show all conversations at startup.
 
+Set the top-level `language` to `"en"` for English (the default) or `"zh-TW"` for Traditional Chinese. The setting applies to the TUI and CLI, including help and cleanup output. Restart sheepdg after changing it.
+
 ```toml
+language = "en"
 interactive_only = true
 
 [cleanup]
@@ -139,4 +150,4 @@ Install VHS, ttyd, FFmpeg, a Chromium-based browser supported by VHS, Python 3, 
 scripts/screenshots.sh
 ```
 
-The script builds sheepdg and runs the tapes in `docs/tapes/` with invented conversations, an isolated home, and a fake `hc`. It writes the PNGs to `docs/screenshots/`.
+The script builds sheepdg and runs the tapes in `docs/tapes/` with invented conversations, an isolated home, and a fake `hc`. It writes the English PNGs to `docs/screenshots/en/` and the Traditional Chinese PNGs to `docs/screenshots/zh-TW/`.
