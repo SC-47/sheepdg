@@ -229,3 +229,17 @@ fn rename_input() {
         if key.id == "2" && value == "新話 2")
     );
 }
+
+#[test]
+fn folder_menu() {
+    let mut app = app(2, false, false);
+    press(&mut app, [KeyCode::Enter]);
+    insta::assert_snapshot!(screen(&mut app, 45, 16));
+    assert_eq!(
+        app.key(KeyCode::Char('2')),
+        Some(Action::Folder(
+            PathBuf::from("/fixture/牧場"),
+            sheepdg::tui::FolderAction::TogglePin
+        ))
+    );
+}

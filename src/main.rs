@@ -1,5 +1,5 @@
 use std::{
-    env,
+    env, fs,
     io::{self, Stdout},
     path::Path,
     process::ExitCode,
@@ -13,7 +13,7 @@ use crossterm::{
 };
 use ratatui::{backend::CrosstermBackend, Terminal};
 use sheepdg::{
-    tui::{launch, Action, App, Mode},
+    tui::{launch, Action, App, FolderAction, Mode},
     Catalog, HcClient, Herdr, OpenedTerminal, Paths, Store,
 };
 
@@ -99,6 +99,48 @@ fn perform(
                 Ok(())
             })?;
             return refresh(app, paths, herdr);
+        }
+        Action::AddFolder(input) => {
+            let input = input.trim();
+            anyhow::ensure!(!input.is_empty(), "請輸入資料夾路徑");
+            let folder = if input == "~" {
+                paths.home.clone()
+            } else if let Some(relative) = input.strip_prefix("~/") {
+                paths.home.join(relative)
+            } else {
+                input.into()
+            };
+            let folder = fs::canonicalize(&folder)
+                .with_context(|| format!("資料夾不存在或無法開啟：{}", folder.display()))?;
+            anyhow::ensure!(folder.is_dir(), "指定路徑不是資料夾");
+            anyhow::ensure!(
+                !folder.starts_with(paths.incognito_folder()),
+                "無痕資料夾不會加入清單"
+            );
+            remember_folder(paths, &folder)?;
+            return refresh(app, paths, herdr);
+        }
+        Action::Folder(folder, change) => {
+            let message = Store::new(paths).update(|state| {
+                Ok(match change {
+                    FolderAction::TogglePin if state.pinned_folders.remove(&folder) => "已取消釘選",
+                    FolderAction::TogglePin => {
+                        state.pinned_folders.insert(folder);
+                        "已釘選"
+                    }
+                    FolderAction::Hide => {
+                        state.hidden_folders.insert(folder);
+                        "已隱藏資料夾"
+                    }
+                    FolderAction::Unhide => {
+                        state.hidden_folders.remove(&folder);
+                        "已取消隱藏"
+                    }
+                })
+            })?;
+            refresh(app, paths, herdr)?;
+            app.status(message.into());
+            return Ok(());
         }
         Action::Refresh => return refresh(app, paths, herdr),
         Action::Quit => return Ok(()),

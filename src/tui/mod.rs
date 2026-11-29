@@ -55,9 +55,24 @@ pub enum Action {
     Open(SessionKey),
     New(PathBuf, Program),
     Rename(SessionKey, String),
+    AddFolder(String),
+    Folder(PathBuf, FolderAction),
     Index,
     Refresh,
     Quit,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum FolderAction {
+    TogglePin,
+    Hide,
+    Unhide,
+}
+
+#[derive(Clone, Copy)]
+enum View {
+    Conversations,
+    HiddenFolders,
 }
 
 pub enum Row<'a> {
@@ -101,10 +116,12 @@ enum Menu {
     Folder(PathBuf),
     New(PathBuf),
     Input(InputKind, TextInput),
+    Manage,
 }
 
 enum InputKind {
     Rename(SessionKey),
+    AddFolder,
 }
 
 struct TextInput {
@@ -166,6 +183,8 @@ pub struct App {
     full_text: bool,
     menu: Option<Menu>,
     selected: usize,
+    view: View,
+    view_selected: usize,
     list: ListState,
     preview_back: usize,
     preview_open: bool,
@@ -184,6 +203,8 @@ impl App {
             full_text: false,
             menu: None,
             selected: 0,
+            view: View::Conversations,
+            view_selected: 0,
             list: ListState::default(),
             preview_back: 0,
             preview_open: false,
@@ -268,6 +289,7 @@ impl App {
             catalog.toggle_interactive_only();
         }
         self.preserve_selection(|app| app.catalog = catalog);
+        self.view_selected = self.view_selected.min(self.view_len().saturating_sub(1));
     }
 
     pub fn full_text(&self) -> bool {
@@ -319,8 +341,11 @@ impl App {
         if let Some(Menu::Input(_, input)) = &mut self.menu {
             match key {
                 KeyCode::Enter => {
-                    if let Some(Menu::Input(InputKind::Rename(session), input)) = self.menu.take() {
-                        return Some(Action::Rename(session, input.value));
+                    if let Some(Menu::Input(kind, input)) = self.menu.take() {
+                        return Some(match kind {
+                            InputKind::Rename(session) => Action::Rename(session, input.value),
+                            InputKind::AddFolder => Action::AddFolder(input.value),
+                        });
                     }
                 }
                 KeyCode::Esc => self.menu = None,
@@ -350,7 +375,11 @@ impl App {
             }
             return None;
         }
+        if !matches!(self.view, View::Conversations) {
+            return self.view_key(key);
+        }
         match key {
+            KeyCode::Char('m') => self.menu = Some(Menu::Manage),
             KeyCode::Char('p') if matches!(self.selected(), Some(Row::Conversation { .. })) => {
                 self.preview_open = true
             }
@@ -437,7 +466,7 @@ impl App {
                     self.expanded.insert(folder);
                 }
             }
-            None => {}
+            None => self.menu = Some(Menu::Manage),
         }
     }
 
@@ -459,6 +488,25 @@ impl App {
                 self.menu = None;
                 self.preview_open = true;
             }
+            (Menu::Conversation(..), KeyCode::Char('5'))
+            | (Menu::Folder(_), KeyCode::Char('4')) => self.menu = Some(Menu::Manage),
+            (Menu::Manage, KeyCode::Char('1')) => {
+                self.menu = Some(Menu::Input(
+                    InputKind::AddFolder,
+                    TextInput::new(String::new()),
+                ));
+            }
+            (Menu::Manage, KeyCode::Char('2')) => self.open_view(View::HiddenFolders),
+            (Menu::Folder(folder), KeyCode::Char('2' | '3')) => {
+                let action = if key == KeyCode::Char('2') {
+                    FolderAction::TogglePin
+                } else {
+                    FolderAction::Hide
+                };
+                let folder = folder.clone();
+                self.menu = None;
+                return Some(Action::Folder(folder, action));
+            }
             (Menu::Folder(folder), KeyCode::Char('1')) => {
                 self.menu = Some(Menu::New(folder.clone()));
             }
@@ -470,6 +518,39 @@ impl App {
                 let action = Action::New(folder.clone(), program);
                 self.menu = None;
                 return Some(action);
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn open_view(&mut self, view: View) {
+        self.menu = None;
+        self.view = view;
+        self.view_selected = 0;
+    }
+
+    fn view_len(&self) -> usize {
+        match self.view {
+            View::Conversations => 0,
+            View::HiddenFolders => self.catalog.hidden_folders().count(),
+        }
+    }
+
+    fn view_key(&mut self, key: KeyCode) -> Option<Action> {
+        match key {
+            KeyCode::Esc | KeyCode::Char('0') => self.open_view(View::Conversations),
+            KeyCode::Char('r') => return Some(Action::Refresh),
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.view_selected = self.view_selected.saturating_sub(1);
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.view_selected =
+                    (self.view_selected + 1).min(self.view_len().saturating_sub(1));
+            }
+            KeyCode::Enter => {
+                let folder = self.catalog.hidden_folders().nth(self.view_selected)?;
+                return Some(Action::Folder(folder.to_path_buf(), FolderAction::Unhide));
             }
             _ => {}
         }
