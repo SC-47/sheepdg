@@ -126,7 +126,7 @@ codex_days = 30
 
 ## Trash and cleanup
 
-Moving a conversation to Trash requires confirmation. For a running conversation, confirmation first closes its matched Herdr terminals. The agent records stay on disk. Restore returns the conversation to the catalog. You can also permanently delete it from Trash after confirming.
+Trash shows deletion dates in your local time zone. Moving a conversation to Trash requires confirmation. For a running conversation, confirmation first closes its matched Herdr terminals. The agent records stay on disk. Restore returns the conversation to the catalog. You can also permanently delete it from Trash after confirming.
 
 Permanent deletion removes the Trash entry and any sheepdg rename after the agent records are deleted.
 

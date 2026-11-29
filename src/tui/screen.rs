@@ -155,7 +155,7 @@ impl App {
                     .collect(),
             ),
             View::Trash => (
-                " 垃圾桶 · 刪除日期（UTC） ",
+                " 垃圾桶 · 刪除日期 ",
                 "垃圾桶是空的",
                 "選單",
                 self.catalog
@@ -165,7 +165,11 @@ impl App {
                         let date = chrono::DateTime::from_timestamp_millis(row.deleted_at)
                             .map_or_else(
                                 || "日期不明".to_owned(),
-                                |at| at.format("%Y-%m-%d").to_string(),
+                                |at| {
+                                    at.with_timezone(&chrono::Local)
+                                        .format("%Y-%m-%d")
+                                        .to_string()
+                                },
                             );
                         ListItem::new(format!(
                             "{date} [{}] {}",

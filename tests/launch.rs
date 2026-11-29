@@ -167,6 +167,7 @@ printf '%s\n' "$*" >> "$HOME/codex.log"
         command.cwd(self.dir.path().canonicalize().unwrap());
         command.env_clear();
         command.env("TERM", "xterm-256color");
+        command.env("TZ", "Asia/Taipei");
         command.env(
             "PATH",
             std::env::join_paths([self.home.clone(), self.home.join("codex-cli")]).unwrap(),
@@ -565,6 +566,26 @@ fn add_pin_hide_and_unhide_folder() {
     tui.expect_screen("沒有隱藏的資料夾");
     tui.send("0");
     tui.expect_screen("~/手動加入");
+    tui.quit();
+}
+
+#[test]
+fn trash_displays_the_local_deletion_date() {
+    let fixture = Fixture::new();
+    let data = fixture.home.join("data/sheepdg");
+    fs::create_dir_all(&data).unwrap();
+    // 2024-12-31 23:00 UTC is already January 1 in Taipei.
+    fs::write(
+        data.join("state.json"),
+        r#"{"trash":{"claude":{"claude-closed":1735686000000}}}"#,
+    )
+    .unwrap();
+
+    let mut tui = fixture.start(true);
+    tui.send("m3");
+    tui.expect_screen("2025-01-01 [Claude] Claude Draft");
+    assert!(tui.parser.screen().contents().contains("刪除日期 ─"));
+    tui.send("0");
     tui.quit();
 }
 
