@@ -1,8 +1,9 @@
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{bail, Context, Result};
@@ -24,6 +25,7 @@ pub struct HcTerminal {
     pub name: Option<String>,
     #[serde(default)]
     pub labels: BTreeMap<String, String>,
+    pub cwd: Option<PathBuf>,
     pub created_ms: Option<i64>,
     /// Time of the reported status change, which can be absent.
     pub status_ms: Option<i64>,
@@ -156,6 +158,14 @@ pub trait Herdr {
     fn live_terminals(&self) -> Result<Vec<HcTerminal>>;
     fn start(&self, terminal: StartTerminal<'_>) -> Result<OpenedTerminal>;
     fn attach(&self, address: &str) -> Result<()>;
+
+    fn label_session(&self, _address: &str, _id: &str) -> Result<()> {
+        bail!("Herdr 無法設定對話標籤")
+    }
+
+    fn kill(&self, _address: &str) -> Result<()> {
+        bail!("Herdr 無法關閉終端機")
+    }
 }
 
 impl Herdr for HcClient {
@@ -167,6 +177,8 @@ impl Herdr for HcClient {
         let base = terminal_name(terminal.name, terminal.agent);
         let agent = format!("agent={}", terminal.agent);
         let session_label = terminal.session.map(|key| format!("session_id={}", key.id));
+        let launch_label = (terminal.agent == "codex" && terminal.session.is_none())
+            .then(|| format!("launch_ms={}", now_ms()));
         for attempt in 1..=100 {
             let name = if attempt == 1 {
                 base.clone()
@@ -189,7 +201,7 @@ impl Herdr for HcClient {
                 OsStr::new("--label"),
                 OsStr::new(&agent),
             ];
-            if let Some(label) = &session_label {
+            if let Some(label) = session_label.as_ref().or(launch_label.as_ref()) {
                 args.extend([OsStr::new("--label"), OsStr::new(label)]);
             }
             args.push(OsStr::new("--"));
@@ -220,6 +232,18 @@ impl Herdr for HcClient {
             }
         }
         bail!("Herdr 沒有可用的終端機名稱「{base}」");
+    }
+
+    fn label_session(&self, address: &str, id: &str) -> Result<()> {
+        self.request(&["label", "--json", address, &format!("session_id={id}")])?;
+        Ok(())
+    }
+
+    fn kill(&self, address: &str) -> Result<()> {
+        match self.request(&["kill", "--json", address]) {
+            Err(error) if is_error(&error, "not_found") => Ok(()),
+            result => result.map(|_| ()),
+        }
     }
 
     fn attach(&self, address: &str) -> Result<()> {
@@ -255,10 +279,27 @@ fn terminal_name(title: &str, fallback: &str) -> String {
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join("-");
-    let name = slug[..slug.len().min(32)].trim_matches('-');
+    let slug = slug.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+    let slug = if slug
+        .strip_prefix('t')
+        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+    {
+        format!("{fallback}-{slug}")
+    } else {
+        slug.to_owned()
+    };
+    let name = slug[..slug.len().min(32)].trim_end_matches('-');
     if name.is_empty() {
         fallback.to_owned()
     } else {
         name.to_owned()
     }
+}
+
+pub fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| {
+            duration.as_millis().min(i64::MAX as u128) as i64
+        })
 }

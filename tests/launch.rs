@@ -107,14 +107,26 @@ impl Fixture {
 printf '%s\t' "$@" >> "$HOME/hc.log"
 printf '\n' >> "$HOME/hc.log"
 case "$1" in
-  ls) echo '{"terminals":[{"address":"t1","state":"live"}]}' ;;
-  get) echo '{"address":"t1","state":"live","name":"live-chat","labels":{"sheepdg":"1","agent":"claude","session_id":"claude-live"}}' ;;
+  ls)
+    if [ -f "$HOME/pending" ]; then
+      echo '{"terminals":[{"address":"t1","state":"live"},{"address":"t99","state":"live"}]}'
+    else
+      echo '{"terminals":[{"address":"t1","state":"live"}]}'
+    fi ;;
+  get)
+    if [ "$3" = t99 ]; then
+      read launch < "$HOME/pending"
+      printf '{"address":"t99","state":"live","cwd":"%s/work with spaces","labels":{"sheepdg":"1","agent":"codex","launch_ms":"%s"}}\n' "$HOME" "$launch"
+    else
+      echo '{"address":"t1","state":"live","name":"live-chat","labels":{"sheepdg":"1","agent":"claude","session_id":"claude-live"}}'
+    fi ;;
   run)
     if [ "$9" = bash ]; then
       echo '{"error":{"kind":"name_taken"}}' >&2
       exit 1
     fi
     echo '{"address":"t99","state":"live"}' ;;
+  label) echo '{}' ;;
   attach) printf 'FAKE ATTACH\n' ;;
   *) exit 2 ;;
 esac
@@ -402,7 +414,29 @@ fn launch_in_mode(phone: bool) {
         expected_calls.extend(listing.clone());
     }
     tui.quit();
-    assert_eq!(fixture.calls(), expected_calls);
+    let mut actual = fixture.calls();
+    for call in &mut actual {
+        if call.first().is_some_and(|verb| verb == "run")
+            && call.iter().any(|arg| arg == "claude")
+            && !call.iter().any(|arg| arg == "--resume")
+        {
+            let id = call.last().unwrap().clone();
+            let uuid = uuid::Uuid::parse_str(&id).unwrap();
+            assert_eq!(uuid.get_version_num(), 4);
+            assert!(call.contains(&format!("session_id={id}")));
+            assert_eq!(call[call.len() - 2], "--session-id");
+            call.truncate(call.len() - 2);
+            let label = call
+                .iter()
+                .position(|arg| arg == &format!("session_id={id}"))
+                .unwrap();
+            call.drain(label - 1..=label);
+        }
+        if let Some(label) = call.iter().position(|arg| arg.starts_with("launch_ms=")) {
+            call.drain(label - 1..=label);
+        }
+    }
+    assert_eq!(actual, expected_calls);
     assert!(fixture.home.join("data/sheepdg/state.json").is_file());
 }
 
@@ -429,4 +463,45 @@ fn full_text_search_can_find_messages_older_than_the_preview() {
     tui.send("/older-codex-needle\r");
     tui.expect_screen("Codex Notes");
     tui.quit();
+}
+
+#[test]
+fn refresh_links_newest_unclaimed_codex_thread_in_the_launch_folder() {
+    let fixture = Fixture::new();
+    let mut tui = fixture.start(true);
+    tui.send("\r12");
+    tui.expect_screen("已開好『codex』");
+    let calls = fixture.calls();
+    let start = calls.iter().find(|call| call[0] == "run").unwrap();
+    let launched: i64 = start
+        .iter()
+        .find_map(|arg| arg.strip_prefix("launch_ms="))
+        .unwrap()
+        .parse()
+        .unwrap();
+    fs::write(fixture.home.join("pending"), launched.to_string()).unwrap();
+    let db = rusqlite::Connection::open(fixture.home.join("codex/state_5.sqlite")).unwrap();
+    db.execute_batch(
+        "CREATE TABLE threads(id TEXT, cwd TEXT, created_at_ms INTEGER, source TEXT, title TEXT);",
+    )
+    .unwrap();
+    for (id, cwd, time) in [
+        ("old", fixture.work.clone(), launched - 1),
+        ("first", fixture.work.clone(), launched + 1),
+        ("newest", fixture.work.clone(), launched + 2),
+        ("other", fixture.home.join("other"), launched + 3),
+    ] {
+        db.execute(
+            "INSERT INTO threads VALUES (?1, ?2, ?3, 'cli', ?1)",
+            rusqlite::params![id, cwd.to_str(), time],
+        )
+        .unwrap();
+    }
+    tui.send("r");
+    tui.expect_screen("● [Codex] newest");
+    tui.quit();
+    assert!(fixture
+        .calls()
+        .iter()
+        .any(|call| call == &["label", "--json", "t99", "session_id=newest"]));
 }
