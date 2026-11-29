@@ -113,6 +113,7 @@ pub struct App {
     selected: usize,
     list: ListState,
     preview_back: usize,
+    preview_open: bool,
     status: Option<String>,
 }
 
@@ -130,6 +131,7 @@ impl App {
             selected: 0,
             list: ListState::default(),
             preview_back: 0,
+            preview_open: false,
             status: None,
         }
     }
@@ -266,7 +268,25 @@ impl App {
             return self.menu_key(key);
         }
         self.status = None;
+        if self.preview_open {
+            match key {
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('p' | '0') => {
+                    self.preview_open = false
+                }
+                KeyCode::Up | KeyCode::Char('[' | 'k') => {
+                    self.preview_back = self.preview_back.saturating_add(3)
+                }
+                KeyCode::Down | KeyCode::Char(']' | 'j') => {
+                    self.preview_back = self.preview_back.saturating_sub(3)
+                }
+                _ => {}
+            }
+            return None;
+        }
         match key {
+            KeyCode::Char('p') if matches!(self.selected(), Some(Row::Conversation { .. })) => {
+                self.preview_open = true
+            }
             KeyCode::Char('r') => return Some(Action::Refresh),
             KeyCode::Up | KeyCode::Char('k') => {
                 self.selected = self.selected.saturating_sub(1);
@@ -359,6 +379,10 @@ impl App {
                 let action = Action::Open(session.clone());
                 self.menu = None;
                 return Some(action);
+            }
+            (Menu::Conversation(..), KeyCode::Char('4')) => {
+                self.menu = None;
+                self.preview_open = true;
             }
             (Menu::Folder(folder), KeyCode::Char('1')) => {
                 self.menu = Some(Menu::New(folder.clone()));

@@ -28,8 +28,10 @@ impl App {
             Constraint::Length(footer_height),
         ])
         .areas(area);
-        let [list, preview] = if narrow {
-            Layout::vertical([Constraint::Percentage(55), Constraint::Percentage(45)]).areas(body)
+        let [list, preview] = if self.preview_open {
+            [Rect::default(), body]
+        } else if narrow {
+            [body, Rect::default()]
         } else {
             Layout::horizontal([Constraint::Percentage(48), Constraint::Percentage(52)]).areas(body)
         };
@@ -99,45 +101,20 @@ impl App {
                 list_state,
             );
         }
-        let text = match rows.get(self.selected) {
-            Some(Row::Conversation { entry }) if !entry.conversation.preview.is_empty() => {
-                let mut lines = Vec::new();
-                for message in &entry.conversation.preview {
-                    let role = match message.role {
-                        Role::User => "你",
-                        Role::Assistant => agent_name(entry.conversation.agent),
-                    };
-                    lines.push(Line::from(role).bold());
-                    lines.extend(message.text.lines().map(Line::from));
-                    lines.push(Line::default());
-                }
-                lines.pop();
-                lines
-            }
-            Some(Row::Conversation { .. }) => vec![Line::from("沒有可預覽的訊息")],
-            _ => vec![Line::from("選取對話查看最近訊息")],
-        };
-        let paragraph = Paragraph::new(text)
-            .block(Block::bordered().title(" 預覽 "))
-            .wrap(Wrap { trim: false });
-        let offset = paragraph
-            .line_count(preview.width.saturating_sub(2))
-            .saturating_sub(usize::from(preview.height));
-        let back = self.preview_back.min(offset);
-        frame.render_widget(
-            paragraph.scroll(((offset - back).min(usize::from(u16::MAX)) as u16, 0)),
-            preview,
-        );
-        self.preview_back = back;
+        if !preview.is_empty() {
+            self.preview_back = self.render_preview(frame, preview, rows.get(self.selected));
+        }
 
-        let keys = if self.editing {
+        let keys = if self.preview_open {
+            "↑↓／jk 捲動　0／Esc 返回"
+        } else if self.editing {
             "Enter 確定　Esc 清除"
         } else if self.menu.is_some() {
             "數字 選擇　0／Esc 取消　q 離開"
         } else if narrow {
-            "↑↓／jk 移動　Enter 選單　/ 搜尋\nf 全文　a 篩選　r 更新　q 離開\n[ ] 捲動預覽"
+            "↑↓／jk 移動　Enter 選單　/ 搜尋\nf 全文　a 篩選　r 更新　q 離開\np 預覽"
         } else {
-            "↑↓／jk 移動  Enter 選單  o 開啟  n 新建  / 搜尋  f 全文  a 篩選  r 更新  q 離開\n[ ] 捲動預覽"
+            "↑↓／jk 移動  Enter 選單  o 開啟  n 新建  / 搜尋  f 全文  a 篩選  r 更新  q 離開\np 預覽  [ ] 捲動預覽"
         };
         let (status, help) = if let Some(message) = &self.status {
             let [status, help] =
@@ -162,6 +139,39 @@ impl App {
         if let Some(menu) = &self.menu {
             self.render_menu(frame, area, menu);
         }
+    }
+
+    fn render_preview(&self, frame: &mut Frame<'_>, preview: Rect, row: Option<&Row<'_>>) -> usize {
+        let text = match row {
+            Some(Row::Conversation { entry }) if !entry.conversation.preview.is_empty() => {
+                let mut lines = Vec::new();
+                for message in &entry.conversation.preview {
+                    let role = match message.role {
+                        Role::User => "你",
+                        Role::Assistant => agent_name(entry.conversation.agent),
+                    };
+                    lines.push(Line::from(role).bold());
+                    lines.extend(message.text.lines().map(Line::from));
+                    lines.push(Line::default());
+                }
+                lines.pop();
+                lines
+            }
+            Some(Row::Conversation { .. }) => vec![Line::from("沒有可預覽的訊息")],
+            _ => vec![Line::from("選取對話查看最近訊息")],
+        };
+        let paragraph = Paragraph::new(text)
+            .block(Block::bordered().title(" 預覽 "))
+            .wrap(Wrap { trim: false });
+        let offset = paragraph
+            .line_count(preview.width)
+            .saturating_sub(usize::from(preview.height));
+        let back = self.preview_back.min(offset);
+        frame.render_widget(
+            paragraph.scroll(((offset - back).min(usize::from(u16::MAX)) as u16, 0)),
+            preview,
+        );
+        back
     }
 
     fn folder_name(&self, folder: &Path) -> String {
@@ -204,7 +214,7 @@ impl App {
                 (
                     " 對話操作 ",
                     title.lines().next().unwrap_or_default().to_owned(),
-                    vec![Line::from(label)],
+                    vec![Line::from(label), Line::from("4  預覽")],
                 )
             }
             Menu::Folder(folder) => (
