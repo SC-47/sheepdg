@@ -21,6 +21,7 @@ pub struct Catalog {
     live: BTreeMap<SessionKey, HcTerminal>,
 }
 
+#[derive(Clone)]
 pub struct ListedConversation<'a> {
     pub conversation: &'a Conversation,
     pub title: Option<&'a str>,
@@ -113,6 +114,13 @@ impl Catalog {
     }
 
     pub fn groups(&self) -> Vec<FolderGroup<'_>> {
+        self.groups_matching(|_, _| true)
+    }
+
+    pub(crate) fn groups_matching(
+        &self,
+        include: impl Fn(&Path, Option<&ListedConversation<'_>>) -> bool,
+    ) -> Vec<FolderGroup<'_>> {
         let mut groups = BTreeMap::<&Path, Vec<ListedConversation<'_>>>::new();
         let visible = |folder: &Path| {
             !folder.starts_with(&self.incognito) && !self.state.hidden_folders.contains(folder)
@@ -123,7 +131,7 @@ impl Catalog {
             .iter()
             .chain(&self.state.recent_folders)
         {
-            if visible(folder) {
+            if visible(folder) && include(folder, None) {
                 groups.entry(folder).or_default();
             }
         }
@@ -135,14 +143,14 @@ impl Catalog {
             }
             let key = conversation.key();
             if self.state.deleted_at(&key).is_none() {
-                groups
-                    .entry(&conversation.folder)
-                    .or_default()
-                    .push(ListedConversation {
-                        conversation,
-                        title: conversation.title(self.state.rename_for(&key)),
-                        terminal: self.live.get(&key),
-                    });
+                let entry = ListedConversation {
+                    conversation,
+                    title: conversation.title(self.state.rename_for(&key)),
+                    terminal: self.live.get(&key),
+                };
+                if include(&conversation.folder, Some(&entry)) {
+                    groups.entry(&conversation.folder).or_default().push(entry);
+                }
             }
         }
 

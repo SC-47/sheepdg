@@ -20,3 +20,5 @@ mod hc;
 
 pub use catalog::{Catalog, FolderGroup, ListedConversation};
 pub use hc::{HcClient, HcStatus, HcTerminal};
+
+pub mod tui;
