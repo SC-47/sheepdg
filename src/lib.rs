@@ -1,4 +1,4 @@
-//! Data layer for the sheepdg conversation manager.
+//! Conversation catalog and terminal interface for sheepdg.
 
 mod claude;
 mod codex;
@@ -19,6 +19,6 @@ mod catalog;
 mod hc;
 
 pub use catalog::{Catalog, FolderGroup, ListedConversation};
-pub use hc::{HcClient, HcStatus, HcTerminal};
+pub use hc::{HcClient, HcStatus, HcTerminal, Herdr, OpenedTerminal, StartTerminal};
 
 pub mod tui;

@@ -1,0 +1,412 @@
+#![cfg(unix)]
+
+use std::{
+    fs,
+    io::{Read, Write},
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver},
+    thread,
+    time::{Duration, Instant},
+};
+
+use portable_pty::{native_pty_system, Child, CommandBuilder, PtySize};
+use serde_json::json;
+use tempfile::{tempdir_in, TempDir};
+
+struct Fixture {
+    dir: TempDir,
+    home: PathBuf,
+    work: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempdir_in(".").unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let work = home.join("work with spaces");
+        for folder in [
+            work.clone(),
+            home.join("Projects/chat/incognito"),
+            home.join("claude/projects/work"),
+            home.join("codex/sessions"),
+            home.join("config/sheepdg"),
+            home.join("data"),
+        ] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        fs::write(
+            home.join("config/sheepdg/config.toml"),
+            "interactive_only = true",
+        )
+        .unwrap();
+
+        for (id, title, time) in [
+            ("claude-closed", "Claude Draft", 2024),
+            ("claude-live", "Live Chat", 2023),
+        ] {
+            let mut rows = vec![
+                json!({"type":"custom-title", "customTitle":title, "sessionId":id}),
+                json!({"type":"user","sessionId":id,"cwd":work,"entrypoint":"cli",
+                    "timestamp":format!("{time}-01-01T00:00:00Z"),"message":{"content":"first turn"}}),
+            ];
+            if id == "claude-closed" {
+                for n in 0..8 {
+                    let body = if n == 0 {
+                        "older-claude-needle"
+                    } else {
+                        "recent turn"
+                    };
+                    rows.push(
+                        json!({"type":"assistant","sessionId":id,"message":{"content":body}}),
+                    );
+                }
+            }
+            fs::write(
+                home.join(format!("claude/projects/work/{id}.jsonl")),
+                rows.iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+            .unwrap();
+        }
+        let mut rows = vec![
+            json!({"type":"session_meta","payload":{"id":"codex-closed","cwd":work,"source":"cli",
+                "timestamp":"2022-01-01T00:00:00Z"}}),
+            json!({"type":"event_msg","payload":{"type":"user_message","message":"Codex Notes"}}),
+        ];
+        for n in 0..8 {
+            let body = if n == 0 {
+                "older-codex-needle"
+            } else {
+                "recent turn"
+            };
+            rows.push(
+                json!({"type":"event_msg","payload":{"type":"agent_message","message":body}}),
+            );
+        }
+        fs::write(
+            home.join("codex/sessions/rollout.jsonl"),
+            rows.iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+        .unwrap();
+
+        let fake = home.join("hc");
+        fs::write(
+            &fake,
+            r#"#!/bin/sh
+printf '%s\t' "$@" >> "$HOME/hc.log"
+printf '\n' >> "$HOME/hc.log"
+case "$1" in
+  ls) echo '{"terminals":[{"address":"t1","state":"live"}]}' ;;
+  get) echo '{"address":"t1","state":"live","name":"live-chat","labels":{"sheepdg":"1","agent":"claude","session_id":"claude-live"}}' ;;
+  run)
+    if [ "$9" = bash ]; then
+      echo '{"error":{"kind":"name_taken"}}'
+      exit 1
+    fi
+    echo '{"address":"t99","state":"live"}' ;;
+  attach) printf 'FAKE ATTACH\n' ;;
+  *) exit 2 ;;
+esac
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(fake, fs::Permissions::from_mode(0o700)).unwrap();
+        Self { dir, home, work }
+    }
+
+    fn start(&self, phone: bool) -> Tui {
+        let pty = native_pty_system()
+            .openpty(PtySize {
+                rows: 24,
+                cols: 100,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .unwrap();
+        let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_sheepdg"));
+        command.cwd(self.dir.path().canonicalize().unwrap());
+        command.env_clear();
+        command.env("TERM", "xterm-256color");
+        command.env("PATH", &self.home);
+        command.env("HOME", &self.home);
+        for (key, folder) in [
+            ("CLAUDE_CONFIG_DIR", "claude"),
+            ("CODEX_HOME", "codex"),
+            ("XDG_CONFIG_HOME", "config"),
+            ("XDG_DATA_HOME", "data"),
+            ("XDG_CACHE_HOME", "cache"),
+            ("XDG_STATE_HOME", "state"),
+            ("XDG_RUNTIME_DIR", "runtime"),
+        ] {
+            command.env(key, self.home.join(folder));
+        }
+        if phone {
+            command.env("HC_TERMINAL_ID", "t-phone");
+        }
+        let child = pty.slave.spawn_command(command).unwrap();
+        drop(pty.slave);
+        let mut reader = pty.master.try_clone_reader().unwrap();
+        let writer = pty.master.take_writer().unwrap();
+        let (send, output) = mpsc::channel();
+        thread::spawn(move || {
+            let mut buf = [0; 8192];
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 || send.send(buf[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut tui = Tui {
+            _pty: pty.master,
+            child,
+            writer,
+            output,
+            pending: Vec::new(),
+            parser: vt100::Parser::new(24, 100, 0),
+        };
+        tui.expect_screen("Live Chat");
+        tui
+    }
+
+    fn calls(&self) -> Vec<Vec<String>> {
+        fs::read_to_string(self.home.join("hc.log"))
+            .unwrap()
+            .lines()
+            .map(|line| {
+                line.trim_end_matches('\t')
+                    .split('\t')
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .collect()
+    }
+}
+
+struct Tui {
+    _pty: Box<dyn portable_pty::MasterPty + Send>,
+    child: Box<dyn Child + Send + Sync>,
+    writer: Box<dyn Write + Send>,
+    output: Receiver<Vec<u8>>,
+    pending: Vec<u8>,
+    parser: vt100::Parser,
+}
+
+impl Tui {
+    fn expect(&mut self, text: &str) {
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(index) = self
+                .pending
+                .windows(text.len())
+                .position(|window| window == text.as_bytes())
+            {
+                self.pending.drain(..index + text.len());
+                return;
+            }
+            self.read_output(until, text);
+        }
+    }
+
+    fn expect_screen(&mut self, text: &str) {
+        let until = Instant::now() + Duration::from_secs(5);
+        while !self.parser.screen().contents().contains(text) {
+            self.read_output(until, text);
+        }
+        self.pending.clear();
+    }
+
+    fn read_output(&mut self, until: Instant, text: &str) {
+        let chunk = self
+            .output
+            .recv_timeout(until.saturating_duration_since(Instant::now()))
+            .unwrap_or_else(|error| {
+                panic!(
+                    "waiting for {text:?}: {error}; screen: {}",
+                    self.parser.screen().contents()
+                )
+            });
+        self.parser.process(&chunk);
+        self.pending.extend(chunk);
+    }
+
+    fn send(&mut self, keys: &str) {
+        self.writer.write_all(keys.as_bytes()).unwrap();
+        self.writer.flush().unwrap();
+    }
+
+    fn quit(&mut self) {
+        self.send("q");
+        self.expect("\x1b[?1049l");
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                assert!(status.success());
+                break;
+            }
+            assert!(Instant::now() < until, "sheepdg did not exit");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+impl Drop for Tui {
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+fn run_args(
+    folder: &Path,
+    name: &str,
+    agent: &str,
+    session: Option<&str>,
+    argv: &[&str],
+) -> Vec<String> {
+    let labels = format!("agent={agent}");
+    let session = session.map(|id| format!("session_id={id}"));
+    let mut args = vec![
+        "run",
+        "--bg",
+        "--json",
+        "--outlive-parent",
+        "--no-notify",
+        "--cwd",
+        folder.as_os_str().to_str().unwrap(),
+        "--name",
+        name,
+        "--label",
+        "sheepdg=1",
+        "--label",
+        &labels,
+    ];
+    if let Some(session) = &session {
+        args.extend(["--label", session]);
+    }
+    args.push("--");
+    args.extend_from_slice(argv);
+    args.into_iter().map(str::to_owned).collect()
+}
+
+fn launch_in_mode(phone: bool) {
+    let fixture = Fixture::new();
+    let mut tui = fixture.start(phone);
+    let expected = [
+        ("j\r1", "live-chat", None),
+        (
+            "j\r1",
+            "claude-draft",
+            Some(run_args(
+                &fixture.work,
+                "claude-draft",
+                "claude",
+                Some("claude-closed"),
+                &["claude", "--resume", "claude-closed"],
+            )),
+        ),
+        (
+            "j\r1",
+            "codex-notes",
+            Some(run_args(
+                &fixture.work,
+                "codex-notes",
+                "codex",
+                Some("codex-closed"),
+                &["codex", "resume", "codex-closed"],
+            )),
+        ),
+        (
+            "kkk\r11",
+            "claude",
+            Some(run_args(
+                &fixture.work,
+                "claude",
+                "claude",
+                None,
+                &["claude"],
+            )),
+        ),
+        (
+            "\r12",
+            "codex",
+            Some(run_args(&fixture.work, "codex", "codex", None, &["codex"])),
+        ),
+        (
+            "\r13",
+            "claude-incognito",
+            Some(run_args(
+                &fixture.home.join("Projects/chat/incognito"),
+                "claude-incognito",
+                "claude-incognito",
+                None,
+                &["claude-incognito"],
+            )),
+        ),
+        (
+            "\r14",
+            "codex-incognito",
+            Some(run_args(
+                &fixture.home.join("Projects/chat/incognito"),
+                "codex-incognito",
+                "codex-incognito",
+                None,
+                &["codex-incognito"],
+            )),
+        ),
+        (
+            "\r15",
+            "bash-2",
+            Some(run_args(&fixture.work, "bash-2", "bash", None, &["bash"])),
+        ),
+    ];
+    let listing = [
+        vec!["ls".into(), "--all".into(), "--json".into()],
+        vec!["get".into(), "--json".into(), "t1".into()],
+    ];
+    let mut expected_calls: Vec<Vec<String>> = listing.to_vec();
+    for (index, (keys, name, run)) in expected.into_iter().enumerate() {
+        tui.send(keys);
+        if index < 3 {
+            expected_calls.extend(listing.clone());
+        }
+        if name == "bash-2" {
+            expected_calls.push(run_args(&fixture.work, "bash", "bash", None, &["bash"]));
+        }
+        let address = if let Some(run) = run {
+            expected_calls.push(run);
+            "t99"
+        } else {
+            "t1"
+        };
+        if phone {
+            tui.expect_screen(&format!("已開好『{name}』，請從 Herdr 清單打開"));
+        } else {
+            tui.expect("\x1b[?1049l");
+            tui.expect("FAKE ATTACH");
+            tui.expect("\x1b[?1049h");
+            expected_calls.push(vec!["attach".into(), address.into()]);
+        }
+        expected_calls.extend(listing.clone());
+    }
+    tui.quit();
+    assert_eq!(fixture.calls(), expected_calls);
+    assert!(fixture.home.join("data/sheepdg/state.json").is_file());
+}
+
+#[test]
+fn desktop_open_resume_and_new() {
+    launch_in_mode(false);
+}
+
+#[test]
+fn phone_open_resume_and_new() {
+    launch_in_mode(true);
+}

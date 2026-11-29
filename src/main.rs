@@ -1,1 +1,171 @@
-fn main() {}
+use std::{
+    env,
+    io::{self, Stdout},
+    path::Path,
+    process::ExitCode,
+};
+
+use anyhow::{Context, Result};
+use crossterm::{
+    event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind, KeyModifiers},
+    execute,
+    terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use ratatui::{backend::CrosstermBackend, Terminal};
+use sheepdg::{
+    tui::{launch, Action, App, Mode},
+    Catalog, HcClient, Herdr, OpenedTerminal, Paths, Store,
+};
+
+fn main() -> ExitCode {
+    match run(&HcClient::default()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("sheepdg 發生錯誤：{error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(herdr: &impl Herdr) -> Result<()> {
+    let paths = Paths::from_env()?;
+    let mode = if env::var_os("HC_TERMINAL_ID").is_some() {
+        Mode::Phone
+    } else {
+        Mode::Desktop
+    };
+    let mut app = App::new(Catalog::load(&paths, herdr)?, mode, paths.home.clone());
+    let mut screen = Screen::new()?;
+    loop {
+        screen.0.draw(|frame| app.draw(frame))?;
+        let action = match event::read()? {
+            Event::Key(key)
+                if key.kind != KeyEventKind::Release
+                    && !key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                app.key(key.code)
+            }
+            Event::Paste(text) => {
+                app.paste(&text);
+                None
+            }
+            _ => None,
+        };
+        let Some(action) = action else { continue };
+        if action == Action::Quit {
+            return Ok(());
+        }
+        if let Err(error) = perform(action, &mut app, &mut screen, mode, &paths, herdr) {
+            app.status(format!("操作失敗：{error:#}"));
+        }
+    }
+}
+
+fn perform(
+    action: Action,
+    app: &mut App,
+    screen: &mut Screen,
+    mode: Mode,
+    paths: &Paths,
+    herdr: &impl Herdr,
+) -> Result<()> {
+    let (opened, folder) = match action {
+        Action::Open(key) => {
+            let entry = app.conversation(&key).context("找不到這筆對話")?;
+            (
+                launch::open(herdr, &entry)?,
+                Some(entry.conversation.folder.clone()),
+            )
+        }
+        Action::New(folder, program) => (
+            launch::start(herdr, paths, &folder, program)?,
+            (!program.incognito()).then_some(folder),
+        ),
+        Action::Refresh => return refresh(app, paths, herdr),
+        Action::Index | Action::Quit => return Ok(()),
+    };
+    let remember = folder
+        .as_deref()
+        .map(|folder| remember_folder(paths, folder))
+        .transpose();
+    finish(screen, mode, &opened, herdr)?;
+    let refresh = refresh(app, paths, herdr);
+    if mode == Mode::Phone {
+        app.opened(&opened.name);
+    }
+    if let Err(error) = remember.map(|_| ()).and(refresh) {
+        app.append_status(format!("更新清單失敗：{error:#}"));
+    }
+    Ok(())
+}
+
+fn remember_folder(paths: &Paths, folder: &Path) -> Result<()> {
+    Store::new(paths).update(|state| {
+        state.remember_folder(folder.to_path_buf());
+        Ok(())
+    })
+}
+
+fn finish(
+    screen: &mut Screen,
+    mode: Mode,
+    opened: &OpenedTerminal,
+    herdr: &impl Herdr,
+) -> Result<()> {
+    if mode == Mode::Desktop {
+        screen.with_suspended(|| herdr.attach(&opened.address))?;
+    }
+    Ok(())
+}
+
+fn refresh(app: &mut App, paths: &Paths, herdr: &impl Herdr) -> Result<()> {
+    app.replace_catalog(Catalog::load(paths, herdr)?);
+    Ok(())
+}
+
+struct Screen(Terminal<CrosstermBackend<Stdout>>);
+
+impl Screen {
+    fn new() -> Result<Self> {
+        let mut screen = Self(Terminal::new(CrosstermBackend::new(io::stdout()))?);
+        screen.enter()?;
+        Ok(screen)
+    }
+
+    fn enter(&mut self) -> Result<()> {
+        terminal::enable_raw_mode()?;
+        execute!(
+            self.0.backend_mut(),
+            EnterAlternateScreen,
+            EnableBracketedPaste
+        )?;
+        self.0.clear()?;
+        Ok(())
+    }
+
+    fn leave(&mut self) -> Result<()> {
+        let raw = terminal::disable_raw_mode();
+        let display = execute!(
+            self.0.backend_mut(),
+            DisableBracketedPaste,
+            LeaveAlternateScreen
+        );
+        let cursor = self.0.show_cursor();
+        raw.and(display).and(cursor)?;
+        Ok(())
+    }
+
+    fn with_suspended(&mut self, action: impl FnOnce() -> Result<()>) -> Result<()> {
+        let action = self.leave().and_then(|()| action());
+        self.enter()?;
+        action
+    }
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        let _ = self.leave();
+    }
+}
