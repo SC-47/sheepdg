@@ -23,7 +23,6 @@ pub fn run(
     let config = Config::load(paths)?.cleanup;
     let store = Store::new(paths);
     let state = store.load()?;
-    let codex_rows = read_codex(&paths.codex_home)?;
     let mut terminals = resolved_terminals(paths, hc)?;
     let mut failures = 0;
     let mut reported = 0;
@@ -76,7 +75,7 @@ pub fn run(
         .trashed_sessions()
         .filter(|(_, deleted_at)| *deleted_at < trash_before)
         .map(|(key, deleted_at)| (key, Some(deleted_at)));
-    let retention = codex_rows
+    let retention = read_codex(&paths.codex_home)?
         .into_iter()
         .filter(|row| row.updated_at_ms > 0 && row.updated_at_ms < codex_before)
         .map(|row| row.key())
@@ -141,10 +140,7 @@ fn resolved_terminals(paths: &Paths, hc: &impl Herdr) -> Result<Vec<HcTerminal>>
 
 fn expired_idle(terminal: &HcTerminal, cutoff: i64) -> bool {
     terminal.state == "live"
-        && terminal
-            .labels
-            .get("sheepdg")
-            .is_some_and(|label| label == "1")
+        && terminal.labels.contains_key("sheepdg")
         && terminal
             .status
             .as_ref()
