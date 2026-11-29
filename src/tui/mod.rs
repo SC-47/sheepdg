@@ -774,9 +774,7 @@ mod tests {
     #[test]
     fn shortcuts_work_with_single_keys_and_search_treats_them_as_text() {
         let home = PathBuf::from("/fixture");
-        let paths =
-            Paths::from_lookup(|name| (name == "HOME").then(|| home.clone().into_os_string()))
-                .unwrap();
+        let paths = Paths::new(home.clone(), &home, &home);
         let mut state = State::default();
         state.toggle_pin(home.join("work"));
         let catalog = Catalog::new(&paths, Config::default(), state, vec![], vec![]);

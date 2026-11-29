@@ -1,4 +1,4 @@
-use std::{ffi::OsString, fs, path::PathBuf};
+use std::{fs, path::PathBuf};
 
 use sheepdg::{Agent, Config, Paths, SessionKey, Store};
 use tempfile::{tempdir_in, TempDir};
@@ -6,11 +6,7 @@ use tempfile::{tempdir_in, TempDir};
 fn sandbox() -> (TempDir, Paths) {
     let dir = tempdir_in(".").unwrap();
     let home = dir.path().canonicalize().unwrap();
-    let paths = Paths::from_lookup(|name| match name {
-        "HOME" => Some(home.clone().into_os_string()),
-        _ => None,
-    })
-    .unwrap();
+    let paths = Paths::new(home.clone(), &home, &home);
     (dir, paths)
 }
 
@@ -19,51 +15,6 @@ fn key(agent: Agent) -> SessionKey {
         agent,
         id: "same-id".into(),
     }
-}
-
-#[test]
-fn paths_follow_home_and_each_override() {
-    let (_dir, paths) = sandbox();
-    assert_eq!(paths.claude_home, paths.home.join(".claude"));
-    assert_eq!(paths.codex_home, paths.home.join(".codex"));
-    assert_eq!(paths.data_dir, paths.home.join(".local/share/sheepdg"));
-    assert_eq!(
-        paths.config_file,
-        paths.home.join(".config/sheepdg/config.toml")
-    );
-    assert_eq!(
-        paths.incognito_folder(),
-        paths.home.join("Projects/chat/incognito")
-    );
-    let overrides = Paths::from_lookup(|name| {
-        let path = match name {
-            "HOME" => paths.home.clone(),
-            "CLAUDE_CONFIG_DIR" => paths.home.join("workspace-claude"),
-            "CODEX_HOME" => paths.home.join("workspace-codex"),
-            "XDG_DATA_HOME" => paths.home.join("data"),
-            "XDG_CONFIG_HOME" => paths.home.join("config"),
-            _ => return None,
-        };
-        Some(path.into_os_string())
-    })
-    .unwrap();
-    assert_eq!(overrides.claude_home, paths.home.join("workspace-claude"));
-    assert_eq!(overrides.codex_home, paths.home.join("workspace-codex"));
-    assert_eq!(overrides.data_dir, paths.home.join("data/sheepdg"));
-    assert_eq!(
-        overrides.config_file,
-        paths.home.join("config/sheepdg/config.toml")
-    );
-
-    let relative = Paths::from_lookup(|name| match name {
-        "HOME" => Some(paths.home.clone().into_os_string()),
-        "XDG_DATA_HOME" => Some(OsString::from("relative")),
-        "XDG_CONFIG_HOME" => Some(OsString::new()),
-        _ => None,
-    })
-    .unwrap();
-    assert_eq!(relative.data_dir, paths.data_dir);
-    assert_eq!(relative.config_file, paths.config_file);
 }
 
 #[test]

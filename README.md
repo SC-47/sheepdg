@@ -106,8 +106,9 @@ Incognito options require the `claude-incognito` and `codex-incognito` commands 
 
 ## Config and data
 
-- Config lives in `~/.config/sheepdg/config.toml` or `$XDG_CONFIG_HOME/sheepdg/config.toml`.
-- Renames, pinned, hidden, and recent folders, and Trash live in `~/.local/share/sheepdg/state.json` or `$XDG_DATA_HOME/sheepdg/state.json`.
+- Settings are stored in `config.toml`. Renames, folder preferences, and Trash are stored in `state.json`.
+- On Linux, config is under `$XDG_CONFIG_HOME/sheepdg` (default `~/.config/sheepdg`) and state is under `$XDG_DATA_HOME/sheepdg` (default `~/.local/share/sheepdg`).
+- Both files are under `~/Library/Application Support/sheepdg` on macOS and `%APPDATA%\sheepdg` on Windows.
 - Claude Code transcripts and input history come from `projects/` and `history.jsonl` under `~/.claude`. Override this root with `CLAUDE_CONFIG_DIR`.
 - Codex reads thread metadata from the latest `state_*.sqlite` and from `session_index.jsonl`. It reads transcripts from `sessions/`, `archived_sessions/`, and the paths listed in the database. The default root is `~/.codex`. Override it with `CODEX_HOME`.
 

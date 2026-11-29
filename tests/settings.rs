@@ -1,25 +1,95 @@
-use std::{fs, path::Path, process::Command};
+#[cfg(unix)]
+mod common;
+
+use std::{env, fs, path::PathBuf, process::Command};
 
 use sheepdg::{Config, Language, Paths};
 
-fn paths(home: &Path) -> Paths {
-    Paths::from_lookup(|name| (name == "HOME").then(|| home.as_os_str().to_owned())).unwrap()
-}
-
-fn cli(home: &Path, args: &[&str]) -> std::process::Output {
+#[cfg(unix)]
+fn cli(home: &std::path::Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_sheepdg"))
         .env_clear()
         .env("HOME", home)
         .env("PATH", home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
         .args(args)
         .output()
         .unwrap()
 }
 
 #[test]
+fn paths_resolve_without_home_and_preserve_overrides() {
+    // Run in a subprocess so other tests and the user's config are isolated.
+    if let Some(mode) = env::var_os("SHEEPDG_TEST_PATHS") {
+        let paths = Paths::from_env().unwrap();
+        let home = dirs::home_dir().unwrap();
+        let (config, data) = match mode.to_str().unwrap() {
+            "xdg" => (home.join("config"), home.join("data")),
+            "fallback" => (home.join(".config"), home.join(".local").join("share")),
+            "platform" => (dirs::config_dir().unwrap(), dirs::data_dir().unwrap()),
+            _ => unreachable!(),
+        };
+        assert_eq!(paths.home, home);
+        let mut expected = Paths::new(home, &config, &data);
+        if mode == "xdg" {
+            expected.claude_home = expected.home.join("custom-claude");
+            expected.codex_home = PathBuf::from("custom-codex");
+        }
+        assert_eq!(paths, expected);
+        return;
+    }
+
+    let mut child = Command::new(env::current_exe().unwrap());
+    child
+        .args([
+            "--exact",
+            "paths_resolve_without_home_and_preserve_overrides",
+        ])
+        .env_remove("HOME")
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
+        .env("SHEEPDG_TEST_PATHS", "platform");
+    assert_child_passes(&mut child);
+
+    #[cfg(target_os = "linux")]
+    {
+        let fixture = tempfile::tempdir_in(".").unwrap();
+        let home = fixture.path().canonicalize().unwrap();
+        child
+            .env("HOME", &home)
+            .env("SHEEPDG_TEST_PATHS", "xdg")
+            .env("XDG_CONFIG_HOME", home.join("config"))
+            .env("XDG_DATA_HOME", home.join("data"))
+            .env("CLAUDE_CONFIG_DIR", home.join("custom-claude"))
+            .env("CODEX_HOME", "custom-codex");
+        assert_child_passes(&mut child);
+        child
+            .env("SHEEPDG_TEST_PATHS", "fallback")
+            .env("XDG_CONFIG_HOME", "")
+            .env("XDG_DATA_HOME", "relative")
+            .env("CLAUDE_CONFIG_DIR", "")
+            .env("CODEX_HOME", "");
+        assert_child_passes(&mut child);
+    }
+}
+
+fn assert_child_passes(child: &mut Command) {
+    let output = child.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn language_defaults_to_english_and_accepts_only_the_documented_values() {
     let fixture = tempfile::tempdir_in(".").unwrap();
-    let paths = paths(&fixture.path().canonicalize().unwrap());
+    let home = fixture.path().canonicalize().unwrap();
+    let paths = Paths::new(home.clone(), &home, &home);
     assert_eq!(Config::load(&paths).unwrap().language, Language::English);
     fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
     for (config, expected) in [
@@ -34,10 +104,11 @@ fn language_defaults_to_english_and_accepts_only_the_documented_values() {
     assert!(Config::load(&paths).is_err());
 }
 
+#[cfg(unix)] // The subprocess uses HOME to redirect the platform config directory.
 #[test]
 fn cli_localizes_help_and_usage_errors() {
     let fixture = tempfile::tempdir_in(".").unwrap();
-    let paths = paths(&fixture.path().canonicalize().unwrap());
+    let paths = common::cli_paths(&fixture.path().canonicalize().unwrap());
     fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
     for (config, usage, cleanup_help, error, hc_error) in [
         (

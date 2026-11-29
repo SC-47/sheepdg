@@ -106,8 +106,9 @@ sheepdg 分成左右兩欄。左欄是對話清單，右欄預覽所選對話：
 
 ## 設定與資料
 
-- 設定檔位於 `~/.config/sheepdg/config.toml` 或 `$XDG_CONFIG_HOME/sheepdg/config.toml`。
-- 改名、釘選、隱藏、最近使用的資料夾及垃圾桶存在 `~/.local/share/sheepdg/state.json` 或 `$XDG_DATA_HOME/sheepdg/state.json`。
+- 設定存在 `config.toml`，改名、資料夾偏好及垃圾桶存在 `state.json`。
+- Linux 的設定檔位於 `$XDG_CONFIG_HOME/sheepdg`（預設 `~/.config/sheepdg`），狀態檔位於 `$XDG_DATA_HOME/sheepdg`（預設 `~/.local/share/sheepdg`）。
+- macOS 的兩個檔案都位於 `~/Library/Application Support/sheepdg`，Windows 則位於 `%APPDATA%\sheepdg`。
 - Claude Code 的對話紀錄和輸入歷史來自 `~/.claude` 下的 `projects/` 和 `history.jsonl`。可用 `CLAUDE_CONFIG_DIR` 指定其他根目錄。
 - Codex 對話資訊來自最新的 `state_*.sqlite` 和 `session_index.jsonl`。對話紀錄來自 `sessions/`、`archived_sessions/`，以及資料庫列出的路徑。預設根目錄為 `~/.codex`，可用 `CODEX_HOME` 指定其他路徑。
 

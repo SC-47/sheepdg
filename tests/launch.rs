@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+mod common;
+
 use std::{
     fs,
     io::{Read, Write},
@@ -18,6 +20,7 @@ struct Fixture {
     dir: TempDir,
     home: PathBuf,
     work: PathBuf,
+    paths: sheepdg::Paths,
 }
 
 impl Fixture {
@@ -25,21 +28,17 @@ impl Fixture {
         let dir = tempdir_in(".").unwrap();
         let home = dir.path().canonicalize().unwrap();
         let work = home.join("work with spaces");
+        let paths = common::cli_paths(&home);
         for folder in [
             work.clone(),
             home.join("Projects/chat/incognito"),
             home.join("claude/projects/work"),
             home.join("codex/sessions"),
-            home.join("config/sheepdg"),
-            home.join("data"),
+            paths.config_file.parent().unwrap().to_path_buf(),
         ] {
             fs::create_dir_all(folder).unwrap();
         }
-        fs::write(
-            home.join("config/sheepdg/config.toml"),
-            "interactive_only = true",
-        )
-        .unwrap();
+        fs::write(&paths.config_file, "interactive_only = true").unwrap();
 
         for (id, title, time) in [
             ("claude-closed", "Claude Draft", 2024),
@@ -152,7 +151,12 @@ printf '%s\n' "$*" >> "$HOME/codex.log"
         )
         .unwrap();
         fs::set_permissions(codex.join("codex"), fs::Permissions::from_mode(0o700)).unwrap();
-        Self { dir, home, work }
+        Self {
+            dir,
+            home,
+            work,
+            paths,
+        }
     }
 
     fn start(&self) -> Tui {
@@ -470,7 +474,7 @@ fn desktop_open_resume_and_new() {
         }
     }
     assert_eq!(actual, expected_calls);
-    assert!(fixture.home.join("data/sheepdg/state.json").is_file());
+    assert!(fixture.paths.data_dir.join("state.json").is_file());
 }
 
 #[test]
@@ -575,8 +579,8 @@ fn add_pin_hide_and_unhide_folder() {
 #[test]
 fn trash_displays_the_local_deletion_date() {
     let fixture = Fixture::new();
-    let data = fixture.home.join("data/sheepdg");
-    fs::create_dir_all(&data).unwrap();
+    let data = &fixture.paths.data_dir;
+    fs::create_dir_all(data).unwrap();
     // 2024-12-31 23:00 UTC is already January 1 in Taipei.
     fs::write(
         data.join("state.json"),
@@ -694,7 +698,7 @@ fn observe_focus_input_resize_and_switch_in_place() {
     tui.quit();
 
     let state: serde_json::Value =
-        serde_json::from_slice(&fs::read(fixture.home.join("data/sheepdg/state.json")).unwrap())
+        serde_json::from_slice(&fs::read(fixture.paths.data_dir.join("state.json")).unwrap())
             .unwrap();
     assert_eq!(state["list_width_percent"], 60);
     let mut tui = fixture.start();
@@ -706,11 +710,7 @@ fn observe_focus_input_resize_and_switch_in_place() {
 #[test]
 fn tui_reads_traditional_chinese_from_config() {
     let fixture = Fixture::new();
-    fs::write(
-        fixture.home.join("config/sheepdg/config.toml"),
-        "language = \"zh-TW\"\n",
-    )
-    .unwrap();
+    fs::write(&fixture.paths.config_file, "language = \"zh-TW\"\n").unwrap();
     let mut tui = fixture.start();
     tui.expect_screen("資料夾與對話");
     tui.send("m1/nonexistent\r");

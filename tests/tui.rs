@@ -43,8 +43,7 @@ fn app_with_state(
         ),
     };
     let home = PathBuf::from("/fixture");
-    let paths =
-        Paths::from_lookup(|name| (name == "HOME").then(|| home.clone().into_os_string())).unwrap();
+    let paths = Paths::new(home.clone(), &home, &home);
     let mut rows: Vec<_> = (1..=sessions)
         .map(|i| Conversation {
             agent: if i % 2 == 1 {
@@ -159,22 +158,20 @@ fn pinned_folders_lead_in_pin_order_and_the_first_row_is_selected() {
     let folders: Vec<_> = rows
         .iter()
         .filter_map(|row| match row {
-            Row::Folder(folder) => folder.to_str(),
+            Row::Folder(folder) => Some(*folder),
             _ => None,
         })
         .collect();
     assert_eq!(
         folders,
         [
-            "/fixture/Z pinned",
-            "/fixture/A pinned",
-            "/fixture/farm",
-            "/fixture/work"
+            std::path::Path::new("/fixture/Z pinned"),
+            std::path::Path::new("/fixture/A pinned"),
+            std::path::Path::new("/fixture/farm"),
+            std::path::Path::new("/fixture/work")
         ]
     );
-    assert!(
-        matches!(app.selected(), Some(Row::Folder(folder)) if folder.to_str() == Some(folders[0]))
-    );
+    assert!(matches!(app.selected(), Some(Row::Folder(folder)) if folder == folders[0]));
     insta::assert_snapshot!(screen(&mut app, 80, 16));
 }
 

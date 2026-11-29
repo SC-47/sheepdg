@@ -143,6 +143,8 @@ impl Store {
         writeln!(file)?;
         file.as_file().sync_all()?;
         file.persist(self.dir.join("state.json"))?;
+        // Opening a directory as a plain File is supported on Unix.
+        #[cfg(unix)]
         File::open(&self.dir)?.sync_all()?;
         Ok(())
     }

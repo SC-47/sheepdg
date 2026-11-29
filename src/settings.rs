@@ -1,4 +1,8 @@
-use std::{env, ffi::OsString, fs, io::ErrorKind, path::PathBuf};
+use std::{
+    env, fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 use anyhow::Result;
 use serde::Deserialize;
@@ -16,39 +20,36 @@ pub struct Paths {
 
 impl Paths {
     pub fn from_env() -> Result<Self> {
-        Self::from_lookup(|name| env::var_os(name))
-    }
-
-    /// Resolve paths using a supplied environment lookup.
-    pub fn from_lookup(mut lookup: impl FnMut(&str) -> Option<OsString>) -> Result<Self> {
-        let mut path = |name| {
-            lookup(name)
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-        };
-        let home = path("HOME")
+        let home = dirs::home_dir()
             .filter(|path| path.is_absolute())
             .localized_context(|| text::INVALID_HOME)?;
-        let claude_home = path("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude"));
-        let codex_home = path("CODEX_HOME").unwrap_or_else(|| home.join(".codex"));
-        let mut xdg = |name, default| {
-            path(name)
-                .filter(|path| path.is_absolute())
-                .unwrap_or_else(|| home.join(default))
-        };
-        let data_dir = xdg("XDG_DATA_HOME", ".local/share").join("sheepdg");
-        let config_file = xdg("XDG_CONFIG_HOME", ".config").join("sheepdg/config.toml");
-        Ok(Self {
+        let config_dir = dirs::config_dir().localized_context(|| text::MISSING_CONFIG_DIR)?;
+        let data_dir = dirs::data_dir().localized_context(|| text::MISSING_DATA_DIR)?;
+        let mut paths = Self::new(home, &config_dir, &data_dir);
+        for (name, path) in [
+            ("CLAUDE_CONFIG_DIR", &mut paths.claude_home),
+            ("CODEX_HOME", &mut paths.codex_home),
+        ] {
+            if let Some(value) = env::var_os(name).filter(|value| !value.is_empty()) {
+                *path = value.into();
+            }
+        }
+        Ok(paths)
+    }
+
+    /// Build sheepdg's paths from the user's home and platform base directories.
+    pub fn new(home: PathBuf, config_dir: &Path, data_dir: &Path) -> Self {
+        Self {
+            claude_home: home.join(".claude"),
+            codex_home: home.join(".codex"),
             home,
-            claude_home,
-            codex_home,
-            data_dir,
-            config_file,
-        })
+            data_dir: data_dir.join("sheepdg"),
+            config_file: config_dir.join("sheepdg").join("config.toml"),
+        }
     }
 
     pub fn chat_folder(&self) -> PathBuf {
-        self.home.join("Projects/chat")
+        self.home.join("Projects").join("chat")
     }
 
     pub fn incognito_folder(&self) -> PathBuf {

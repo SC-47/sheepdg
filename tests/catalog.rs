@@ -3,14 +3,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sheepdg::{Agent, Catalog, Config, Conversation, HcClient, HcTerminal, Paths, State, Store};
+use sheepdg::{Agent, Catalog, Config, Conversation, HcTerminal, Paths, State, Store};
 use tempfile::{tempdir_in, TempDir};
 
 fn sandbox() -> (TempDir, Paths) {
     let dir = tempdir_in(".").unwrap();
     let home = dir.path().canonicalize().unwrap();
-    let paths =
-        Paths::from_lookup(|name| (name == "HOME").then(|| home.clone().into_os_string())).unwrap();
+    let paths = Paths::new(home.clone(), &home, &home);
     (dir, paths)
 }
 
@@ -151,6 +150,8 @@ fn catalog_toggle_keeps_private_hidden_and_trashed_sessions_out() {
 #[test]
 fn catalog_loads_both_agents_and_queries_live_hc_details() {
     use std::os::unix::fs::PermissionsExt;
+
+    use sheepdg::HcClient;
 
     let (_dir, paths) = sandbox();
     let fake = paths.home.join("hc");

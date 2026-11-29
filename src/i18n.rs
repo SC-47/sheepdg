@@ -220,7 +220,9 @@ pub mod text {
         MOVED_TO_TRASH => "Moved to Trash", "已移至垃圾桶";
         RESTORED => "Conversation restored", "已還原對話";
         PURGED => "Conversation permanently deleted", "已永久刪除對話";
-        INVALID_HOME => "HOME must be an absolute path", "HOME 必須是絕對路徑";
+        INVALID_HOME => "Could not resolve an absolute home directory", "無法取得家目錄的絕對路徑";
+        MISSING_CONFIG_DIR => "Could not locate the user config directory", "找不到使用者設定目錄";
+        MISSING_DATA_DIR => "Could not locate the user data directory", "找不到使用者資料目錄";
         OPEN_STATE_LOCK => "Opening sheepdg state lock", "開啟 sheepdg 狀態鎖";
         LOCK_STATE => "Locking sheepdg state", "鎖定 sheepdg 狀態";
         SAVE_STATE => "Saving sheepdg state", "儲存 sheepdg 狀態";

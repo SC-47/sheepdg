@@ -1,17 +1,18 @@
 use std::{
-    env, fs,
+    env,
     io::{self, Stdout},
     path::Path,
     process::ExitCode,
 };
 
 use anyhow::Result;
+#[cfg(unix)]
+use crossterm::event::{
+    DisableBracketedPaste, EnableBracketedPaste, KeyboardEnhancementFlags,
+    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+};
 use crossterm::{
-    event::{
-        self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-        Event, KeyEventKind, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
-        PushKeyboardEnhancementFlags,
-    },
+    event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind},
     execute,
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
 };
@@ -178,12 +179,15 @@ fn perform(
             anyhow::ensure!(!input.is_empty(), text::PATH_REQUIRED.diagnostic());
             let folder = if input == "~" {
                 paths.home.clone()
-            } else if let Some(relative) = input.strip_prefix("~/") {
+            } else if let Some(relative) = input
+                .strip_prefix('~')
+                .and_then(|rest| rest.strip_prefix(std::path::is_separator))
+            {
                 paths.home.join(relative)
             } else {
                 input.into()
             };
-            let folder = fs::canonicalize(&folder)
+            let folder = dunce::canonicalize(&folder)
                 .localized_context(|| text::folder_unavailable(folder.display()))?;
             anyhow::ensure!(folder.is_dir(), text::NOT_A_FOLDER.diagnostic());
             anyhow::ensure!(
@@ -280,8 +284,12 @@ impl Screen {
         execute!(
             self.0.backend_mut(),
             EnterAlternateScreen,
+            EnableMouseCapture
+        )?;
+        #[cfg(unix)]
+        execute!(
+            self.0.backend_mut(),
             EnableBracketedPaste,
-            EnableMouseCapture,
             PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
         )?;
         self.0.clear()?;
@@ -290,15 +298,21 @@ impl Screen {
 
     fn leave(&mut self) -> Result<()> {
         let raw = terminal::disable_raw_mode();
-        let display = execute!(
+        #[cfg(unix)]
+        let keyboard = execute!(
             self.0.backend_mut(),
             PopKeyboardEnhancementFlags,
+            DisableBracketedPaste
+        );
+        #[cfg(not(unix))]
+        let keyboard = Ok(());
+        let display = execute!(
+            self.0.backend_mut(),
             DisableMouseCapture,
-            DisableBracketedPaste,
             LeaveAlternateScreen
         );
         let cursor = self.0.show_cursor();
-        raw.and(display).and(cursor)?;
+        raw.and(keyboard).and(display).and(cursor)?;
         Ok(())
     }
 }

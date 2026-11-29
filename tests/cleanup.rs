@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+mod common;
+
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
@@ -24,18 +26,9 @@ impl Fixture {
     fn new() -> Self {
         let root = tempdir_in(".").unwrap();
         let home = root.path().canonicalize().unwrap();
-        let paths = Paths::from_lookup(|key| {
-            match key {
-                "HOME" => Some(home.clone()),
-                "CLAUDE_CONFIG_DIR" => Some(home.join("claude")),
-                "CODEX_HOME" => Some(home.join("codex")),
-                "XDG_DATA_HOME" => Some(home.join("data")),
-                "XDG_CONFIG_HOME" => Some(home.join("config")),
-                _ => None,
-            }
-            .map(PathBuf::into_os_string)
-        })
-        .unwrap();
+        let mut paths = common::cli_paths(&home);
+        paths.claude_home = home.join("claude");
+        paths.codex_home = home.join("codex");
         let bin = home.join("bin");
         let projects = paths.claude_home.join("projects/work");
         for dir in [&projects, &paths.codex_home, &bin] {
