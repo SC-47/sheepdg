@@ -11,11 +11,6 @@ use ratatui::{
 use super::{agent_name, row_title, App, DeleteKind, InputKind, Menu, Program, Row, View};
 use crate::Role;
 
-const WIDE_LIST_KEYS: &str = concat!(
-    "↑↓ 移動  Enter 選單  o 開啟  n 新建  / 搜尋  f 範圍  a 篩選  r 更新  q 離開\n",
-    "p 預覽  m 管理  [ ] 捲動",
-);
-
 /// Colors the key of each `key label` hint so a key such as `/` cannot be
 /// read as a separator between labels.
 fn key_hints(text: &str) -> Vec<Line<'_>> {
@@ -54,43 +49,38 @@ fn key_hints(text: &str) -> Vec<Line<'_>> {
 }
 
 impl App {
-    pub(super) fn render(&mut self, frame: &mut Frame<'_>, list_state: &mut ListState) {
-        let area = frame.area();
-        let narrow = area.width < 68;
-        let list_help = matches!(self.view, View::Conversations)
-            && !self.preview_open
-            && !self.editing
-            && self.menu.is_none();
-        let compact_help = narrow
-            || (list_help
-                && WIDE_LIST_KEYS
-                    .lines()
-                    .any(|line| Line::from(line).width() > usize::from(area.width)));
-        let footer_height = if area.width < 34 {
-            4
-        } else if compact_help {
-            3
-        } else {
-            2
-        };
-        let [header, body, footer] = Layout::vertical([
+    fn regions(&self, area: Rect) -> [Rect; 3] {
+        Layout::vertical([
             Constraint::Length(2),
             Constraint::Min(0),
-            Constraint::Length(footer_height),
+            Constraint::Length(2 + u16::from(self.status.is_some())),
         ])
-        .areas(area);
-        if !matches!(self.view, View::Conversations) {
-            self.render_view(frame, area, body, footer, list_state);
-            return;
-        }
-        let [list, preview] = if self.preview_open {
-            [Rect::default(), body]
-        } else if narrow {
-            [body, Rect::default()]
-        } else {
-            Layout::horizontal([Constraint::Percentage(48), Constraint::Percentage(52)]).areas(body)
-        };
+        .areas(area)
+    }
 
+    pub fn panes(&self, area: Rect) -> (Rect, Rect) {
+        let body = self.regions(area)[1];
+        let width = ((u32::from(body.width) * u32::from(self.list_percent) + 50) / 100) as u16;
+        (
+            Rect::new(body.x, body.y, width, body.height),
+            Rect::new(body.x + width, body.y, body.width - width, body.height),
+        )
+    }
+
+    fn pane_block(&self, title: &'static str, right: bool) -> Block<'static> {
+        Block::bordered().title(title).border_style(Style::new().fg(
+            if right == self.preview_open {
+                Color::Cyan
+            } else {
+                Color::DarkGray
+            },
+        ))
+    }
+
+    pub(super) fn render(&mut self, frame: &mut Frame<'_>, list_state: &mut ListState) {
+        let area = frame.area();
+        let [header, _, footer] = self.regions(area);
+        let (list, preview) = self.panes(area);
         let scope = if self.catalog.interactive_only() {
             "僅互動"
         } else {
@@ -122,82 +112,66 @@ impl App {
             header,
         );
 
-        let rows = self.rows();
-        list_state.select((!rows.is_empty()).then_some(self.selected));
-        let items = rows
-            .iter()
-            .map(|row| ListItem::new(self.row_label(row)))
-            .collect();
-        self.render_list(
-            frame,
-            list,
-            list_state,
-            " 資料夾與對話 ",
-            items,
-            if self.query.trim().is_empty() {
-                "尚無對話"
-            } else {
-                "找不到符合的對話"
-            },
-        );
-        if !preview.is_empty() {
-            self.preview_back = self.render_preview(frame, preview, rows.get(self.selected));
+        if matches!(self.view, View::Conversations) {
+            let rows = self.rows();
+            list_state.select((!rows.is_empty()).then_some(self.selected));
+            let items = rows
+                .iter()
+                .map(|row| ListItem::new(self.row_label(row)))
+                .collect();
+            self.render_list(
+                frame,
+                list,
+                list_state,
+                " 資料夾與對話 ",
+                items,
+                if self.query.trim().is_empty() {
+                    "尚無對話"
+                } else {
+                    "找不到符合的對話"
+                },
+            );
+            if !preview.is_empty() {
+                self.preview_back = self.render_preview(frame, preview, rows.get(self.selected));
+            }
+        } else {
+            self.render_view(frame, list, list_state);
+            self.render_preview(frame, preview, None);
         }
 
         let keys = if self.preview_open {
-            "↑↓ 捲動　0／Esc 返回"
+            "↑↓ 捲動　Esc 返回"
         } else if self.editing {
             "Enter 確定　Esc 清除"
         } else if matches!(self.menu, Some(Menu::Input(..))) {
             "Enter 儲存　Esc 取消"
         } else if self.menu.is_some() {
-            "數字 選擇　0／Esc 取消　q 離開"
-        } else if compact_help {
-            "↑↓ 移動　Enter 選單　/ 搜尋\nf 範圍　a 篩選　r 更新　q 離開\np 預覽　m 管理"
+            "數字 選擇　0／Esc 取消"
+        } else if !matches!(self.view, View::Conversations) {
+            "↑↓ 移動　Enter 選擇　r 更新　Esc 返回"
+        } else if area.width >= 75 {
+            "↑↓ 移動  Enter 開啟  空白 選單  n 新建  / 搜尋  f 範圍  a 篩選  r 更新"
         } else {
-            WIDE_LIST_KEYS
+            "Enter 開啟　空白 選單　/ 搜尋　m 管理"
         };
-        let (status, help) = if let Some(message) = &self.status {
-            let [status, help] =
-                Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(footer);
-            frame.render_widget(
-                Paragraph::new(message.as_str())
-                    .wrap(Wrap { trim: true })
-                    .fg(Color::Yellow),
-                status,
-            );
-            (true, help)
-        } else {
-            (false, footer)
-        };
-        let keys = if status && compact_help {
-            "Enter 選單　/ 搜尋　q 離開"
-        } else {
-            keys
-        };
-        frame.render_widget(
-            Paragraph::new(key_hints(keys)).wrap(Wrap { trim: true }),
-            help,
-        );
+        let mut lines = Vec::new();
+        if let Some(message) = &self.status {
+            lines.push(Line::from(message.lines().next().unwrap_or_default()).yellow());
+        }
+        lines.extend(key_hints(keys));
+        lines.extend(key_hints("F12 回清單  < > 調欄寬  p 預覽  m 管理  q 離開"));
+        frame.render_widget(Paragraph::new(lines), footer);
 
         if let Some(menu) = &self.menu {
-            self.render_menu(frame, area, menu);
+            self.render_menu(frame, list, menu);
         }
     }
 
-    fn render_view(
-        &self,
-        frame: &mut Frame<'_>,
-        area: Rect,
-        body: Rect,
-        footer: Rect,
-        state: &mut ListState,
-    ) {
-        let (title, empty, action, items): (_, _, _, Vec<_>) = match self.view {
+    fn render_view(&self, frame: &mut Frame<'_>, body: Rect, state: &mut ListState) {
+        let (title, empty, items): (_, _, Vec<_>) = match self.view {
             View::HiddenFolders => (
                 " 隱藏資料夾 ",
                 "沒有隱藏的資料夾",
-                "取消隱藏",
                 self.catalog
                     .hidden_folders()
                     .map(|folder| ListItem::new(self.folder_name(folder)))
@@ -206,7 +180,6 @@ impl App {
             View::Trash => (
                 " 垃圾桶 · 刪除日期 ",
                 "垃圾桶是空的",
-                "選單",
                 self.catalog
                     .trash()
                     .into_iter()
@@ -236,14 +209,6 @@ impl App {
         };
         state.select((!items.is_empty()).then_some(self.view_selected));
         self.render_list(frame, body, state, title, items, empty);
-        let message = self.status.as_deref().unwrap_or("0／Esc 返回");
-        frame.render_widget(
-            Paragraph::new(format!("↑↓ 移動　Enter {action}\n{message}")).wrap(Wrap { trim: true }),
-            footer,
-        );
-        if let Some(menu) = &self.menu {
-            self.render_menu(frame, area, menu);
-        }
     }
 
     fn render_list(
@@ -255,7 +220,7 @@ impl App {
         items: Vec<ListItem<'_>>,
         empty: &str,
     ) {
-        let block = Block::bordered().title(title);
+        let block = self.pane_block(title, false);
         if items.is_empty() {
             frame.render_widget(Paragraph::new(empty).block(block), area);
         } else {
@@ -295,7 +260,7 @@ impl App {
             _ => vec![Line::from("選取對話查看最近訊息")],
         };
         let paragraph = Paragraph::new(text)
-            .block(Block::bordered().title(" 預覽 "))
+            .block(self.pane_block(" 預覽 ", true))
             .wrap(Wrap { trim: false });
         let offset = paragraph
             .line_count(preview.width.saturating_sub(2))
@@ -345,7 +310,7 @@ impl App {
     }
 
     fn render_menu(&self, frame: &mut Frame<'_>, area: Rect, menu: &Menu) {
-        let width = 46.min(area.width.saturating_sub(4));
+        let width = 46.min(area.width);
         let (title, context, mut lines) = match menu {
             Menu::Conversation(_, title, running) => {
                 let label = if *running {

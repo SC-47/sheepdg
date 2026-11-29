@@ -3,8 +3,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crossterm::event::KeyCode;
-use ratatui::{widgets::ListState, Frame};
+use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::{layout::Rect, widgets::ListState, Frame};
 
 use crate::{Agent, Catalog, ListedConversation, SessionKey};
 
@@ -53,6 +53,7 @@ pub enum Action {
     Trash(SessionKey, bool),
     Restore(SessionKey),
     Purge(SessionKey, bool),
+    SaveWidth(u16),
     Index,
     Refresh,
     Quit,
@@ -196,12 +197,16 @@ pub struct App {
     list: ListState,
     preview_back: usize,
     preview_open: bool,
+    list_percent: u16,
+    dragging: bool,
     status: Option<String>,
 }
 
 impl App {
     pub fn new(catalog: Catalog, home: PathBuf) -> Self {
         Self {
+            list_percent: catalog.list_width_percent(),
+            dragging: false,
             catalog,
             home,
             expanded: BTreeSet::new(),
@@ -356,6 +361,10 @@ impl App {
             }
             return None;
         }
+        if key == KeyCode::F(12) {
+            self.preview_open = false;
+            return None;
+        }
         if key == KeyCode::Char('q') {
             return Some(Action::Quit);
         }
@@ -377,6 +386,14 @@ impl App {
                 _ => {}
             }
             return None;
+        }
+        if matches!(key, KeyCode::Char('<' | '>')) {
+            self.list_percent = if key == KeyCode::Char('<') {
+                self.list_percent.saturating_sub(5).max(15)
+            } else {
+                (self.list_percent + 5).min(85)
+            };
+            return Some(Action::SaveWidth(self.list_percent));
         }
         if !matches!(self.view, View::Conversations) {
             return self.view_key(key);
@@ -408,16 +425,68 @@ impl App {
                     return Some(Action::Index);
                 }
             }
-            KeyCode::Enter => self.activate(),
-            KeyCode::Char('o') => {
+            KeyCode::Char(' ') => self.activate(),
+            KeyCode::Enter | KeyCode::Char('o') => {
                 if let Some(Row::Conversation { entry }) = self.selected() {
                     return self.request_launch(LaunchTarget::Open(entry.conversation.key()));
+                }
+                if key == KeyCode::Enter {
+                    self.activate();
                 }
             }
             KeyCode::Char('n') => {
                 self.menu = self
                     .selected()
                     .map(|row| Menu::New(row.folder().to_path_buf()));
+            }
+            _ => {}
+        }
+        None
+    }
+
+    pub fn mouse(&mut self, mouse: MouseEvent, area: Rect) -> Option<Action> {
+        let (list, right) = self.panes(area);
+        let point = (mouse.column, mouse.row).into();
+        match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left)
+                if list.y <= mouse.row
+                    && mouse.row < list.bottom()
+                    && (mouse.column == right.x || mouse.column + 1 == right.x) =>
+            {
+                self.dragging = true;
+            }
+            MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left)
+                if self.dragging =>
+            {
+                self.list_percent = ((u32::from(mouse.column.saturating_sub(area.x)) * 100
+                    + u32::from(area.width) / 2)
+                    / u32::from(area.width.max(1)))
+                .clamp(15, 85) as u16;
+                if matches!(mouse.kind, MouseEventKind::Up(_)) {
+                    self.dragging = false;
+                    return Some(Action::SaveWidth(self.list_percent));
+                }
+            }
+            MouseEventKind::Down(MouseButton::Left) if list.contains(point) => {
+                self.preview_open = false;
+                if self.menu.is_none() && mouse.row > list.y && mouse.row + 1 < list.bottom() {
+                    let index = self.list.offset() + usize::from(mouse.row - list.y - 1);
+                    if matches!(self.view, View::Conversations) && index < self.rows().len() {
+                        self.selected = index;
+                        self.preview_back = 0;
+                    } else if index < self.view_len() {
+                        self.view_selected = index;
+                    }
+                }
+            }
+            MouseEventKind::Down(MouseButton::Left) if right.contains(point) => {
+                if matches!(self.selected(), Some(Row::Conversation { .. }))
+                    && matches!(self.view, View::Conversations)
+                {
+                    self.menu = None;
+                    self.editing = false;
+                    self.preview_open = true;
+                }
             }
             _ => {}
         }

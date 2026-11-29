@@ -17,6 +17,7 @@ pub struct State {
     renames: BTreeMap<Agent, BTreeMap<String, String>>,
     pub pinned_folders: Vec<PathBuf>,
     pub hidden_folders: BTreeSet<PathBuf>,
+    pub list_width_percent: Option<u16>,
     pub recent_folders: Vec<PathBuf>,
     trash: BTreeMap<Agent, BTreeMap<String, i64>>,
 }

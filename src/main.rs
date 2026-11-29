@@ -7,7 +7,10 @@ use std::{
 
 use anyhow::{Context, Result};
 use crossterm::{
-    event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind, KeyModifiers},
+    event::{
+        self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+        Event, KeyEventKind, KeyModifiers,
+    },
     execute,
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
 };
@@ -73,6 +76,10 @@ fn run(herdr: &impl Herdr) -> Result<()> {
             {
                 app.key(key.code)
             }
+            Event::Mouse(mouse) => app.mouse(
+                mouse,
+                (ratatui::layout::Position::ORIGIN, screen.0.size()?).into(),
+            ),
             Event::Paste(text) => {
                 app.paste(&text);
                 None
@@ -115,6 +122,12 @@ fn perform(
                     (!program.incognito()).then_some(folder),
                 ),
             }
+        }
+        Action::SaveWidth(percent) => {
+            return Store::new(paths).update(|state| {
+                state.list_width_percent = Some(percent);
+                Ok(())
+            })
         }
         Action::Index => {
             app.status("正在讀取對話全文…".into());
@@ -239,7 +252,8 @@ impl Screen {
         execute!(
             self.0.backend_mut(),
             EnterAlternateScreen,
-            EnableBracketedPaste
+            EnableBracketedPaste,
+            EnableMouseCapture
         )?;
         self.0.clear()?;
         Ok(())
@@ -249,6 +263,7 @@ impl Screen {
         let raw = terminal::disable_raw_mode();
         let display = execute!(
             self.0.backend_mut(),
+            DisableMouseCapture,
             DisableBracketedPaste,
             LeaveAlternateScreen
         );

@@ -92,46 +92,13 @@ fn draw_screen(app: &mut App, terminal: &mut Terminal<TestBackend>) -> String {
 }
 
 #[test]
-fn list_footer_lines_fit_before_and_after_status() {
-    const HEIGHT: u16 = 16;
-    let narrow = [
-        "↑↓ 移動　Enter 選單　/ 搜尋",
-        "f 範圍　a 篩選　r 更新　q 離開",
-        "p 預覽　m 管理",
-    ];
-    let wide = [
-        "↑↓ 移動  Enter 選單  o 開啟  n 新建  / 搜尋  f 範圍  a 篩選  r 更新  q 離開",
-        "p 預覽  m 管理  [ ] 捲動",
-    ];
-    let mut app = app(1, false, false);
-    for width in 60..=100 {
-        let mut terminal = Terminal::new(TestBackend::new(width, HEIGHT)).unwrap();
-        let (help, status_help): (&[&str], _) = if width < 75 {
-            (&narrow, "Enter 選單　/ 搜尋　q 離開")
-        } else {
-            (&wide, wide[0])
-        };
-        let list = draw_screen(&mut app, &mut terminal);
-        app.status("已更新".into());
-        let shown = draw_screen(&mut app, &mut terminal);
-        app.clear_status();
-        let cleared = draw_screen(&mut app, &mut terminal);
-
-        for (state, screen, expected) in [
-            ("list", &list, help),
-            ("status shown", &shown, std::slice::from_ref(&status_help)),
-            ("status cleared", &cleared, help),
-        ] {
-            let actual: Vec<_> = screen
-                .lines()
-                .skip(usize::from(HEIGHT) - expected.len())
-                .collect();
-            assert_eq!(actual, expected, "{width} columns, {state}");
-        }
-        assert_eq!(
-            shown.lines().nth(usize::from(HEIGHT) - help.len()),
-            Some("已更新")
-        );
+fn focus_hint_survives_status_and_window_resize() {
+    let mut app = app(2, false, false);
+    app.status("已更新".into());
+    for width in [45, 60, 80, 100] {
+        let shown = screen(&mut app, width, 16);
+        assert!(shown.contains("已更新"));
+        assert!(shown.lines().last().unwrap().starts_with("F12 回清單"));
     }
 }
 
@@ -197,7 +164,7 @@ fn more_expanded() {
 #[test]
 fn action_menu() {
     let mut app = app(2, false, false);
-    press(&mut app, [KeyCode::Down, KeyCode::Enter]);
+    press(&mut app, [KeyCode::Down, KeyCode::Char(' ')]);
     insta::assert_snapshot!(screen(&mut app, 80, 16));
     assert!(matches!(
         app.key(KeyCode::Char('1')),
@@ -209,7 +176,7 @@ fn action_menu() {
 fn new_conversation_menu() {
     let mut app = app(1, false, false);
     press(&mut app, [KeyCode::Enter, KeyCode::Char('1')]);
-    insta::assert_snapshot!(screen(&mut app, 42, 20));
+    insta::assert_snapshot!(screen(&mut app, 100, 20));
     assert_eq!(
         app.key(KeyCode::Char('4')),
         Some(Action::Launch(LaunchTarget::New(
@@ -254,7 +221,7 @@ fn keymap_filters_cancels_and_keeps_selection() {
         .rows()
         .iter()
         .any(|row| matches!(row, Row::Conversation { entry } if entry.conversation.id == "8")));
-    press(&mut app, [KeyCode::Enter, KeyCode::Char('0')]);
+    press(&mut app, [KeyCode::Char(' '), KeyCode::Char('0')]);
     assert!(matches!(
         app.key(KeyCode::Char('o')),
         Some(Action::Launch(LaunchTarget::Open(key))) if key.id == "1"
@@ -288,9 +255,9 @@ fn rename_input() {
     let mut app = app(2, false, false);
     press(
         &mut app,
-        [KeyCode::Down, KeyCode::Enter, KeyCode::Char('2')],
+        [KeyCode::Down, KeyCode::Char(' '), KeyCode::Char('2')],
     );
-    insta::assert_snapshot!(screen(&mut app, 45, 16));
+    insta::assert_snapshot!(screen(&mut app, 100, 16));
     press(&mut app, [KeyCode::Home, KeyCode::Delete]);
     app.paste("新\n");
     assert!(
@@ -303,7 +270,7 @@ fn rename_input() {
 fn folder_menu() {
     let mut app = app(2, false, false);
     press(&mut app, [KeyCode::Enter]);
-    insta::assert_snapshot!(screen(&mut app, 45, 16));
+    insta::assert_snapshot!(screen(&mut app, 100, 16));
     assert_eq!(
         app.key(KeyCode::Char('2')),
         Some(Action::Folder(
@@ -318,9 +285,9 @@ fn delete_confirmation() {
     let mut app = app(1, true, false);
     press(
         &mut app,
-        [KeyCode::Down, KeyCode::Enter, KeyCode::Char('3')],
+        [KeyCode::Down, KeyCode::Char(' '), KeyCode::Char('3')],
     );
-    let view = screen(&mut app, 45, 16);
+    let view = screen(&mut app, 100, 16);
     assert!(view.contains("關閉終端機"));
     insta::assert_snapshot!(view);
     assert!(matches!(app.key(KeyCode::Char('1')), Some(Action::Trash(key, true)) if key.id == "1"));
@@ -339,7 +306,7 @@ fn trash_view() {
     );
     let mut app = app_with_state(2, false, false, state);
     press(&mut app, [KeyCode::Char('m'), KeyCode::Char('3')]);
-    let view = screen(&mut app, 45, 16);
+    let view = screen(&mut app, 100, 16);
     let local_date = chrono::DateTime::from_timestamp_millis(deleted_at)
         .unwrap()
         .with_timezone(&chrono::Local)
@@ -349,7 +316,36 @@ fn trash_view() {
     let normalized = view.replace(&date_prefix, "2025-01-01 [Claude]");
     insta::assert_snapshot!(normalized);
     press(&mut app, [KeyCode::Enter, KeyCode::Char('2')]);
-    assert!(screen(&mut app, 45, 16).contains("永久刪除"));
+    assert!(screen(&mut app, 100, 16).contains("永久刪除"));
     press(&mut app, [KeyCode::Char('0'), KeyCode::Enter]);
     assert!(matches!(app.key(KeyCode::Char('1')), Some(Action::Restore(key)) if key.id == "1"));
+}
+
+#[test]
+fn divider_drag_and_keys_resize_and_preserve_both_panes() {
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::layout::Rect;
+
+    let mut app = app(2, false, false);
+    let area = Rect::new(0, 0, 100, 20);
+    let (_, right) = app.panes(area);
+    let mouse = |kind, column| MouseEvent {
+        kind,
+        column,
+        row: 5,
+        modifiers: KeyModifiers::NONE,
+    };
+    let left = MouseButton::Left;
+    app.mouse(mouse(MouseEventKind::Down(left), right.x), area);
+    app.mouse(mouse(MouseEventKind::Drag(left), 60), area);
+    assert_eq!(app.panes(area).1.x, 60);
+    assert_eq!(
+        app.mouse(mouse(MouseEventKind::Up(left), 60), area),
+        Some(Action::SaveWidth(60))
+    );
+    assert_eq!(app.key(KeyCode::Char('<')), Some(Action::SaveWidth(55)));
+    assert_eq!(app.panes(Rect::new(0, 0, 200, 20)).1.x, 110);
+    for width in [1, 2, 10, 35, 60] {
+        let _ = screen(&mut app, width, 10);
+    }
 }
