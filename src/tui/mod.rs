@@ -174,11 +174,9 @@ impl TextInput {
             (KeyCode::Delete, _, Some(at)) => {
                 self.value.drain(self.cursor..at);
             }
-            (KeyCode::Char(c), _, _) => {
-                if !c.is_control() {
-                    self.value.insert(self.cursor, c);
-                    self.cursor += c.len_utf8();
-                }
+            (KeyCode::Char(c), _, _) if !c.is_control() => {
+                self.value.insert(self.cursor, c);
+                self.cursor += c.len_utf8();
             }
             _ => {}
         }
