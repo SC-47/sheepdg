@@ -1,5 +1,7 @@
 use std::{collections::BTreeMap, io::Write, process::Command};
 
+use regex::{Regex, RegexBuilder};
+
 use crate::SessionKey;
 
 pub(crate) struct Index {
@@ -32,22 +34,21 @@ impl Index {
         }
     }
 
-    pub(crate) fn find(&self, query: &str) -> BTreeMap<SessionKey, String> {
-        self.ripgrep(query).unwrap_or_else(|| {
-            let query = query.to_lowercase();
+    pub(crate) fn find(&self, matcher: &Regex) -> BTreeMap<SessionKey, String> {
+        self.ripgrep(matcher).unwrap_or_else(|| {
             self.documents
                 .iter()
                 .filter_map(|(key, content)| {
                     let hit = content
                         .lines()
-                        .find_map(|line| phrase_snippet(line, &query))?;
+                        .find_map(|line| match_snippet(line, matcher))?;
                     Some((key.clone(), hit))
                 })
                 .collect()
         })
     }
 
-    fn ripgrep(&self, query: &str) -> Option<BTreeMap<SessionKey, String>> {
+    fn ripgrep(&self, matcher: &Regex) -> Option<BTreeMap<SessionKey, String>> {
         let output = Command::new("rg")
             .args([
                 "--no-config",
@@ -58,9 +59,8 @@ impl Index {
                 "--column",
                 "--text",
                 "--ignore-case",
-                "--fixed-strings",
                 "--",
-                query,
+                matcher.as_str(),
             ])
             .arg(self.corpus.as_ref()?.path())
             .output()
@@ -93,10 +93,18 @@ impl Index {
     }
 }
 
-pub(crate) fn phrase_snippet(line: &str, lowercase_query: &str) -> Option<String> {
-    let lower = line.to_lowercase();
-    let byte = lower.find(lowercase_query)?;
-    Some(snippet(line, lower[..byte].chars().count()))
+pub(crate) fn matcher(query: &str, regex: bool) -> Result<Regex, regex::Error> {
+    let pattern = if regex {
+        query.to_owned()
+    } else {
+        regex::escape(query)
+    };
+    RegexBuilder::new(&pattern).case_insensitive(true).build()
+}
+
+pub(crate) fn match_snippet(line: &str, matcher: &Regex) -> Option<String> {
+    let hit = matcher.find(line)?;
+    Some(snippet(line, line[..hit.start()].chars().count()))
 }
 
 fn snippet(line: &str, offset: usize) -> String {
@@ -131,11 +139,17 @@ mod tests {
         };
         let documents = BTreeMap::from([(key.clone(), "First line\nÉchec Exact\n".into())]);
         let mut index = Index::new(documents);
-        let fast = index.find("échec exact");
+        let pattern = matcher("échec exact", false).unwrap();
+        let fast = index.find(&pattern);
+        let regex = matcher(r"^échec\s+ex.ct$", true).unwrap();
+        assert_eq!(index.find(&regex), fast);
         index.corpus = None;
-        let fallback = index.find("échec exact");
+        assert_eq!(index.find(&regex), fast);
+        let fallback = index.find(&pattern);
         assert_eq!(fallback, BTreeMap::from([(key, "Échec Exact".into())]));
         assert_eq!(fast, fallback);
-        assert!(index.find("exact first").is_empty());
+        assert!(index
+            .find(&matcher("exact first", false).unwrap())
+            .is_empty());
     }
 }

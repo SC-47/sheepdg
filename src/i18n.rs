@@ -157,6 +157,9 @@ pub mod text {
         EMPTY_TRASH => "Trash is empty", "垃圾桶是空的";
         UNKNOWN_DATE => "Unknown date", "日期不明";
         YOU => "You", "你";
+        REGEX_ON => "  [Ctrl+R Regex on]", "  [Ctrl+R 正規表示式開啟]";
+        REGEX_OFF => "  [Ctrl+R Regex off]", "  [Ctrl+R 正規表示式關閉]";
+        INVALID_REGEX => "Invalid regular expression", "無效的正規表示式";
         SEARCH_MATCH => "Search match", "搜尋命中";
         NO_PREVIEW => "No messages to preview", "沒有可預覽的訊息";
         SELECT_CONVERSATION => "Select a conversation to see recent messages", "選取對話查看最近訊息";

@@ -1,0 +1,20 @@
+---
+source: tests/tui.rs
+expression: "screen(&mut app, 100, 16)"
+---
+sheepdg  ·  Interactive only
+Search (Title / folder) › ^chat [12]$▏  [Ctrl+R Regex on]
+┌ Folders and conversations ─────────────┐┌ Preview ───────────────────────────────────────────────┐
+│› ~/farm                                ││Select a conversation to see recent messages            │
+│    [Codex] Chat 2                      ││                                                        │
+│    [Claude] Chat 1                     ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+└────────────────────────────────────────┘└────────────────────────────────────────────────────────┘
+Enter Apply  Esc Clear
+F12 Back to list  < > Resize  p Preview  m Manage  q Quit

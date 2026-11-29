@@ -96,15 +96,27 @@ impl App {
         } else {
             text::TITLE_FOLDER.get(self.language)
         };
-        let query = if self.editing || !self.query.is_empty() {
+        let mut query = if self.editing || !self.query.is_empty() {
             text::search(search, &self.query, if self.editing { "▏" } else { "" })
                 .get(self.language)
         } else {
             text::search_scope(search).get(self.language)
         };
+        if self.regex || self.editing {
+            query.push_str(if self.regex {
+                text::REGEX_ON.get(self.language)
+            } else {
+                text::REGEX_OFF.get(self.language)
+            });
+        }
+        let mut heading = format!("sheepdg  ·  {scope}");
+        if self.regex && !self.query.trim().is_empty() && self.matcher.is_none() {
+            heading.push_str("  ·  ");
+            heading.push_str(text::INVALID_REGEX.get(self.language));
+        }
         frame.render_widget(
             Paragraph::new(vec![
-                Line::from(format!("sheepdg  ·  {scope}")).bold(),
+                Line::from(heading).bold(),
                 Line::from(query).style(if self.editing {
                     Style::new().fg(Color::Yellow)
                 } else {

@@ -202,6 +202,8 @@ pub struct App {
     editing: bool,
     full_text: bool,
     matches: BTreeMap<SessionKey, String>,
+    regex: bool,
+    matcher: Option<regex::Regex>,
     menu: Option<Menu>,
     selected: usize,
     view: View,
@@ -231,6 +233,8 @@ impl App {
             editing: false,
             full_text: false,
             matches: BTreeMap::new(),
+            regex: false,
+            matcher: None,
             menu: None,
             selected: 0,
             view: View::Conversations,
@@ -250,15 +254,15 @@ impl App {
     }
 
     pub fn rows(&self) -> Vec<Row<'_>> {
-        let query = self.query.trim().to_lowercase();
         let mut rows = Vec::new();
         let groups = self.catalog.groups_matching(|folder, entry| {
-            query.is_empty()
-                || folder.to_string_lossy().to_lowercase().contains(&query)
-                || entry.is_some_and(|row| {
-                    row.title
-                        .is_some_and(|title| title.to_lowercase().contains(&query))
-                        || (self.full_text && self.contains_text(row, &query))
+            self.query.trim().is_empty()
+                || self.matcher.as_ref().is_some_and(|matcher| {
+                    matcher.is_match(&folder.to_string_lossy())
+                        || entry.is_some_and(|row| {
+                            row.title.is_some_and(|title| matcher.is_match(title))
+                                || (self.full_text && self.contains_text(row, matcher))
+                        })
                 })
         });
         for group in groups {
@@ -291,12 +295,16 @@ impl App {
         rows
     }
 
-    fn contains_text(&self, row: &ListedConversation<'_>, query: &str) -> bool {
+    fn contains_text(&self, row: &ListedConversation<'_>, matcher: &regex::Regex) -> bool {
         self.matches.contains_key(&row.conversation.key())
-            || self.message_snippet(row, query).is_some()
+            || self.message_snippet(row, matcher).is_some()
     }
 
-    fn message_snippet(&self, row: &ListedConversation<'_>, query: &str) -> Option<String> {
+    fn message_snippet(
+        &self,
+        row: &ListedConversation<'_>,
+        matcher: &regex::Regex,
+    ) -> Option<String> {
         row.conversation
             .first_message
             .iter()
@@ -308,26 +316,39 @@ impl App {
                     .map(|message| message.text.as_str()),
             )
             .flat_map(str::lines)
-            .find_map(|line| crate::search::phrase_snippet(line, query))
+            .find_map(|line| crate::search::match_snippet(line, matcher))
     }
 
     fn matched_snippet(&self, row: &ListedConversation<'_>) -> Option<String> {
-        let query = self.query.trim();
-        if !self.full_text || query.is_empty() {
+        if !self.full_text {
             return None;
         }
+        let matcher = self.matcher.as_ref()?;
         self.matches
             .get(&row.conversation.key())
             .cloned()
-            .or_else(|| self.message_snippet(row, &query.to_lowercase()))
+            .or_else(|| self.message_snippet(row, matcher))
     }
 
     fn update_matches(&mut self) {
-        self.matches = if self.full_text && !self.query.trim().is_empty() {
-            self.catalog.search(self.query.trim())
-        } else {
-            BTreeMap::new()
-        };
+        self.matcher = (!self.query.trim().is_empty())
+            .then(|| {
+                crate::search::matcher(
+                    if self.regex {
+                        &self.query
+                    } else {
+                        self.query.trim()
+                    },
+                    self.regex,
+                )
+                .ok()
+            })
+            .flatten();
+        self.matches = self
+            .matcher
+            .as_ref()
+            .filter(|_| self.full_text)
+            .map_or_else(BTreeMap::new, |matcher| self.catalog.search(matcher));
     }
 
     pub fn selected(&self) -> Option<Row<'_>> {
@@ -409,6 +430,15 @@ impl App {
             if let Some(live) = &mut self.live {
                 live.key(event);
             }
+            return None;
+        }
+        if self.focus == Focus::List
+            && self.menu.is_none()
+            && matches!(self.view, View::Conversations)
+            && event.code == KeyCode::Char('r')
+            && event.modifiers == KeyModifiers::CONTROL
+        {
+            self.preserve_selection(|app| app.regex = !app.regex);
             return None;
         }
         if event

@@ -110,10 +110,10 @@ impl Catalog {
         self.search_text.is_some()
     }
 
-    pub(crate) fn search(&self, query: &str) -> BTreeMap<SessionKey, String> {
+    pub(crate) fn search(&self, matcher: &regex::Regex) -> BTreeMap<SessionKey, String> {
         self.search_text
             .as_ref()
-            .map_or_else(BTreeMap::new, |index| index.find(query))
+            .map_or_else(BTreeMap::new, |index| index.find(matcher))
     }
 
     pub fn new(

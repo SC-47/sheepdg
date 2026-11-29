@@ -3,7 +3,7 @@ source: tests/tui.rs
 expression: "screen(&mut app, 80, 16)"
 ---
 sheepdg  ·  Interactive only
-Search (Title / folder) › Chat 1▏
+Search (Title / folder) › Chat 1▏  [Ctrl+R Regex off]
 ┌ Folders and conversations ─────┐┌ Preview ───────────────────────────────────┐
 │› ~/farm                        ││Select a conversation to see recent messages│
 │    [Claude] Chat 1             ││                                            │

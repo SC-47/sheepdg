@@ -503,3 +503,33 @@ fn full_text_groups_tool_and_thinking_matches_and_previews_the_hit() {
     app.paste("timeout pool");
     assert!(app.rows().is_empty());
 }
+
+#[test]
+fn regex_toggle_matches_text_and_reports_invalid_patterns() {
+    use crossterm::event::{KeyEvent, KeyModifiers};
+
+    let mut app = app(2, false, false);
+    let ctrl_r = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
+    press(&mut app, [KeyCode::Char('/')]);
+    app.paste("^chat [12]$");
+    assert!(app.rows().is_empty());
+    assert_eq!(app.key_event(ctrl_r), None);
+    assert_eq!(app.rows().len(), 3);
+    insta::assert_snapshot!("regex_search", screen(&mut app, 100, 16));
+
+    press(&mut app, [KeyCode::Esc, KeyCode::Char('/')]);
+    app.paste("[");
+    assert!(screen(&mut app, 100, 16).contains("Invalid regular expression"));
+    assert!(app.rows().is_empty());
+    assert_eq!(app.key_event(ctrl_r), None);
+    assert!(!screen(&mut app, 100, 16).contains("Invalid regular expression"));
+
+    press(&mut app, [KeyCode::Esc]);
+    assert_eq!(app.key(KeyCode::Char('f')), Some(Action::Index));
+    press(&mut app, [KeyCode::Char('/')]);
+    app.paste(r"draft\s+is.*ready\.");
+    assert_eq!(app.key_event(ctrl_r), None);
+    press(&mut app, [KeyCode::Enter, KeyCode::Down]);
+    assert_eq!(app.rows().len(), 3);
+    assert!(screen(&mut app, 100, 16).contains("The draft is ready."));
+}
