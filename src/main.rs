@@ -93,6 +93,13 @@ fn perform(
             }
             return result;
         }
+        Action::Rename(key, title) => {
+            Store::new(paths).update(|state| {
+                state.rename(&key, Some(title.trim()));
+                Ok(())
+            })?;
+            return refresh(app, paths, herdr);
+        }
         Action::Refresh => return refresh(app, paths, herdr),
         Action::Quit => return Ok(()),
     };

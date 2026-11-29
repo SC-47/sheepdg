@@ -54,6 +54,7 @@ impl Program {
 pub enum Action {
     Open(SessionKey),
     New(PathBuf, Program),
+    Rename(SessionKey, String),
     Index,
     Refresh,
     Quit,
@@ -99,6 +100,60 @@ enum Menu {
     Conversation(SessionKey, String, bool),
     Folder(PathBuf),
     New(PathBuf),
+    Input(InputKind, TextInput),
+}
+
+enum InputKind {
+    Rename(SessionKey),
+}
+
+struct TextInput {
+    value: String,
+    cursor: usize,
+}
+
+impl TextInput {
+    fn new(value: String) -> Self {
+        let cursor = value.len();
+        Self { value, cursor }
+    }
+
+    fn insert(&mut self, text: &str) {
+        let text: String = text.chars().filter(|c| !c.is_control()).collect();
+        self.value.insert_str(self.cursor, &text);
+        self.cursor += text.len();
+    }
+
+    fn key(&mut self, key: KeyCode) {
+        let previous = self.value[..self.cursor]
+            .char_indices()
+            .next_back()
+            .map(|(at, _)| at);
+        let next = self.value[self.cursor..]
+            .chars()
+            .next()
+            .map(|c| self.cursor + c.len_utf8());
+        match (key, previous, next) {
+            (KeyCode::Left, Some(at), _) => self.cursor = at,
+            (KeyCode::Right, _, Some(at)) => self.cursor = at,
+            (KeyCode::Home, _, _) => self.cursor = 0,
+            (KeyCode::End, _, _) => self.cursor = self.value.len(),
+            (KeyCode::Backspace, Some(at), _) => {
+                self.value.drain(at..self.cursor);
+                self.cursor = at;
+            }
+            (KeyCode::Delete, _, Some(at)) => {
+                self.value.drain(self.cursor..at);
+            }
+            (KeyCode::Char(c), _, _) => {
+                if !c.is_control() {
+                    self.value.insert(self.cursor, c);
+                    self.cursor += c.len_utf8();
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 pub struct App {
@@ -261,6 +316,18 @@ impl App {
             self.search_key(key);
             return None;
         }
+        if let Some(Menu::Input(_, input)) = &mut self.menu {
+            match key {
+                KeyCode::Enter => {
+                    if let Some(Menu::Input(InputKind::Rename(session), input)) = self.menu.take() {
+                        return Some(Action::Rename(session, input.value));
+                    }
+                }
+                KeyCode::Esc => self.menu = None,
+                _ => input.key(key),
+            }
+            return None;
+        }
         if key == KeyCode::Char('q') {
             return Some(Action::Quit);
         }
@@ -341,7 +408,9 @@ impl App {
     }
 
     pub fn paste(&mut self, text: &str) {
-        if self.editing {
+        if let Some(Menu::Input(_, input)) = &mut self.menu {
+            input.insert(text);
+        } else if self.editing {
             self.preserve_selection(|app| {
                 app.query.extend(text.chars().filter(|c| !c.is_control()))
             });
@@ -379,6 +448,12 @@ impl App {
                 let action = Action::Open(session.clone());
                 self.menu = None;
                 return Some(action);
+            }
+            (Menu::Conversation(session, title, _), KeyCode::Char('2')) => {
+                self.menu = Some(Menu::Input(
+                    InputKind::Rename(session.clone()),
+                    TextInput::new(title.lines().next().unwrap_or_default().to_owned()),
+                ));
             }
             (Menu::Conversation(..), KeyCode::Char('4')) => {
                 self.menu = None;

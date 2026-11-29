@@ -213,3 +213,19 @@ fn phone_list_at_45_columns() {
     press(&mut app, [KeyCode::Esc]);
     assert!(!screen(&mut app, 45, 16).contains("已整理完畢"));
 }
+
+#[test]
+fn rename_input() {
+    let mut app = app(2, false, false);
+    press(
+        &mut app,
+        [KeyCode::Down, KeyCode::Enter, KeyCode::Char('2')],
+    );
+    insta::assert_snapshot!(screen(&mut app, 45, 16));
+    press(&mut app, [KeyCode::Home, KeyCode::Delete]);
+    app.paste("新\n");
+    assert!(
+        matches!(app.key(KeyCode::Enter), Some(Action::Rename(key, value))
+        if key.id == "2" && value == "新話 2")
+    );
+}
