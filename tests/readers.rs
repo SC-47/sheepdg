@@ -77,10 +77,19 @@ fn claude_uses_history_for_legacy_rows_without_overriding_explicit_headless() {
     assert_eq!(old.folder, Path::new("/a-b/c"));
     assert_eq!(old.first_message.as_deref(), Some("older prompt"));
     assert_eq!(old.updated_at_ms, 1_735_689_601_000);
-    assert!(rows
-        .iter()
-        .filter(|row| row.id != "old")
-        .all(|row| !row.interactive));
+    assert!(
+        rows.iter()
+            .find(|row| row.id == "desktop")
+            .unwrap()
+            .interactive
+    );
+    assert!(
+        !rows
+            .iter()
+            .find(|row| row.id == "script")
+            .unwrap()
+            .interactive
+    );
 }
 
 #[test]

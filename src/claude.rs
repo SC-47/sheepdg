@@ -121,7 +121,7 @@ fn read_session(
             Some("user" | "assistant") => {
                 if let Some(entrypoint) = text(&row["entrypoint"]) {
                     known_entrypoint = true;
-                    interactive |= entrypoint == "cli";
+                    interactive |= matches!(entrypoint, "cli" | "claude-desktop");
                 }
                 if row["isMeta"] == true
                     || row["isCompactSummary"] == true
