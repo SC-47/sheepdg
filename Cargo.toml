@@ -16,8 +16,10 @@ tempfile = "3"
 toml = "1"
 uuid = { version = "1", features = ["v4"] }
 
+vt100 = "0.15"
+vte = "0.11"
+
 [dev-dependencies]
 insta = "1"
 portable-pty = "0.9"
 unicode-width = "=0.2.0"
-vt100 = "0.15"

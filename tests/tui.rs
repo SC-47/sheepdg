@@ -147,6 +147,8 @@ fn pinned_folders_lead_in_pin_order_and_the_first_row_is_selected() {
 fn running_conversation() {
     let mut app = app(2, true, false);
     press(&mut app, [KeyCode::Down]);
+    app.sync_stream(&PaintFixture, ratatui::layout::Rect::new(0, 0, 80, 16));
+    assert!(app.poll_stream().0);
     insta::assert_snapshot!(screen(&mut app, 80, 16));
 }
 
@@ -347,5 +349,40 @@ fn divider_drag_and_keys_resize_and_preserve_both_panes() {
     assert_eq!(app.panes(Rect::new(0, 0, 200, 20)).1.x, 110);
     for width in [1, 2, 10, 35, 60] {
         let _ = screen(&mut app, width, 10);
+    }
+}
+
+struct PaintFixture;
+
+impl sheepdg::stream::StreamSource for PaintFixture {
+    fn connect(
+        &self,
+        address: &str,
+        observe: bool,
+        _: sheepdg::stream::Grid,
+    ) -> anyhow::Result<Box<dyn sheepdg::stream::TerminalStream>> {
+        assert_eq!(address, "t1");
+        assert!(observe);
+        Ok(Box::new(Observer(std::cell::Cell::new(false))))
+    }
+}
+
+struct Observer(std::cell::Cell<bool>);
+
+impl sheepdg::stream::TerminalStream for Observer {
+    fn input(&self, _: Vec<u8>) {
+        panic!("typed into an observer")
+    }
+    fn resize(&self, _: sheepdg::stream::Grid) {
+        panic!("resized an observer")
+    }
+    fn poll(&self) -> anyhow::Result<Option<sheepdg::stream::Update>> {
+        Ok((!self.0.replace(true)).then(|| {
+            sheepdg::stream::Update::Paint(
+                "\x1b[2J\x1b[1;32mClaude Code\x1b[m\r\n❯ 整理草稿"
+                    .as_bytes()
+                    .to_vec(),
+            )
+        }))
     }
 }

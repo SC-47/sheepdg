@@ -9,7 +9,8 @@ use anyhow::{Context, Result};
 use crossterm::{
     event::{
         self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-        Event, KeyEventKind, KeyModifiers,
+        Event, KeyEventKind, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+        PushKeyboardEnhancementFlags,
     },
     execute,
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
@@ -32,7 +33,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(herdr: &impl Herdr) -> Result<()> {
+fn run(herdr: &(impl Herdr + sheepdg::stream::StreamSource)) -> Result<()> {
     let paths = Paths::from_env()?;
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
@@ -66,25 +67,31 @@ fn run(herdr: &impl Herdr) -> Result<()> {
     let mut app = App::new(Catalog::load(&paths, herdr)?, paths.home.clone());
     let mut screen = Screen::new()?;
     loop {
+        let area = (ratatui::layout::Position::ORIGIN, screen.0.size()?).into();
+        app.sync_stream(herdr, area);
         screen.0.draw(|frame| app.draw(frame))?;
-        let action = match event::read()? {
-            Event::Key(key)
-                if key.kind != KeyEventKind::Release
-                    && !key
-                        .modifiers
-                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-            {
-                app.key(key.code)
+        let action = loop {
+            if app.streaming() {
+                let (changed, action) = app.poll_stream();
+                if action.is_some() {
+                    break action;
+                }
+                if changed {
+                    screen.0.draw(|frame| app.draw(frame))?;
+                }
+                if !event::poll(std::time::Duration::from_millis(16))? {
+                    continue;
+                }
             }
-            Event::Mouse(mouse) => app.mouse(
-                mouse,
-                (ratatui::layout::Position::ORIGIN, screen.0.size()?).into(),
-            ),
-            Event::Paste(text) => {
-                app.paste(&text);
-                None
-            }
-            _ => None,
+            break match event::read()? {
+                Event::Key(key) if key.kind != KeyEventKind::Release => app.key_event(key),
+                Event::Mouse(mouse) => app.mouse(mouse, area),
+                Event::Paste(text) => {
+                    app.paste(&text);
+                    None
+                }
+                _ => None,
+            };
         };
         let Some(action) = action else { continue };
         if action == Action::Quit {
@@ -103,6 +110,7 @@ fn perform(
     paths: &Paths,
     herdr: &impl Herdr,
 ) -> Result<()> {
+    let new_session = matches!(action, Action::Launch(LaunchTarget::New(..)));
     let (opened, folder) = match action {
         Action::Launch(target) => {
             let store = Store::new(paths);
@@ -218,8 +226,9 @@ fn perform(
         .as_deref()
         .map(|folder| remember_folder(paths, folder))
         .transpose();
-    screen.with_suspended(|| herdr.attach(&opened.address))?;
+
     let refresh = refresh(app, paths, herdr);
+    app.open_terminal(opened, new_session);
     if let Err(error) = remember.map(|_| ()).and(refresh) {
         app.append_status(format!("更新清單失敗：{error:#}"));
     }
@@ -253,7 +262,8 @@ impl Screen {
             self.0.backend_mut(),
             EnterAlternateScreen,
             EnableBracketedPaste,
-            EnableMouseCapture
+            EnableMouseCapture,
+            PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
         )?;
         self.0.clear()?;
         Ok(())
@@ -263,6 +273,7 @@ impl Screen {
         let raw = terminal::disable_raw_mode();
         let display = execute!(
             self.0.backend_mut(),
+            PopKeyboardEnhancementFlags,
             DisableMouseCapture,
             DisableBracketedPaste,
             LeaveAlternateScreen
@@ -270,12 +281,6 @@ impl Screen {
         let cursor = self.0.show_cursor();
         raw.and(display).and(cursor)?;
         Ok(())
-    }
-
-    fn with_suspended(&mut self, action: impl FnOnce() -> Result<()>) -> Result<()> {
-        let action = self.leave().and_then(|()| action());
-        self.enter()?;
-        action
     }
 }
 
