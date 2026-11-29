@@ -7,7 +7,7 @@ use std::{
 use anyhow::Result;
 
 use crate::{
-    read_claude, read_codex, Config, Conversation, HcClient, HcTerminal, Paths, SessionKey, State,
+    read_claude, read_codex, Config, Conversation, HcTerminal, Herdr, Paths, SessionKey, State,
     Store,
 };
 
@@ -69,7 +69,7 @@ impl<'a> FolderGroup<'a> {
 }
 
 impl Catalog {
-    pub fn load(paths: &Paths, hc: &HcClient) -> Result<Self> {
+    pub fn load(paths: &Paths, hc: &impl Herdr) -> Result<Self> {
         let config = Config::load(paths)?;
         let state = Store::new(paths).load()?;
         let mut conversations = read_claude(&paths.claude_home)?;

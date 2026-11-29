@@ -8,6 +8,7 @@ use ratatui::{widgets::ListState, Frame};
 
 use crate::{Agent, Catalog, ListedConversation, SessionKey};
 
+pub mod launch;
 mod screen;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,6 +34,10 @@ impl Program {
         Self::IncognitoCodex,
         Self::Bash,
     ];
+
+    pub fn incognito(self) -> bool {
+        matches!(self, Self::IncognitoClaude | Self::IncognitoCodex)
+    }
 
     fn label(self) -> &'static str {
         match self {
@@ -241,6 +246,16 @@ impl App {
         self.status = Some(message);
     }
 
+    pub fn append_status(&mut self, message: String) {
+        match &mut self.status {
+            Some(status) => {
+                status.push('\n');
+                status.push_str(&message);
+            }
+            None => self.status(message),
+        }
+    }
+
     pub fn key(&mut self, key: KeyCode) -> Option<Action> {
         if self.editing {
             self.search_key(key);
@@ -379,5 +394,41 @@ fn agent_name(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => "Claude",
         Agent::Codex => "Codex",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Config, Paths, State};
+
+    #[test]
+    fn shortcuts_work_with_single_keys_and_search_treats_them_as_text() {
+        let home = PathBuf::from("/fixture");
+        let paths =
+            Paths::from_lookup(|name| (name == "HOME").then(|| home.clone().into_os_string()))
+                .unwrap();
+        let mut state = State::default();
+        state.pinned_folders.insert(home.join("work"));
+        let catalog = Catalog::new(&paths, Config::default(), state, vec![], vec![]);
+        let mut app = App::new(catalog, Mode::Desktop, home.clone());
+
+        assert_eq!(app.key(KeyCode::Enter), None);
+        assert_eq!(app.key(KeyCode::Char('1')), None);
+        assert_eq!(app.key(KeyCode::Char('0')), None);
+        assert_eq!(app.key(KeyCode::Char('n')), None);
+        assert_eq!(
+            app.key(KeyCode::Char('5')),
+            Some(Action::New(home.join("work"), Program::Bash))
+        );
+        app.key(KeyCode::Char('/'));
+        for letter in "qoa".chars() {
+            assert_eq!(app.key(KeyCode::Char(letter)), None);
+        }
+        assert_eq!(app.query, "qoa");
+        assert!(app.catalog.interactive_only());
+        app.key(KeyCode::Esc);
+        app.key(KeyCode::Enter);
+        assert_eq!(app.key(KeyCode::Char('q')), Some(Action::Quit));
     }
 }

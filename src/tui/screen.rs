@@ -121,7 +121,7 @@ impl App {
             .block(Block::bordered().title(" 預覽 "))
             .wrap(Wrap { trim: false });
         let offset = paragraph
-            .line_count(preview.width)
+            .line_count(preview.width.saturating_sub(2))
             .saturating_sub(usize::from(preview.height));
         let back = self.preview_back.min(offset);
         frame.render_widget(
