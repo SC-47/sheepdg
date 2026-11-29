@@ -3,6 +3,8 @@
 import json
 import struct
 import sys
+import textwrap
+from pathlib import Path
 
 reader = sys.stdin.buffer
 writer = sys.stdout.buffer
@@ -36,9 +38,16 @@ send(0, 0, reply(request, {"channel": 7, "resize_notifications": True}))
 if observe:
     send(7, 3, struct.pack("<HH", 100, 30))
 send(7, 0, b"\x1b[2J\x1b[H\x1b[?2004h\x1b[?1000h\x1b[?1006h")
-if len(sys.argv) > 1 and sys.argv[1] == "screenshot":
-    send(7, 0, "❯ 把這週的步道記錄整理成一份簡報。\r\n\r\n".encode())
-    send(7, 0, "● 我把觀察分成路況、指標和補水點。\r\n  雨後的碎石路段另外標了提醒。".encode())
+if len(sys.argv) > 1:
+    language, user, assistant = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+    if language == "en":
+        user = textwrap.fill(user, width=44, initial_indent="❯ ", subsequent_indent="  ")
+        assistant = textwrap.fill(assistant, width=44, initial_indent="● ", subsequent_indent="  ")
+    else:
+        user = f"❯ {user}"
+        first, rest = assistant.split("。", 1)
+        assistant = f"● {first}。\n  {rest}"
+    send(7, 0, f"{user}\n\n{assistant}".replace("\n", "\r\n").encode())
 else:
     role = "VIEW" if observe else "EDIT"
     send(7, 0, f"{role} {params['terminal']} {params['cols']}x{params['rows']}".encode())

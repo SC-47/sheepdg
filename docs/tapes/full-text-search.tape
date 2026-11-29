@@ -13,7 +13,7 @@ Enter
 Sleep 750ms
 Type "f"
 Sleep 300ms
-Type "/North Ridge"
+Type "/WGS84"
 Enter
 Down
 Sleep 500ms

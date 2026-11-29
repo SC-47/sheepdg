@@ -2,6 +2,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
+use crate::i18n::Language;
 use crate::{
     hc::{find_live, opened_live},
     Agent, Herdr, ListedConversation, OpenedTerminal, Paths, StartTerminal,
@@ -10,6 +11,14 @@ use crate::{
 use super::{row_title, Program};
 
 pub fn open(herdr: &impl Herdr, entry: &ListedConversation<'_>) -> Result<OpenedTerminal> {
+    open_with_language(herdr, entry, Language::default())
+}
+
+pub fn open_with_language(
+    herdr: &impl Herdr,
+    entry: &ListedConversation<'_>,
+    language: Language,
+) -> Result<OpenedTerminal> {
     let session = entry.conversation;
     let key = session.key();
     if let Some(terminal) = find_live(herdr.live_terminals()?, &key) {
@@ -22,7 +31,7 @@ pub fn open(herdr: &impl Herdr, entry: &ListedConversation<'_>) -> Result<Opened
     };
     herdr.start(StartTerminal {
         folder: &session.folder,
-        name: row_title(entry),
+        name: row_title(entry, language),
         agent,
         session: Some(&key),
         argv: &argv,

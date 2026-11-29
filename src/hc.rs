@@ -6,10 +6,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::i18n::{text, Language, LocalizedContext};
 use crate::{Agent, SessionKey};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -80,7 +81,7 @@ impl HcClient {
 
     pub fn live_terminals(&self) -> Result<Vec<HcTerminal>> {
         let list: TerminalList = serde_json::from_value(self.request(&["ls", "--all", "--json"])?)
-            .context("無法解析 Herdr 終端機清單")?;
+            .localized_context(|| text::INVALID_TERMINAL_LIST)?;
         let mut terminals = Vec::new();
         for summary in list.terminals.into_iter().filter(|row| row.state == "live") {
             if let Some(terminal) = self.live_terminal(&summary.address)? {
@@ -95,7 +96,7 @@ impl HcClient {
         let output = Command::new(&self.executable)
             .args(args)
             .output()
-            .with_context(|| format!("無法執行 hc {verb}"))?;
+            .localized_context(|| text::run_hc(&verb))?;
         let json = serde_json::from_slice::<Value>(&output.stdout);
         if let Some(error) = json.as_ref().ok().and_then(|value| value.get("error")) {
             return Err(HcError(error.clone()).into());
@@ -106,22 +107,29 @@ impl HcClient {
                     return Err(HcError(error.clone()).into());
                 }
             }
-            bail!(
-                "hc {verb} 執行失敗（{}）{}",
+            bail!(text::hc_failed(
+                verb,
                 output.status,
                 String::from_utf8_lossy(&output.stderr).trim()
-            );
+            )
+            .diagnostic());
         }
-        json.with_context(|| format!("無法解析 hc {verb} 的回應"))
+        json.localized_context(|| text::parse_hc_reply(verb))
     }
 }
 
 #[derive(Debug)]
-struct HcError(Value);
+pub(crate) struct HcError(Value);
+
+impl HcError {
+    pub(crate) fn message(&self, language: Language) -> String {
+        text::herdr_error(&self.0).get(language)
+    }
+}
 
 impl std::fmt::Display for HcError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Herdr 回報錯誤 {}", self.0)
+        f.write_str(&self.message(Language::default()))
     }
 }
 
@@ -159,11 +167,11 @@ pub trait Herdr {
     }
 
     fn label_session(&self, _address: &str, _id: &str) -> Result<()> {
-        bail!("Herdr 無法設定對話標籤")
+        bail!(text::CANNOT_LABEL.diagnostic())
     }
 
     fn kill(&self, _address: &str) -> Result<()> {
-        bail!("Herdr 無法關閉終端機")
+        bail!(text::CANNOT_KILL.diagnostic())
     }
 }
 
@@ -174,7 +182,7 @@ impl Herdr for HcClient {
 
     fn start(&self, terminal: StartTerminal<'_>) -> Result<OpenedTerminal> {
         if !terminal.folder.is_dir() {
-            bail!("資料夾不存在：{}", terminal.folder.display());
+            bail!(text::missing_folder(terminal.folder.display()).diagnostic());
         }
         let base = terminal_name(terminal.name, terminal.agent);
         let agent = format!("agent={}", terminal.agent);
@@ -220,12 +228,12 @@ impl Herdr for HcClient {
                 result => {
                     let reply = result?;
                     if reply["state"] == "finished" {
-                        bail!("Herdr 終端機「{name}」已結束");
+                        bail!(text::terminal_finished(name).diagnostic());
                     }
                     let address = reply["address"]
                         .as_str()
                         .filter(|address| !address.is_empty())
-                        .context("Herdr 未回傳新終端機的位址")?;
+                        .localized_context(|| text::MISSING_ADDRESS)?;
                     return Ok(OpenedTerminal {
                         address: address.into(),
                         name,
@@ -233,7 +241,7 @@ impl Herdr for HcClient {
                 }
             }
         }
-        bail!("Herdr 沒有可用的終端機名稱「{base}」");
+        bail!(text::name_unavailable(base).diagnostic());
     }
 
     fn live_terminal(&self, address: &str) -> Result<Option<HcTerminal>> {
@@ -241,8 +249,8 @@ impl Herdr for HcClient {
             Err(error) if is_error(&error, "not_found") => return Ok(None),
             result => result?,
         };
-        let terminal: HcTerminal = serde_json::from_value(details)
-            .with_context(|| format!("無法解析 Herdr 終端機 {address}"))?;
+        let terminal: HcTerminal =
+            serde_json::from_value(details).localized_context(|| text::parse_terminal(address))?;
         Ok((terminal.state == "live").then_some(terminal))
     }
 

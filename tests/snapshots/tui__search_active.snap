@@ -2,11 +2,11 @@
 source: tests/tui.rs
 expression: "screen(&mut app, 80, 16)"
 ---
-sheepdg  ·  僅互動
-搜尋（標題／資料夾） › 對話 1▏
-┌ 資料夾與對話 ──────────────────┐┌ 預覽 ──────────────────────────────────────┐
-│› ~/牧場                        ││選取對話查看最近訊息                        │
-│    [Claude] 對話 1             ││                                            │
+sheepdg  ·  Interactive only
+Search (Title / folder) › Chat 1▏
+┌ Folders and conversations ─────┐┌ Preview ───────────────────────────────────┐
+│› ~/farm                        ││Select a conversation to see recent messages│
+│    [Claude] Chat 1             ││                                            │
 │                                ││                                            │
 │                                ││                                            │
 │                                ││                                            │
@@ -16,5 +16,5 @@ sheepdg  ·  僅互動
 │                                ││                                            │
 │                                ││                                            │
 └────────────────────────────────┘└────────────────────────────────────────────┘
-Enter 確定　Esc 清除
-F12 回清單  < > 調欄寬  p 預覽  m 管理  q 離開
+Enter Apply  Esc Clear
+F12 Back to list  < > Resize  p Preview  m Manage  q Quit

@@ -2,23 +2,23 @@
 source: tests/tui.rs
 expression: "screen(&mut app, 100, 20)"
 ---
-sheepdg  ·  僅互動
-搜尋範圍　標題／資料夾
-┌ 資料夾與對話 ──────────────────────────┐┌ 預覽 ──────────────────────────────────────────────────┐
-│› ~/牧場                                ││選取對話查看最近訊息                                    │
-│    [Claude] 對話 1                     ││                                                        │
-┌ 開新對話 ──────────────────────────────┐│                                                        │
-│~/牧場                                  ││                                                        │
+sheepdg  ·  Interactive only
+Search scope: Title / folder
+┌ Folders and conversations ─────────────┐┌ Preview ───────────────────────────────────────────────┐
+│› ~/farm                                ││Select a conversation to see recent messages            │
+│    [Claude] Chat 1                     ││                                                        │
+┌ New conversation ──────────────────────┐│                                                        │
+│~/farm                                  ││                                                        │
 │1  Claude                               ││                                                        │
 │2  Codex                                ││                                                        │
-│3  無痕 Claude                          ││                                                        │
-│4  無痕 Codex                           ││                                                        │
+│3  Incognito Claude                     ││                                                        │
+│4  Incognito Codex                      ││                                                        │
 │5  bash                                 ││                                                        │
-│0  取消                                 ││                                                        │
+│0  Cancel                               ││                                                        │
 └────────────────────────────────────────┘│                                                        │
 │                                        ││                                                        │
 │                                        ││                                                        │
 │                                        ││                                                        │
 └────────────────────────────────────────┘└────────────────────────────────────────────────────────┘
-數字 選擇　0／Esc 取消
-F12 回清單  < > 調欄寬  p 預覽  m 管理  q 離開
+Number Select  0/Esc Cancel
+F12 Back to list  < > Resize  p Preview  m Manage  q Quit

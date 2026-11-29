@@ -2,10 +2,10 @@
 source: tests/tui.rs
 expression: normalized
 ---
-sheepdg  ·  僅互動
-搜尋範圍　標題／資料夾
-┌ 垃圾桶 · 刪除日期 ─────────────────────┐┌ 預覽 ──────────────────────────────────────────────────┐
-│› 2025-01-01 [Claude] 對話 1            ││選取對話查看最近訊息                                    │
+sheepdg  ·  Interactive only
+Search scope: Title / folder
+┌ Trash · Date deleted ──────────────────┐┌ Preview ───────────────────────────────────────────────┐
+│› 2025-01-01 [Claude] Chat 1            ││Select a conversation to see recent messages            │
 │                                        ││                                                        │
 │                                        ││                                                        │
 │                                        ││                                                        │
@@ -16,5 +16,5 @@ sheepdg  ·  僅互動
 │                                        ││                                                        │
 │                                        ││                                                        │
 └────────────────────────────────────────┘└────────────────────────────────────────────────────────┘
-↑↓ 移動　Enter 選擇　r 更新　Esc 返回
-F12 回清單  < > 調欄寬  p 預覽  m 管理  q 離開
+↑↓ Move  Enter Select  r Refresh  Esc Back
+F12 Back to list  < > Resize  p Preview  m Manage  q Quit

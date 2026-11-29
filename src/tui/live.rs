@@ -8,6 +8,7 @@ use ratatui::{
 };
 
 use super::{input, App, Focus, Row, View};
+use crate::i18n::{text, Language};
 use crate::{
     stream::{Grid, StreamSource, TerminalStream, Update},
     OpenedTerminal,
@@ -106,7 +107,10 @@ impl App {
         self.live = None;
         let (stream, message) = match source.connect(&target.address, observe, size) {
             Ok(stream) => (Some(stream), None),
-            Err(error) => (None, Some(format!("無法連接：{error:#}"))),
+            Err(error) => (
+                None,
+                Some(text::connect_failed(self.language.error(&error)).get(self.language)),
+            ),
         };
         self.live = Some(LivePane {
             address: target.address,
@@ -147,7 +151,12 @@ impl App {
                     live.parser.set_size(size.rows, size.cols);
                 }
                 Ok(Some(Update::End(reason))) => {
-                    self.status(format!("終端機已結束（{reason}）"));
+                    let reason = if reason == "closed" {
+                        text::CLOSED.get(self.language)
+                    } else {
+                        &reason
+                    };
+                    self.status(text::terminal_ended(reason).get(self.language));
                     self.live = None;
                     self.opened = None;
                     self.focus = Focus::List;
@@ -156,7 +165,8 @@ impl App {
                 Ok(None) => break,
                 Err(e) => {
                     live.stream = None;
-                    live.message = Some(format!("無法連接：{e:#}"));
+                    live.message =
+                        Some(text::connect_failed(self.language.error(&e)).get(self.language));
                     return (true, None);
                 }
             }
@@ -178,7 +188,7 @@ impl LivePane {
         if let Some(Update::Resize(size)) = update {
             ensure!(
                 u32::from(size.cols) * u32::from(size.rows) <= 4_000_000,
-                "終端機畫面過大"
+                text::GRID_TOO_LARGE.diagnostic()
             );
         }
         Ok(update)
@@ -222,9 +232,20 @@ impl LivePane {
         }
     }
 
-    pub(super) fn render(&self, frame: &mut Frame<'_>, area: Rect, block: Block) {
+    pub(super) fn render(
+        &self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        block: Block,
+        language: Language,
+    ) {
         let inner = block.inner(area);
-        let mode = if self.observe { "監看" } else { "輸入" };
+        let mode = if self.observe {
+            text::OBSERVE
+        } else {
+            text::INPUT
+        }
+        .get(language);
         frame.render_widget(block.title(format!(" {mode} · {} ", self.name)), area);
         if let Some(message) = &self.message {
             frame.render_widget(

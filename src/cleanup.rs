@@ -2,6 +2,7 @@ use std::{collections::BTreeSet, io::Write};
 
 use anyhow::{ensure, Result};
 
+use crate::i18n::text;
 use crate::{
     codex::pending_thread_links,
     read_codex,
@@ -20,7 +21,9 @@ pub fn run(
     now: i64,
     out: &mut impl Write,
 ) -> Result<()> {
-    let config = Config::load(paths)?.cleanup;
+    let config = Config::load(paths)?;
+    let language = config.language;
+    let config = config.cleanup;
     let store = Store::new(paths);
     let state = store.load()?;
     let mut terminals = resolved_terminals(paths, hc)?;
@@ -47,15 +50,24 @@ pub fn run(
                 Ok(false) => continue,
                 Err(error) => {
                     failures += 1;
-                    writeln!(out, "關閉閒置終端機 {} 失敗：{error:#}", terminal.address)?;
+                    writeln!(
+                        out,
+                        "{}",
+                        text::close_idle_failed(&terminal.address, language.error(&error))
+                            .get(language)
+                    )?;
                     continue;
                 }
             }
         }
         closed.insert(terminal.address.clone());
         reported += 1;
-        let action = if dry_run { "將關閉" } else { "已關閉" };
-        writeln!(out, "{action}閒置終端機 {}", terminal.address)?;
+        let message = if dry_run {
+            text::close_idle(&terminal.address)
+        } else {
+            text::close_idle_done(&terminal.address)
+        };
+        writeln!(out, "{}", message.get(language))?;
     }
     if !closed.is_empty() {
         if dry_run {
@@ -86,9 +98,9 @@ pub fn run(
             continue;
         }
         let target = match (key.agent, deleted_at) {
-            (Agent::Claude, _) => "垃圾桶中的 Claude 對話",
-            (Agent::Codex, Some(_)) => "垃圾桶中的 Codex 對話",
-            (Agent::Codex, None) => "過期的 Codex 對話",
+            (Agent::Claude, _) => text::TRASHED_CLAUDE.get(language),
+            (Agent::Codex, Some(_)) => text::TRASHED_CODEX.get(language),
+            (Agent::Codex, None) => text::EXPIRED_CODEX.get(language),
         };
         if !dry_run {
             let result = store.update(|state| {
@@ -109,24 +121,28 @@ pub fn run(
                 Ok(false) => continue,
                 Err(error) => {
                     failures += 1;
-                    writeln!(out, "永久刪除{target} {} 失敗：{error:#}", key.id)?;
+                    writeln!(
+                        out,
+                        "{}",
+                        text::purge_failed(target, &key.id, language.error(&error)).get(language)
+                    )?;
                     continue;
                 }
             }
         }
         reported += 1;
-        let action = if dry_run {
-            "將永久刪除"
+        let message = if dry_run {
+            text::purge(target, &key.id)
         } else {
-            "已永久刪除"
+            text::purge_done(target, &key.id)
         };
-        writeln!(out, "{action}{target} {}", key.id)?;
+        writeln!(out, "{}", message.get(language))?;
     }
 
     if reported == 0 && failures == 0 {
-        writeln!(out, "沒有需要清理的項目")?;
+        writeln!(out, "{}", text::NO_CLEANUP.get(language))?;
     }
-    ensure!(failures == 0, "{failures} 個清理項目失敗");
+    ensure!(failures == 0, text::cleanup_failures(failures).diagnostic());
     Ok(())
 }
 

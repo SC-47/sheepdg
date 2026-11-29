@@ -9,6 +9,7 @@ use ratatui::{
 };
 
 use super::{agent_name, row_title, App, DeleteKind, Focus, InputKind, Menu, Program, Row, View};
+use crate::i18n::text;
 use crate::Role;
 
 /// Colors the key of each `key label` hint so a key such as `/` cannot be
@@ -30,7 +31,11 @@ fn key_hints(text: &str) -> Vec<Line<'_>> {
                     Some((i, n)) => (&rest[..i], &rest[i..i + n], &rest[i + n..]),
                     None => (rest, "", ""),
                 };
-                match group.rsplit_once(' ') {
+                let hint = group
+                    .strip_prefix("< > ")
+                    .map(|label| ("< >", label))
+                    .or_else(|| group.split_once(' '));
+                match hint {
                     Some((k, label)) => {
                         spans.push(Span::styled(k, key));
                         spans.push(Span::raw(" "));
@@ -82,23 +87,20 @@ impl App {
         let [header, _, footer] = self.regions(area);
         let (list, preview) = self.panes(area);
         let scope = if self.catalog.interactive_only() {
-            "僅互動"
+            text::INTERACTIVE.get(self.language)
         } else {
-            "全部"
+            text::ALL.get(self.language)
         };
         let search = if self.full_text {
-            "全文"
+            text::FULL_TEXT.get(self.language)
         } else {
-            "標題／資料夾"
+            text::TITLE_FOLDER.get(self.language)
         };
         let query = if self.editing || !self.query.is_empty() {
-            format!(
-                "搜尋（{search}） › {}{}",
-                self.query,
-                if self.editing { "▏" } else { "" }
-            )
+            text::search(search, &self.query, if self.editing { "▏" } else { "" })
+                .get(self.language)
         } else {
-            format!("搜尋範圍　{search}")
+            text::search_scope(search).get(self.language)
         };
         frame.render_widget(
             Paragraph::new(vec![
@@ -123,16 +125,16 @@ impl App {
                 frame,
                 list,
                 list_state,
-                " 資料夾與對話 ",
+                text::CONVERSATIONS.get(self.language),
                 items,
                 if self.query.trim().is_empty() {
-                    "尚無對話"
+                    text::NO_CONVERSATIONS.get(self.language)
                 } else {
-                    "找不到符合的對話"
+                    text::NO_MATCHES.get(self.language)
                 },
             );
             if let Some(live) = &self.live {
-                live.render(frame, preview, self.pane_block("", true));
+                live.render(frame, preview, self.pane_block("", true), self.language);
             } else if !preview.is_empty() {
                 self.preview_back = self.render_preview(frame, preview, rows.get(self.selected));
             }
@@ -141,32 +143,37 @@ impl App {
             self.render_preview(frame, preview, None);
         }
 
+        let list_keys = text::LIST_HINT.get(self.language);
         let keys = if self.focus == Focus::Terminal {
-            "輸入會傳送到終端機"
+            text::TERMINAL_HINT.get(self.language)
         } else if self.focus == Focus::Preview {
-            "↑↓ 捲動　Esc 返回"
+            text::PREVIEW_HINT.get(self.language)
         } else if self.editing {
-            "Enter 確定　Esc 清除"
+            text::SEARCH_HINT.get(self.language)
         } else if matches!(self.menu, Some(Menu::Input(..))) {
-            "Enter 儲存　Esc 取消"
+            text::INPUT_HINT.get(self.language)
         } else if self.menu.is_some() {
-            "數字 選擇　0／Esc 取消"
+            text::MENU_HINT.get(self.language)
         } else if !matches!(self.view, View::Conversations) {
-            "↑↓ 移動　Enter 選擇　r 更新　Esc 返回"
-        } else if area.width >= 75 {
-            "↑↓ 移動  Enter 開啟  空白 選單  n 新建  / 搜尋  f 範圍  a 篩選  r 更新"
+            text::VIEW_HINT.get(self.language)
+        } else if usize::from(area.width) >= 75.max(Line::from(list_keys).width()) {
+            list_keys
         } else {
-            "Enter 開啟　空白 選單　/ 搜尋　m 管理"
+            text::NARROW_LIST_HINT.get(self.language)
         };
         let mut lines = Vec::new();
         if let Some(message) = &self.status {
             lines.push(Line::from(message.lines().next().unwrap_or_default()).yellow());
         }
-        lines.extend(key_hints(keys));
-        lines.extend(key_hints(if self.focus == Focus::Terminal {
-            "F12 回清單"
+        if self.focus == Focus::Terminal {
+            lines.push(Line::from(keys));
         } else {
-            "F12 回清單  < > 調欄寬  p 預覽  m 管理  q 離開"
+            lines.extend(key_hints(keys));
+        }
+        lines.extend(key_hints(if self.focus == Focus::Terminal {
+            text::FOCUS_HINT.get(self.language)
+        } else {
+            text::FOOTER_HINT.get(self.language)
         }));
         frame.render_widget(Paragraph::new(lines), footer);
 
@@ -178,23 +185,23 @@ impl App {
     fn render_view(&self, frame: &mut Frame<'_>, body: Rect, state: &mut ListState) {
         let (title, empty, items): (_, _, Vec<_>) = match self.view {
             View::HiddenFolders => (
-                " 隱藏資料夾 ",
-                "沒有隱藏的資料夾",
+                text::HIDDEN_FOLDERS.get(self.language),
+                text::NO_HIDDEN_FOLDERS.get(self.language),
                 self.catalog
                     .hidden_folders()
                     .map(|folder| ListItem::new(self.folder_name(folder)))
                     .collect(),
             ),
             View::Trash => (
-                " 垃圾桶 · 刪除日期 ",
-                "垃圾桶是空的",
+                text::TRASH.get(self.language),
+                text::EMPTY_TRASH.get(self.language),
                 self.catalog
                     .trash()
                     .into_iter()
                     .map(|row| {
                         let date = chrono::DateTime::from_timestamp_millis(row.deleted_at)
                             .map_or_else(
-                                || "日期不明".to_owned(),
+                                || text::UNKNOWN_DATE.get(self.language).to_owned(),
                                 |at| {
                                     at.with_timezone(&chrono::Local)
                                         .format("%Y-%m-%d")
@@ -203,7 +210,7 @@ impl App {
                             );
                         ListItem::new(format!(
                             "{date} [{}] {}",
-                            agent_name(row.key.agent),
+                            agent_name(row.key.agent, self.language),
                             row.title
                                 .unwrap_or(&row.key.id)
                                 .lines()
@@ -254,8 +261,8 @@ impl App {
                 let mut lines = Vec::new();
                 for message in &entry.conversation.preview {
                     let role = match message.role {
-                        Role::User => "你",
-                        Role::Assistant => agent_name(entry.conversation.agent),
+                        Role::User => text::YOU.get(self.language),
+                        Role::Assistant => agent_name(entry.conversation.agent, self.language),
                     };
                     lines.push(Line::from(role).bold());
                     lines.extend(message.text.lines().map(Line::from));
@@ -264,11 +271,11 @@ impl App {
                 lines.pop();
                 lines
             }
-            Some(Row::Conversation { .. }) => vec![Line::from("沒有可預覽的訊息")],
-            _ => vec![Line::from("選取對話查看最近訊息")],
+            Some(Row::Conversation { .. }) => vec![Line::from(text::NO_PREVIEW.get(self.language))],
+            _ => vec![Line::from(text::SELECT_CONVERSATION.get(self.language))],
         };
         let paragraph = Paragraph::new(text)
-            .block(self.pane_block(" 預覽 ", true))
+            .block(self.pane_block(text::PREVIEW.get(self.language), true))
             .wrap(Wrap { trim: false });
         let offset = paragraph
             .line_count(preview.width.saturating_sub(2))
@@ -302,16 +309,19 @@ impl App {
             Row::Conversation { entry } => format!(
                 "  {}[{}] {}",
                 if entry.running() { "● " } else { "" },
-                agent_name(entry.conversation.agent),
-                row_title(entry).lines().next().unwrap_or_default(),
+                agent_name(entry.conversation.agent, self.language),
+                row_title(entry, self.language)
+                    .lines()
+                    .next()
+                    .unwrap_or_default(),
             ),
             Row::More {
                 count, expanded, ..
             } => {
                 if *expanded {
-                    "  收起".into()
+                    text::COLLAPSE.get(self.language).into()
                 } else {
-                    format!("  更多…（{count}）")
+                    text::more(count).get(self.language)
                 }
             }
         }
@@ -322,51 +332,61 @@ impl App {
         let (title, context, mut lines) = match menu {
             Menu::Conversation(_, title, running) => {
                 let label = if *running {
-                    "1  連接執行中的對話"
+                    text::CONNECT_OPTION.get(self.language)
                 } else {
-                    "1  繼續對話"
+                    text::RESUME_OPTION.get(self.language)
                 };
                 (
-                    " 對話操作 ",
+                    text::CONVERSATION_MENU.get(self.language),
                     title.lines().next().unwrap_or_default().to_owned(),
                     vec![
                         Line::from(label),
-                        Line::from("2  改名"),
-                        Line::from("3  移至垃圾桶"),
-                        Line::from("4  預覽"),
-                        Line::from("5  管理"),
+                        Line::from(text::RENAME_OPTION.get(self.language)),
+                        Line::from(text::TRASH_OPTION.get(self.language)),
+                        Line::from(text::PREVIEW_OPTION.get(self.language)),
+                        Line::from(text::CONVERSATION_MANAGE_OPTION.get(self.language)),
                     ],
                 )
             }
             Menu::Folder(folder) => (
-                " 資料夾操作 ",
+                text::FOLDER_MENU.get(self.language),
                 self.folder_name(folder),
                 vec![
-                    Line::from("1  開新對話"),
+                    Line::from(text::NEW_OPTION.get(self.language)),
                     Line::from(if self.catalog.pinned(folder) {
-                        "2  取消釘選"
+                        text::UNPIN_OPTION.get(self.language)
                     } else {
-                        "2  釘選"
+                        text::PIN_OPTION.get(self.language)
                     }),
-                    Line::from("3  隱藏"),
-                    Line::from("4  管理"),
+                    Line::from(text::HIDE_OPTION.get(self.language)),
+                    Line::from(text::FOLDER_MANAGE_OPTION.get(self.language)),
                 ],
             ),
             Menu::Trashed(_, title, _) => (
-                " 垃圾桶操作 ",
+                text::TRASH_MENU.get(self.language),
                 title.lines().next().unwrap_or_default().to_owned(),
-                vec![Line::from("1  還原"), Line::from("2  永久刪除…")],
+                vec![
+                    Line::from(text::RESTORE_OPTION.get(self.language)),
+                    Line::from(text::PURGE_OPTION.get(self.language)),
+                ],
             ),
             Menu::ConfirmDelete(_, title, running, kind) => {
                 let (heading, warning) = match kind {
-                    DeleteKind::Trash => (" 確認移至垃圾桶 ", "可從垃圾桶還原對話"),
-                    DeleteKind::Permanent => (" 確認永久刪除 ", "將刪除對話紀錄，無法還原"),
+                    DeleteKind::Trash => (
+                        text::CONFIRM_TRASH.get(self.language),
+                        text::TRASH_WARNING.get(self.language),
+                    ),
+                    DeleteKind::Permanent => (
+                        text::CONFIRM_PURGE.get(self.language),
+                        text::PURGE_WARNING.get(self.language),
+                    ),
                 };
                 let mut lines = vec![Line::from(warning)];
                 if *running {
-                    lines.push(Line::from("確認後會先關閉終端機").fg(Color::Yellow));
+                    lines
+                        .push(Line::from(text::CLOSE_WARNING.get(self.language)).fg(Color::Yellow));
                 }
-                lines.push(Line::from("1  確認"));
+                lines.push(Line::from(text::CONFIRM_OPTION.get(self.language)));
                 (
                     heading,
                     title.lines().next().unwrap_or_default().to_owned(),
@@ -374,31 +394,33 @@ impl App {
                 )
             }
             Menu::Manage => (
-                " 管理 ",
+                text::MANAGE_MENU.get(self.language),
                 String::new(),
                 vec![
-                    Line::from("1  新增資料夾"),
-                    Line::from("2  隱藏資料夾"),
-                    Line::from("3  垃圾桶"),
+                    Line::from(text::ADD_FOLDER_OPTION.get(self.language)),
+                    Line::from(text::HIDDEN_FOLDERS_OPTION.get(self.language)),
+                    Line::from(text::OPEN_TRASH_OPTION.get(self.language)),
                 ],
             ),
             Menu::Input(InputKind::AddFolder, input) => (
-                " 新增資料夾 ",
+                text::ADD_FOLDER.get(self.language),
                 input.display(width.saturating_sub(2)),
-                vec![Line::from("輸入現有資料夾的路徑")],
+                vec![Line::from(text::ADD_FOLDER_HINT.get(self.language))],
             ),
             Menu::Input(InputKind::Rename(_), input) => (
-                " 改名 ",
+                text::RENAME.get(self.language),
                 input.display(width.saturating_sub(2)),
-                vec![Line::from("清空可恢復原本的標題")],
+                vec![Line::from(text::RENAME_HINT.get(self.language))],
             ),
             Menu::New(folder) => (
-                " 開新對話 ",
+                text::NEW_CONVERSATION.get(self.language),
                 self.folder_name(folder),
                 Program::ALL
                     .iter()
                     .enumerate()
-                    .map(|(i, program)| Line::from(format!("{}  {}", i + 1, program.label())))
+                    .map(|(i, program)| {
+                        Line::from(format!("{}  {}", i + 1, program.label(self.language)))
+                    })
                     .collect(),
             ),
         };
@@ -406,7 +428,7 @@ impl App {
             lines.insert(0, Line::from(context).bold());
         }
         if !matches!(menu, Menu::Input(..)) {
-            lines.push(Line::from("0  取消"));
+            lines.push(Line::from(text::CANCEL_OPTION.get(self.language)));
         }
         let height = lines.len();
         let paragraph = Paragraph::new(lines);

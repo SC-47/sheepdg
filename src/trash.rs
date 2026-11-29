@@ -5,10 +5,11 @@ use std::{
     process::Command,
 };
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{bail, ensure, Result};
 use serde_json::Value;
 use tempfile::NamedTempFile;
 
+use crate::i18n::{text, LocalizedContext};
 use crate::{
     codex::link_live_threads, now_ms, source::entries, Agent, HcTerminal, Herdr, Paths, SessionKey,
     Store,
@@ -26,12 +27,14 @@ impl CodexDelete for CodexCli {
             .env("CODEX_HOME", home)
             .args(["delete", "--force", id])
             .output()
-            .context("無法執行 codex delete")?;
+            .localized_context(|| text::RUN_CODEX_DELETE)?;
         ensure!(
             output.status.success(),
-            "codex delete 執行失敗（{}）{}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
+            text::codex_delete_failed(
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            )
+            .diagnostic()
         );
         Ok(())
     }
@@ -55,7 +58,10 @@ pub fn purge_trash(
     close: bool,
 ) -> Result<()> {
     Store::new(paths).update(|state| {
-        ensure!(state.deleted_at(key).is_some(), "對話已不在垃圾桶");
+        ensure!(
+            state.deleted_at(key).is_some(),
+            text::NO_LONGER_TRASHED.diagnostic()
+        );
         close_live(paths, hc, key, close)?;
         delete_records(paths, codex, key)?;
         state.restore(key);
@@ -74,7 +80,7 @@ fn close_live(paths: &Paths, hc: &impl Herdr, key: &SessionKey, close: bool) -> 
         .filter(|term| is_session(term, key))
         .collect();
     if !matching.is_empty() && !close {
-        bail!("對話正在執行，請更新清單後確認關閉終端機");
+        bail!(text::CONVERSATION_RUNNING.diagnostic());
     }
     for term in matching {
         hc.kill(&term.address)?;
@@ -97,8 +103,7 @@ pub(crate) fn delete_records(
             && id
                 .iter()
                 .all(|c| c.is_ascii_alphanumeric() || *c == b'-' || *c == b'_'),
-        "無效的對話 ID：{}",
-        key.id
+        text::invalid_session_id(&key.id).diagnostic()
     );
     match key.agent {
         Agent::Claude => delete_claude(&paths.claude_home, &key.id),
@@ -126,7 +131,7 @@ fn delete_claude(home: &Path, id: &str) -> Result<()> {
 fn remove_if_present(path: &Path, remove: impl FnOnce(&Path) -> io::Result<()>) -> Result<()> {
     match remove(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result.with_context(|| format!("無法移除 {}", path.display())),
+        result => result.localized_context(|| text::remove_path(path.display())),
     }
 }
 
@@ -134,7 +139,7 @@ fn filter_history(home: &Path, id: &str) -> Result<()> {
     let path = home.join("history.jsonl");
     let file = match File::open(&path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        result => result.with_context(|| format!("無法開啟 {}", path.display()))?,
+        result => result.localized_context(|| text::open_path(path.display()))?,
     };
     let before = file.metadata()?;
     let mut reader = BufReader::new(file);
@@ -158,7 +163,7 @@ fn filter_history(home: &Path, id: &str) -> Result<()> {
         let current = fs::metadata(&path)?;
         ensure!(
             before.len() == current.len() && before.modified()? == current.modified()?,
-            "history.jsonl 已在清理期間變更，請重試"
+            text::HISTORY_CHANGED.diagnostic()
         );
         output.persist(&path)?;
         File::open(home)?.sync_all()?;

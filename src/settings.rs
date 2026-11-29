@@ -1,7 +1,9 @@
 use std::{env, ffi::OsString, fs, io::ErrorKind, path::PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::Deserialize;
+
+use crate::i18n::{text, Language, LocalizedContext};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Paths {
@@ -26,7 +28,7 @@ impl Paths {
         };
         let home = path("HOME")
             .filter(|path| path.is_absolute())
-            .context("HOME must be an absolute path")?;
+            .localized_context(|| text::INVALID_HOME)?;
         let claude_home = path("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude"));
         let codex_home = path("CODEX_HOME").unwrap_or_else(|| home.join(".codex"));
         let mut xdg = |name, default| {
@@ -57,6 +59,7 @@ impl Paths {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(default)]
 pub struct Config {
+    pub language: Language,
     pub interactive_only: bool,
     pub cleanup: CleanupConfig,
 }
@@ -64,6 +67,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            language: Language::default(),
             interactive_only: true,
             cleanup: CleanupConfig::default(),
         }
@@ -94,8 +98,8 @@ impl Config {
         let contents = match fs::read_to_string(path) {
             Ok(contents) => contents,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Self::default()),
-            Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+            Err(error) => return Err(error).localized_context(|| text::read_path(path.display())),
         };
-        toml::from_str(&contents).with_context(|| format!("parsing {}", path.display()))
+        toml::from_str(&contents).localized_context(|| text::parse_path(path.display()))
     }
 }

@@ -5,7 +5,7 @@ use std::{
     process::ExitCode,
 };
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use crossterm::{
     event::{
         self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
@@ -17,24 +17,35 @@ use crossterm::{
 };
 use ratatui::{backend::CrosstermBackend, Terminal};
 use sheepdg::{
-    cleanup, now_ms,
+    cleanup,
+    i18n::{text, LocalizedContext},
+    now_ms,
     trash::{move_to_trash, purge_trash, CodexCli},
     tui::{launch, Action, App, FolderAction, LaunchTarget},
-    Catalog, HcClient, Herdr, Paths, Store,
+    Catalog, Config, HcClient, Herdr, Language, Paths, Store,
 };
 
 fn main() -> ExitCode {
-    match run(&HcClient::default()) {
+    let mut language = Language::default();
+    let result = (|| {
+        let paths = Paths::from_env()?;
+        language = Config::load(&paths)?.language;
+        run(&paths, &HcClient::default(), language)
+    })();
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("sheepdg 發生錯誤：{error:#}");
+            eprintln!("{}", text::cli_error(language.error(&error)).get(language));
             ExitCode::FAILURE
         }
     }
 }
 
-fn run(herdr: &(impl Herdr + sheepdg::stream::StreamSource)) -> Result<()> {
-    let paths = Paths::from_env()?;
+fn run(
+    paths: &Paths,
+    herdr: &(impl Herdr + sheepdg::stream::StreamSource),
+    language: Language,
+) -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
         [] => {}
@@ -43,14 +54,14 @@ fn run(herdr: &(impl Herdr + sheepdg::stream::StreamSource)) -> Result<()> {
                 [] => false,
                 [flag] if flag == "--dry-run" => true,
                 [flag] if flag == "--help" || flag == "-h" => {
-                    println!("用法：sheepdg cleanup [--dry-run]");
-                    println!("設定 [cleanup]：idle_hours = 24、trash_days = 30、codex_days = 30");
+                    println!("{}", text::CLEANUP_USAGE.get(language));
+                    println!("{}", text::CLEANUP_HELP.get(language));
                     return Ok(());
                 }
-                _ => anyhow::bail!("用法：sheepdg cleanup [--dry-run]"),
+                _ => anyhow::bail!(text::CLEANUP_USAGE.diagnostic()),
             };
             return cleanup::run(
-                &paths,
+                paths,
                 herdr,
                 &CodexCli,
                 dry_run,
@@ -59,12 +70,14 @@ fn run(herdr: &(impl Herdr + sheepdg::stream::StreamSource)) -> Result<()> {
             );
         }
         [flag] if flag == "--help" || flag == "-h" => {
-            println!("用法：sheepdg [cleanup [--dry-run]]");
+            println!("{}", text::USAGE.get(language));
+            println!("{}", text::LANGUAGE_HELP.get(language));
             return Ok(());
         }
-        _ => anyhow::bail!("用法：sheepdg [cleanup [--dry-run]]"),
+        _ => anyhow::bail!(text::USAGE.diagnostic()),
     }
-    let mut app = App::new(Catalog::load(&paths, herdr)?, paths.home.clone());
+    let mut app =
+        App::new(Catalog::load(paths, herdr)?, paths.home.clone()).with_language(language);
     let mut screen = Screen::new()?;
     loop {
         let area = (ratatui::layout::Position::ORIGIN, screen.0.size()?).into();
@@ -97,8 +110,8 @@ fn run(herdr: &(impl Herdr + sheepdg::stream::StreamSource)) -> Result<()> {
         if action == Action::Quit {
             return Ok(());
         }
-        if let Err(error) = perform(action, &mut app, &mut screen, &paths, herdr) {
-            app.status(format!("操作失敗：{error:#}"));
+        if let Err(error) = perform(action, &mut app, &mut screen, paths, herdr, language) {
+            app.status(text::action_failed(language.error(&error)).get(language));
         }
     }
 }
@@ -109,6 +122,7 @@ fn perform(
     screen: &mut Screen,
     paths: &Paths,
     herdr: &impl Herdr,
+    language: Language,
 ) -> Result<()> {
     let new_session = matches!(action, Action::Launch(LaunchTarget::New(..)));
     let (opened, folder) = match action {
@@ -116,10 +130,15 @@ fn perform(
             let store = Store::new(paths);
             match target {
                 LaunchTarget::Open(key) => {
-                    let entry = app.conversation(&key).context("找不到這筆對話")?;
+                    let entry = app
+                        .conversation(&key)
+                        .localized_context(|| text::MISSING_CONVERSATION)?;
                     let opened = store.update(|state| {
-                        anyhow::ensure!(state.deleted_at(&key).is_none(), "對話已在垃圾桶");
-                        let opened = launch::open(herdr, &entry)?;
+                        anyhow::ensure!(
+                            state.deleted_at(&key).is_none(),
+                            text::ALREADY_TRASHED.diagnostic()
+                        );
+                        let opened = launch::open_with_language(herdr, &entry, language)?;
                         state.remember_folder(entry.conversation.folder.clone());
                         Ok(opened)
                     })?;
@@ -138,7 +157,7 @@ fn perform(
             })
         }
         Action::Index => {
-            app.status("正在讀取對話全文…".into());
+            app.status(text::INDEXING.get(language).into());
             screen.0.draw(|frame| app.draw(frame))?;
             let result = refresh(app, paths, herdr);
             app.clear_status();
@@ -156,7 +175,7 @@ fn perform(
         }
         Action::AddFolder(input) => {
             let input = input.trim();
-            anyhow::ensure!(!input.is_empty(), "請輸入資料夾路徑");
+            anyhow::ensure!(!input.is_empty(), text::PATH_REQUIRED.diagnostic());
             let folder = if input == "~" {
                 paths.home.clone()
             } else if let Some(relative) = input.strip_prefix("~/") {
@@ -165,11 +184,11 @@ fn perform(
                 input.into()
             };
             let folder = fs::canonicalize(&folder)
-                .with_context(|| format!("資料夾不存在或無法開啟：{}", folder.display()))?;
-            anyhow::ensure!(folder.is_dir(), "指定路徑不是資料夾");
+                .localized_context(|| text::folder_unavailable(folder.display()))?;
+            anyhow::ensure!(folder.is_dir(), text::NOT_A_FOLDER.diagnostic());
             anyhow::ensure!(
                 !folder.starts_with(paths.incognito_folder()),
-                "無痕資料夾不會加入清單"
+                text::INCOGNITO_FOLDER.diagnostic()
             );
             remember_folder(paths, &folder)?;
             return refresh(app, paths, herdr);
@@ -179,29 +198,29 @@ fn perform(
                 Ok(match change {
                     FolderAction::TogglePin => {
                         if state.toggle_pin(folder) {
-                            "已釘選"
+                            text::PINNED
                         } else {
-                            "已取消釘選"
+                            text::UNPINNED
                         }
                     }
                     FolderAction::Hide => {
                         state.hidden_folders.insert(folder);
-                        "已隱藏資料夾"
+                        text::HIDDEN
                     }
                     FolderAction::Unhide => {
                         state.hidden_folders.remove(&folder);
-                        "已取消隱藏"
+                        text::UNHIDDEN
                     }
                 })
             })?;
             refresh(app, paths, herdr)?;
-            app.status(message.into());
+            app.status(message.get(language).into());
             return Ok(());
         }
         Action::Trash(key, close) => {
             move_to_trash(paths, herdr, &key, close)?;
             refresh(app, paths, herdr)?;
-            app.status("已移至垃圾桶".into());
+            app.status(text::MOVED_TO_TRASH.get(language).into());
             return Ok(());
         }
         Action::Restore(key) => {
@@ -210,13 +229,13 @@ fn perform(
                 Ok(())
             })?;
             refresh(app, paths, herdr)?;
-            app.status("已還原對話".into());
+            app.status(text::RESTORED.get(language).into());
             return Ok(());
         }
         Action::Purge(key, close) => {
             purge_trash(paths, herdr, &CodexCli, &key, close)?;
             refresh(app, paths, herdr)?;
-            app.status("已永久刪除對話".into());
+            app.status(text::PURGED.get(language).into());
             return Ok(());
         }
         Action::Refresh => return refresh(app, paths, herdr),
@@ -230,7 +249,7 @@ fn perform(
     let refresh = refresh(app, paths, herdr);
     app.open_terminal(opened, new_session);
     if let Err(error) = remember.map(|_| ()).and(refresh) {
-        app.append_status(format!("更新清單失敗：{error:#}"));
+        app.append_status(text::refresh_failed(language.error(&error)).get(language));
     }
     Ok(())
 }

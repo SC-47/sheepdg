@@ -3,11 +3,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
 use crate::{
+    i18n::{text::read_path, LocalizedContext},
     source::{
         add_search_text, content_text, entries, jsonl, push_recent, text, timestamp, Times,
         PREVIEW_LIMIT,
@@ -45,7 +46,7 @@ pub(crate) fn read_codex_with_text(
     index_text: bool,
 ) -> Result<Vec<(Conversation, String)>> {
     let mut threads = match newest_db(home)? {
-        Some(path) => read_threads(&path).with_context(|| format!("reading {}", path.display()))?,
+        Some(path) => read_threads(&path).localized_context(|| read_path(path.display()))?,
         None => BTreeMap::new(),
     };
     let mut index = BTreeMap::new();
@@ -61,7 +62,7 @@ pub(crate) fn read_codex_with_text(
             );
         }
     })
-    .with_context(|| format!("reading {}", index_path.display()))?;
+    .localized_context(|| read_path(index_path.display()))?;
 
     let mut files = BTreeSet::new();
     rollout_files(&home.join("sessions"), &mut files)?;
@@ -74,8 +75,8 @@ pub(crate) fn read_codex_with_text(
 
     let mut rollouts = BTreeMap::<String, Rollout>::new();
     for path in files {
-        let rollout = read_rollout(&path, index_text)
-            .with_context(|| format!("reading {}", path.display()))?;
+        let rollout =
+            read_rollout(&path, index_text).localized_context(|| read_path(path.display()))?;
         if let Some(id) = rollout.id.clone() {
             if rollouts
                 .get(&id)
@@ -205,7 +206,7 @@ pub(crate) fn pending_thread_links(
     let Some(path) = newest_db(home)? else {
         return Ok(Vec::new());
     };
-    let threads = read_threads(&path).with_context(|| format!("reading {}", path.display()))?;
+    let threads = read_threads(&path).localized_context(|| read_path(path.display()))?;
     // Assign the newest launch first so it cannot lose its thread to an older launch.
     pending.sort_unstable_by(|a, b| b.cmp(a));
     let mut links = Vec::new();

@@ -11,7 +11,7 @@ Set TypingSpeed 30ms
 Type "./.sheepdg-vhs-launch"
 Enter
 Sleep 750ms
-Type "/map"
+Type "/GPX"
 Sleep 500ms
 Screenshot search.png
 Sleep 500ms

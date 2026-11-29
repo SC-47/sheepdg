@@ -1,14 +1,13 @@
 ---
 source: tests/tui.rs
-assertion_line: 152
 expression: "screen(&mut app, 80, 16)"
 ---
-sheepdg  ·  僅互動
-搜尋範圍　標題／資料夾
-┌ 資料夾與對話 ──────────────────┐┌─ 監看 · t1 ────────────────────────────────┐
-│  ~/牧場                        ││Claude Code                                 │
-│›   ● [Claude] 對話 1           ││❯ 整理草稿                                  │
-│    [Codex] 對話 2              ││                                            │
+sheepdg  ·  Interactive only
+Search scope: Title / folder
+┌ Folders and conversations ─────┐┌─ Watching · t1 ────────────────────────────┐
+│  ~/farm                        ││Claude Code                                 │
+│›   ● [Claude] Chat 1           ││❯ Revise the draft                          │
+│    [Codex] Chat 2              ││                                            │
 │                                ││                                            │
 │                                ││                                            │
 │                                ││                                            │
@@ -17,5 +16,5 @@ sheepdg  ·  僅互動
 │                                ││                                            │
 │                                ││                                            │
 └────────────────────────────────┘└────────────────────────────────────────────┘
-↑↓ 移動  Enter 開啟  空白 選單  n 新建  / 搜尋  f 範圍  a 篩選  r 更新
-F12 回清單  < > 調欄寬  p 預覽  m 管理  q 離開
+↑↓ Move  Enter Open  Space Menu  n New  / Search  f Scope  a Filter  r Refresh
+F12 Back to list  < > Resize  p Preview  m Manage  q Quit

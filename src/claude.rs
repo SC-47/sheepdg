@@ -3,9 +3,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 use crate::{
+    i18n::{text::read_path, LocalizedContext},
     source::{add_search_text, content_text, entries, jsonl, push_recent, text, timestamp, Times},
     Agent, Conversation, Message, Role,
 };
@@ -53,7 +54,7 @@ pub(crate) fn read_claude_with_text(
             }
         }
     })
-    .with_context(|| format!("reading {}", history_path.display()))?;
+    .localized_context(|| read_path(history_path.display()))?;
 
     let mut sessions = BTreeMap::<String, (Conversation, String)>::new();
     for project in entries(&home.join("projects"))? {
@@ -68,7 +69,7 @@ pub(crate) fn read_claude_with_text(
                 && file.file_type()?.is_file()
             {
                 if let Some((session, search_text)) = read_session(&path, &history, index_text)
-                    .with_context(|| format!("reading {}", path.display()))?
+                    .localized_context(|| read_path(path.display()))?
                 {
                     let id = session.id.clone();
                     if sessions

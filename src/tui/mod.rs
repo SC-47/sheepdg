@@ -6,6 +6,7 @@ use std::{
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{layout::Rect, widgets::ListState, Frame};
 
+use crate::i18n::{text, Language};
 use crate::{Agent, Catalog, ListedConversation, SessionKey};
 
 mod input;
@@ -35,13 +36,13 @@ impl Program {
         matches!(self, Self::IncognitoClaude | Self::IncognitoCodex)
     }
 
-    fn label(self) -> &'static str {
+    fn label(self, language: Language) -> &'static str {
         match self {
-            Self::Claude => "Claude",
-            Self::Codex => "Codex",
-            Self::IncognitoClaude => "無痕 Claude",
-            Self::IncognitoCodex => "無痕 Codex",
-            Self::Bash => "bash",
+            Self::Claude => text::CLAUDE.get(language),
+            Self::Codex => text::CODEX.get(language),
+            Self::IncognitoClaude => text::INCOGNITO_CLAUDE.get(language),
+            Self::IncognitoCodex => text::INCOGNITO_CODEX.get(language),
+            Self::Bash => text::BASH.get(language),
         }
     }
 }
@@ -195,6 +196,7 @@ enum Focus {
 pub struct App {
     catalog: Catalog,
     home: PathBuf,
+    language: Language,
     expanded: BTreeSet<PathBuf>,
     query: String,
     editing: bool,
@@ -222,6 +224,7 @@ impl App {
             focus_click: false,
             catalog,
             home,
+            language: Language::default(),
             expanded: BTreeSet::new(),
             query: String::new(),
             editing: false,
@@ -237,6 +240,11 @@ impl App {
             opened: None,
             status: None,
         }
+    }
+
+    pub fn with_language(mut self, language: Language) -> Self {
+        self.language = language;
+        self
     }
 
     pub fn rows(&self) -> Vec<Row<'_>> {
@@ -595,7 +603,7 @@ impl App {
             Some(Row::Conversation { entry }) => {
                 self.menu = Some(Menu::Conversation(
                     entry.conversation.key(),
-                    row_title(&entry).to_owned(),
+                    row_title(&entry, self.language).to_owned(),
                     entry.running(),
                 ));
             }
@@ -747,14 +755,14 @@ impl App {
     }
 }
 
-fn row_title<'a>(row: &ListedConversation<'a>) -> &'a str {
-    row.title.unwrap_or("未命名對話")
+fn row_title<'a>(row: &ListedConversation<'a>, language: Language) -> &'a str {
+    row.title.unwrap_or(text::UNTITLED.get(language))
 }
 
-fn agent_name(agent: Agent) -> &'static str {
+fn agent_name(agent: Agent, language: Language) -> &'static str {
     match agent {
-        Agent::Claude => "Claude",
-        Agent::Codex => "Codex",
+        Agent::Claude => text::CLAUDE.get(language),
+        Agent::Codex => text::CODEX.get(language),
     }
 }
 

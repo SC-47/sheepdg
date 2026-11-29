@@ -287,7 +287,7 @@ impl Tui {
 
     fn back_to_list(&mut self) {
         self.send("\x1b[24~"); // F12
-        self.expect_screen("調欄寬");
+        self.expect_screen("Resize");
     }
 
     fn quit(&mut self) {
@@ -438,7 +438,11 @@ fn desktop_open_resume_and_new() {
             "t1"
         };
         tui.expect_screen(&format!("EDIT {address}"));
-        assert!(tui.parser.screen().contents().contains("資料夾與對話"));
+        assert!(tui
+            .parser
+            .screen()
+            .contents()
+            .contains("Folders and conversations"));
         tui.back_to_list();
         expected_calls.extend(listing.clone());
     }
@@ -474,7 +478,7 @@ fn full_text_search_can_find_messages_older_than_the_preview() {
     let fixture = Fixture::new();
     let mut tui = fixture.start();
     tui.send("/older-claude-needle\r");
-    tui.expect_screen("找不到符合的對話");
+    tui.expect_screen("No matching conversations");
     tui.send("f");
     tui.expect_screen("Claude Draft");
     tui.send("\x1b");
@@ -531,7 +535,7 @@ fn rename_persists_and_empty_input_restores_the_agent_title() {
     let fixture = Fixture::new();
     let mut tui = fixture.start();
     tui.send("jj 2");
-    tui.expect_screen("改名");
+    tui.expect_screen("Rename");
     tui.send(&format!("{}新標題\r", "\x7f".repeat("Live Chat".len())));
     tui.expect_screen("● [Claude] 新標題");
     tui.quit();
@@ -549,20 +553,20 @@ fn add_pin_hide_and_unhide_folder() {
     fs::create_dir(&added).unwrap();
     let mut tui = fixture.start();
     tui.send("m1~/missing\r");
-    tui.expect_screen("資料夾不存在");
+    tui.expect_screen("Folder does not exist");
     tui.send("m1~/手動加入\r");
     tui.expect_screen("~/手動加入");
     tui.send("/手動加入\r\r2");
-    tui.expect_screen("已釘選");
+    tui.expect_screen("Folder pinned");
     tui.send("\r2");
-    tui.expect_screen("已取消釘選");
+    tui.expect_screen("Folder unpinned");
     tui.send("\r3");
-    tui.expect_screen("找不到符合的對話");
+    tui.expect_screen("No matching conversations");
     tui.send("m2");
-    tui.expect_screen("隱藏資料夾");
+    tui.expect_screen("Hidden folders");
     tui.expect_screen("~/手動加入");
     tui.send("\r");
-    tui.expect_screen("沒有隱藏的資料夾");
+    tui.expect_screen("No hidden folders");
     tui.send("0");
     tui.expect_screen("~/手動加入");
     tui.quit();
@@ -583,7 +587,7 @@ fn trash_displays_the_local_deletion_date() {
     let mut tui = fixture.start();
     tui.send("m3");
     tui.expect_screen("2025-01-01 [Claude] Claude Draft");
-    assert!(tui.parser.screen().contents().contains("刪除日期 ─"));
+    assert!(tui.parser.screen().contents().contains("Date deleted ─"));
     tui.send("0");
     tui.quit();
 }
@@ -613,7 +617,7 @@ fn trash_running_conversation_then_restore_and_permanently_delete() {
     tui.expect_screen("● [Claude] Live Chat");
     assert!(!fixture.calls().iter().any(|call| call[0] == "kill"));
     tui.send(" 31");
-    tui.expect_screen("已移至垃圾桶");
+    tui.expect_screen("Moved to Trash");
     assert!(transcript.exists());
     assert!(children.exists());
     assert!(fixture
@@ -621,15 +625,15 @@ fn trash_running_conversation_then_restore_and_permanently_delete() {
         .iter()
         .any(|call| call == &["kill", "--json", "t1"]));
     tui.send("m3\r1");
-    tui.expect_screen("垃圾桶是空的");
+    tui.expect_screen("Trash is empty");
     tui.send("0");
     tui.expect_screen("[Claude] Live Chat");
     tui.send("/Live Chat\rj 31");
-    tui.expect_screen("已移至垃圾桶");
+    tui.expect_screen("Moved to Trash");
     tui.send("m3\r201");
     assert!(transcript.exists());
     tui.send("\r21");
-    tui.expect_screen("垃圾桶是空的");
+    tui.expect_screen("Trash is empty");
     tui.quit();
     assert!(!transcript.exists());
     assert!(!children.exists());
@@ -643,9 +647,9 @@ fn trash_permanent_codex_delete_invokes_the_fake_cli() {
     let fixture = Fixture::new();
     let mut tui = fixture.start();
     tui.send("/Codex Notes\rj 31");
-    tui.expect_screen("已移至垃圾桶");
+    tui.expect_screen("Moved to Trash");
     tui.send("m3\r21");
-    tui.expect_screen("垃圾桶是空的");
+    tui.expect_screen("Trash is empty");
     tui.quit();
     assert_eq!(
         fs::read_to_string(fixture.home.join("codex.log")).unwrap(),
@@ -696,5 +700,20 @@ fn observe_focus_input_resize_and_switch_in_place() {
     let mut tui = fixture.start();
     tui.send("jj");
     tui.expect_screen("VIEW t1 38x18");
+    tui.quit();
+}
+
+#[test]
+fn tui_reads_traditional_chinese_from_config() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.home.join("config/sheepdg/config.toml"),
+        "language = \"zh-TW\"\n",
+    )
+    .unwrap();
+    let mut tui = fixture.start();
+    tui.expect_screen("資料夾與對話");
+    tui.send("m1/nonexistent\r");
+    tui.expect_screen("操作失敗：資料夾不存在或無法開啟");
     tui.quit();
 }

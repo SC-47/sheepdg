@@ -5,10 +5,11 @@ use std::{
     path::PathBuf,
 };
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
+use crate::i18n::{text, LocalizedContext};
 use crate::{Agent, Paths, SessionKey};
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -113,26 +114,26 @@ impl Store {
                     ..State::default()
                 });
             }
-            Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+            Err(error) => return Err(error).localized_context(|| text::read_path(path.display())),
         };
         serde_json::from_reader(BufReader::new(file))
-            .with_context(|| format!("parsing {}", path.display()))
+            .localized_context(|| text::parse_path(path.display()))
     }
 
     /// Serialize read-modify-write operations across processes.
     pub fn update<T>(&self, change: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
         fs::create_dir_all(&self.dir)
-            .with_context(|| format!("creating {}", self.dir.display()))?;
+            .localized_context(|| text::create_path(self.dir.display()))?;
         let lock = OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(false)
             .open(self.dir.join("state.lock"))
-            .context("opening sheepdg state lock")?;
-        lock.lock().context("locking sheepdg state")?;
+            .localized_context(|| text::OPEN_STATE_LOCK)?;
+        lock.lock().localized_context(|| text::LOCK_STATE)?;
         let mut state = self.load()?;
         let result = change(&mut state)?;
-        self.write(&state).context("saving sheepdg state")?;
+        self.write(&state).localized_context(|| text::SAVE_STATE)?;
         Ok(result)
     }
 

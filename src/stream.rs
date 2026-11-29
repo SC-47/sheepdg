@@ -7,9 +7,10 @@ use std::{
     thread,
 };
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{bail, ensure, Result};
 use serde_json::{json, Value};
 
+use crate::i18n::{text, LocalizedContext};
 use crate::HcClient;
 
 const DATA: u8 = 0;
@@ -64,7 +65,7 @@ impl StreamSource for HcClient {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .context("無法執行 hc connect")?;
+            .localized_context(|| text::RUN_CONNECT)?;
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
         let (send, events) = mpsc::sync_channel(16);
@@ -81,7 +82,7 @@ impl StreamSource for HcClient {
                 credits,
                 &send,
             ) {
-                let _ = send.send(Err(e.context("Herdr 串流中斷")));
+                let _ = send.send(Err(text::STREAM_INTERRUPTED.caused_by(e).into()));
             }
         });
         Ok(Box::new(Connection {
@@ -111,7 +112,7 @@ impl TerminalStream for Connection {
         match self.events.try_recv() {
             Ok(update) => update.map(Some),
             Err(TryRecvError::Empty) => Ok(None),
-            Err(TryRecvError::Disconnected) => bail!("Herdr 連線已關閉"),
+            Err(TryRecvError::Disconnected) => bail!(text::CONNECTION_CLOSED.diagnostic()),
         }
     }
 }
@@ -132,11 +133,14 @@ fn rpc(id: u8, method: &str, params: Value) -> Value {
 
 fn result(bytes: &[u8], id: u8) -> Result<Value> {
     let mut reply: Value = serde_json::from_slice(bytes)?;
-    ensure!(reply["id"] == id, "Herdr 回應識別碼錯誤");
+    ensure!(reply["id"] == id, text::INVALID_REPLY_ID.diagnostic());
     if let Some(error) = reply.get("error") {
-        bail!("Herdr 回報錯誤 {error}");
+        bail!(text::herdr_error(error).diagnostic());
     }
-    Ok(reply.get_mut("result").context("缺少 Herdr 回應")?.take())
+    Ok(reply
+        .get_mut("result")
+        .localized_context(|| text::MISSING_REPLY)?
+        .take())
 }
 
 fn write_frame(out: &mut impl Write, channel: u32, kind: u8, bytes: &[u8]) -> Result<()> {
@@ -155,7 +159,7 @@ fn read_frame(input: &mut impl Read) -> Result<(u32, u8, Vec<u8>)> {
     input.read_exact(&mut header)?;
     let channel = u32::from_le_bytes(header[..4].try_into()?);
     let length = u32::from_le_bytes(header[5..].try_into()?) as usize;
-    ensure!(length <= MAX_FRAME, "Herdr 訊框過大");
+    ensure!(length <= MAX_FRAME, text::FRAME_TOO_LARGE.diagnostic());
     let mut payload = vec![0; length];
     input.read_exact(&mut payload)?;
     Ok((channel, header[4], payload))
@@ -188,14 +192,21 @@ fn pump(
         &serde_json::to_vec(&rpc(2, "terminal.attach", attach.clone()))?,
     )?;
     let (channel, kind, bytes) = read_frame(&mut input)?;
-    ensure!(channel == 0 && kind == DATA, "缺少 Herdr 連接回應");
+    ensure!(
+        channel == 0 && kind == DATA,
+        text::MISSING_ATTACH_REPLY.diagnostic()
+    );
     let reply = result(&bytes, 2)?;
-    let stream = u32::try_from(reply["channel"].as_u64().context("缺少串流編號")?)?;
-    ensure!(stream != 0, "無效的串流編號");
+    let stream = u32::try_from(
+        reply["channel"]
+            .as_u64()
+            .localized_context(|| text::MISSING_STREAM_ID)?,
+    )?;
+    ensure!(stream != 0, text::INVALID_STREAM_ID.diagnostic());
     if attach["observe"] == true {
         ensure!(
             reply["resize_notifications"] == true,
-            "此版本的 Herdr 不支援監看尺寸通知"
+            text::UNSUPPORTED_RESIZE.diagnostic()
         );
     }
     let failures = events.clone();
@@ -203,7 +214,7 @@ fn pump(
         for (kind, bytes) in commands {
             for chunk in bytes.chunks(64 * 1024) {
                 if let Err(e) = write_frame(&mut out, stream, kind, chunk) {
-                    let _ = failures.send(Err(e.context("無法寫入 Herdr 串流")));
+                    let _ = failures.send(Err(text::WRITE_STREAM.caused_by(e).into()));
                     return;
                 }
             }
@@ -218,7 +229,7 @@ fn pump(
         let update = match kind {
             DATA => Update::Paint(bytes),
             RESIZE => {
-                ensure!(bytes.len() == 4, "無效的終端機尺寸");
+                ensure!(bytes.len() == 4, text::INVALID_GRID.diagnostic());
                 Update::Resize(Grid::new(
                     u16::from_le_bytes(bytes[..2].try_into()?),
                     u16::from_le_bytes(bytes[2..].try_into()?),

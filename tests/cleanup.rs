@@ -241,7 +241,13 @@ fn cleanup_dry_run_and_apply_respect_default_retention() {
         .join("projects/work/expired-trash.jsonl");
     let dry = fixture.run(true);
     let report = String::from_utf8(dry.stdout).unwrap();
-    for action in ["t1", "t7", "expired-trash", "idle-codex", "old"] {
+    for action in [
+        "Would close idle terminal t1",
+        "t7",
+        "expired-trash",
+        "idle-codex",
+        "old",
+    ] {
         assert!(report.contains(action), "{report}");
     }
     assert!(!report.contains("unknown-age"));
@@ -278,7 +284,7 @@ fn config_can_override_each_cleanup_threshold() {
     fs::create_dir_all(fixture.paths.config_file.parent().unwrap()).unwrap();
     fs::write(
         &fixture.paths.config_file,
-        "[cleanup]\nidle_hours = 48\ntrash_days = 60\ncodex_days = 60\n",
+        "language = \"zh-TW\"\n[cleanup]\nidle_hours = 48\ntrash_days = 60\ncodex_days = 60\n",
     )
     .unwrap();
     let config = Config::load(&fixture.paths).unwrap();

@@ -4,14 +4,44 @@ use crossterm::event::KeyCode;
 use ratatui::{backend::TestBackend, Terminal};
 use sheepdg::{
     tui::{Action, App, LaunchTarget, Program, Row},
-    Agent, Catalog, Config, Conversation, HcTerminal, Message, Paths, Role, State,
+    Agent, Catalog, Config, Conversation, HcTerminal, Language, Message, Paths, Role, State,
 };
 
 fn app(sessions: usize, running: bool, second_folder: bool) -> App {
-    app_with_state(sessions, running, second_folder, State::default())
+    app_with_state(
+        sessions,
+        running,
+        second_folder,
+        State::default(),
+        Language::default(),
+    )
 }
 
-fn app_with_state(sessions: usize, running: bool, second_folder: bool, state: State) -> App {
+fn app_with_state(
+    sessions: usize,
+    running: bool,
+    second_folder: bool,
+    state: State,
+    language: Language,
+) -> App {
+    let (farm, work, title, notes, request, reply) = match language {
+        Language::English => (
+            "farm",
+            "work",
+            "Chat",
+            "Work notes",
+            "Revise the draft",
+            "The draft is ready.",
+        ),
+        Language::TraditionalChinese => (
+            "牧場",
+            "工作",
+            "對話",
+            "工作筆記",
+            "整理草稿",
+            "已整理完畢。",
+        ),
+    };
     let home = PathBuf::from("/fixture");
     let paths =
         Paths::from_lookup(|name| (name == "HOME").then(|| home.clone().into_os_string())).unwrap();
@@ -23,21 +53,21 @@ fn app_with_state(sessions: usize, running: bool, second_folder: bool, state: St
                 Agent::Codex
             },
             id: i.to_string(),
-            folder: home.join("牧場"),
+            folder: home.join(farm),
             native_title: None,
-            agent_title: Some(format!("對話 {i}")),
-            first_message: Some("整理草稿".into()),
+            agent_title: Some(format!("{title} {i}")),
+            first_message: Some(request.into()),
             created_at_ms: i as i64,
             updated_at_ms: i as i64,
             interactive: i != 8,
             preview: vec![
                 Message {
                     role: Role::User,
-                    text: "整理草稿".into(),
+                    text: request.into(),
                 },
                 Message {
                     role: Role::Assistant,
-                    text: "已整理完畢。".into(),
+                    text: reply.into(),
                 },
             ],
         })
@@ -45,8 +75,8 @@ fn app_with_state(sessions: usize, running: bool, second_folder: bool, state: St
     if second_folder {
         let mut row = rows[0].clone();
         row.id = "other".into();
-        row.folder = home.join("工作");
-        row.agent_title = Some("工作筆記".into());
+        row.folder = home.join(work);
+        row.agent_title = Some(notes.into());
         rows.push(row);
     }
     let terminals = running
@@ -59,6 +89,7 @@ fn app_with_state(sessions: usize, running: bool, second_folder: bool, state: St
         Catalog::new(&paths, Config::default(), state, rows, terminals),
         home,
     )
+    .with_language(language)
 }
 
 fn press(app: &mut App, keys: impl IntoIterator<Item = KeyCode>) {
@@ -94,11 +125,15 @@ fn draw_screen(app: &mut App, terminal: &mut Terminal<TestBackend>) -> String {
 #[test]
 fn focus_hint_survives_status_and_window_resize() {
     let mut app = app(2, false, false);
-    app.status("已更新".into());
+    app.status("Refreshed".into());
     for width in [45, 60, 80, 100] {
         let shown = screen(&mut app, width, 16);
-        assert!(shown.contains("已更新"));
-        assert!(shown.lines().last().unwrap().starts_with("F12 回清單"));
+        assert!(shown.contains("Refreshed"));
+        assert!(shown
+            .lines()
+            .last()
+            .unwrap()
+            .starts_with("F12 Back to list"));
     }
 }
 
@@ -116,10 +151,10 @@ fn several_folders() {
 fn pinned_folders_lead_in_pin_order_and_the_first_row_is_selected() {
     let state = serde_json::from_str(
         r#"{"pinned_folders":["/fixture/Z pinned","/fixture/A pinned"],
-            "recent_folders":["/fixture/A pinned","/fixture/工作"]}"#,
+            "recent_folders":["/fixture/A pinned","/fixture/work"]}"#,
     )
     .unwrap();
-    let mut app = app_with_state(2, true, true, state);
+    let mut app = app_with_state(2, true, true, state, Language::default());
     let rows = app.rows();
     let folders: Vec<_> = rows
         .iter()
@@ -133,8 +168,8 @@ fn pinned_folders_lead_in_pin_order_and_the_first_row_is_selected() {
         [
             "/fixture/Z pinned",
             "/fixture/A pinned",
-            "/fixture/牧場",
-            "/fixture/工作"
+            "/fixture/farm",
+            "/fixture/work"
         ]
     );
     assert!(
@@ -182,7 +217,7 @@ fn new_conversation_menu() {
     assert_eq!(
         app.key(KeyCode::Char('4')),
         Some(Action::Launch(LaunchTarget::New(
-            PathBuf::from("/fixture/牧場"),
+            PathBuf::from("/fixture/farm"),
             Program::IncognitoCodex
         )))
     );
@@ -191,18 +226,28 @@ fn new_conversation_menu() {
 #[test]
 fn search_active() {
     let mut app = app(7, false, true);
-    press(
-        &mut app,
-        [
-            KeyCode::Char('/'),
-            KeyCode::Char('對'),
-            KeyCode::Char('話'),
-            KeyCode::Char(' '),
-            KeyCode::Char('1'),
-        ],
-    );
+    press(&mut app, "/Chat 1".chars().map(KeyCode::Char));
     assert_eq!(app.rows().len(), 2);
     insta::assert_snapshot!(screen(&mut app, 80, 16));
+}
+
+#[test]
+fn traditional_chinese_search_and_menu() {
+    let mut app = app_with_state(
+        7,
+        false,
+        true,
+        State::default(),
+        Language::TraditionalChinese,
+    );
+    press(&mut app, "/對話 1".chars().map(KeyCode::Char));
+    assert_eq!(app.rows().len(), 2);
+    insta::assert_snapshot!("traditional_chinese_search", screen(&mut app, 80, 16));
+    press(
+        &mut app,
+        [KeyCode::Enter, KeyCode::Down, KeyCode::Char(' ')],
+    );
+    insta::assert_snapshot!("traditional_chinese_menu", screen(&mut app, 80, 16));
 }
 
 #[test]
@@ -237,7 +282,13 @@ fn keymap_filters_cancels_and_keeps_selection() {
 
 #[test]
 fn full_text_search_includes_message_text_and_title_search_does_not() {
-    let mut app = app(2, false, false);
+    let mut app = app_with_state(
+        2,
+        false,
+        false,
+        State::default(),
+        Language::TraditionalChinese,
+    );
     press(
         &mut app,
         [
@@ -264,7 +315,7 @@ fn rename_input() {
     app.paste("新\n");
     assert!(
         matches!(app.key(KeyCode::Enter), Some(Action::Rename(key, value))
-        if key.id == "2" && value == "新話 2")
+        if key.id == "2" && value == "新hat 2")
     );
 }
 
@@ -276,7 +327,7 @@ fn folder_menu() {
     assert_eq!(
         app.key(KeyCode::Char('2')),
         Some(Action::Folder(
-            PathBuf::from("/fixture/牧場"),
+            PathBuf::from("/fixture/farm"),
             sheepdg::tui::FolderAction::TogglePin
         ))
     );
@@ -290,7 +341,7 @@ fn delete_confirmation() {
         [KeyCode::Down, KeyCode::Char(' '), KeyCode::Char('3')],
     );
     let view = screen(&mut app, 100, 16);
-    assert!(view.contains("關閉終端機"));
+    assert!(view.contains("The terminal will close first"));
     insta::assert_snapshot!(view);
     assert!(matches!(app.key(KeyCode::Char('1')), Some(Action::Trash(key, true)) if key.id == "1"));
 }
@@ -306,7 +357,7 @@ fn trash_view() {
         },
         deleted_at,
     );
-    let mut app = app_with_state(2, false, false, state);
+    let mut app = app_with_state(2, false, false, state, Language::default());
     press(&mut app, [KeyCode::Char('m'), KeyCode::Char('3')]);
     let view = screen(&mut app, 100, 16);
     let local_date = chrono::DateTime::from_timestamp_millis(deleted_at)
@@ -318,7 +369,7 @@ fn trash_view() {
     let normalized = view.replace(&date_prefix, "2025-01-01 [Claude]");
     insta::assert_snapshot!(normalized);
     press(&mut app, [KeyCode::Enter, KeyCode::Char('2')]);
-    assert!(screen(&mut app, 100, 16).contains("永久刪除"));
+    assert!(screen(&mut app, 100, 16).contains("Confirm permanent deletion"));
     press(&mut app, [KeyCode::Char('0'), KeyCode::Enter]);
     assert!(matches!(app.key(KeyCode::Char('1')), Some(Action::Restore(key)) if key.id == "1"));
 }
@@ -379,7 +430,7 @@ impl sheepdg::stream::TerminalStream for Observer {
     fn poll(&self) -> anyhow::Result<Option<sheepdg::stream::Update>> {
         Ok((!self.0.replace(true)).then(|| {
             sheepdg::stream::Update::Paint(
-                "\x1b[2J\x1b[1;32mClaude Code\x1b[m\r\n❯ 整理草稿"
+                "\x1b[2J\x1b[1;32mClaude Code\x1b[m\r\n❯ Revise the draft"
                     .as_bytes()
                     .to_vec(),
             )
