@@ -48,12 +48,20 @@ pub fn start(
         Program::IncognitoCodex => "codex-incognito",
         Program::Bash => "bash",
     };
+    let key = (program == Program::Claude).then(|| crate::SessionKey {
+        agent: Agent::Claude,
+        id: uuid::Uuid::new_v4().to_string(),
+    });
+    let argv = match &key {
+        Some(key) => &[command, "--session-id", &key.id][..],
+        None => &[command][..],
+    };
     herdr.start(StartTerminal {
         folder,
         name: command,
         agent: command,
-        session: None,
-        argv: &[command],
+        session: key.as_ref(),
+        argv,
     })
 }
 

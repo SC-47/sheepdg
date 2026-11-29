@@ -12,7 +12,7 @@ use crate::{
         add_search_text, content_text, entries, jsonl, push_recent, text, timestamp, Times,
         PREVIEW_LIMIT,
     },
-    Agent, Conversation, Message, Role,
+    Agent, Conversation, HcTerminal, Herdr, Message, Role, SessionKey,
 };
 
 #[derive(Default)]
@@ -155,6 +155,60 @@ pub(crate) fn read_codex_with_text(
             ))
         })
         .collect())
+}
+
+pub(crate) fn link_live_threads(
+    home: &Path,
+    hc: &impl Herdr,
+    terminals: &mut [HcTerminal],
+) -> Result<()> {
+    let mut claimed: BTreeSet<_> = terminals
+        .iter()
+        .filter_map(HcTerminal::session_key)
+        .filter(|key| key.agent == Agent::Codex)
+        .map(|SessionKey { id, .. }| id)
+        .collect();
+    let mut pending: Vec<_> = terminals
+        .iter_mut()
+        .filter_map(|terminal| {
+            let launched = terminal.labels.get("launch_ms")?.parse::<i64>().ok()?;
+            (terminal.state == "live"
+                && terminal
+                    .labels
+                    .get("sheepdg")
+                    .is_some_and(|label| label == "1")
+                && terminal
+                    .labels
+                    .get("agent")
+                    .is_some_and(|label| label == "codex")
+                && terminal.session_key().is_none()
+                && terminal.cwd.is_some())
+            .then_some((launched, terminal))
+        })
+        .collect();
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let Some(path) = newest_db(home)? else {
+        return Ok(());
+    };
+    let threads = read_threads(&path).with_context(|| format!("reading {}", path.display()))?;
+    // Assign the newest launch first so it cannot lose its thread to an older launch.
+    pending.sort_by(|(a, ta), (b, tb)| (b, &tb.address).cmp(&(a, &ta.address)));
+    for (launched, terminal) in pending {
+        let candidate = threads
+            .iter()
+            .filter(|(id, row)| !claimed.contains(*id) && row.folder == terminal.cwd)
+            .filter_map(|(id, row)| Some((row.created_at_ms?, id)))
+            .filter(|(created, _)| *created > launched)
+            .max();
+        if let Some((_, id)) = candidate {
+            hc.label_session(&terminal.address, id)?;
+            terminal.labels.insert("session_id".into(), id.clone());
+            claimed.insert(id.clone());
+        }
+    }
+    Ok(())
 }
 
 fn newest_db(home: &Path) -> Result<Option<PathBuf>> {

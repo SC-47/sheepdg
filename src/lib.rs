@@ -19,6 +19,6 @@ mod catalog;
 mod hc;
 
 pub use catalog::{Catalog, FolderGroup, ListedConversation};
-pub use hc::{HcClient, HcStatus, HcTerminal, Herdr, OpenedTerminal, StartTerminal};
+pub use hc::{now_ms, HcClient, HcStatus, HcTerminal, Herdr, OpenedTerminal, StartTerminal};
 
 pub mod tui;

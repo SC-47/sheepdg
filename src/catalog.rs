@@ -92,7 +92,9 @@ impl Catalog {
                 conversation
             })
             .collect();
-        let mut catalog = Self::new(paths, config, state, conversations, hc.live_terminals()?);
+        let mut terminals = hc.live_terminals()?;
+        crate::codex::link_live_threads(&paths.codex_home, hc, &mut terminals)?;
+        let mut catalog = Self::new(paths, config, state, conversations, terminals);
         catalog.search_text = search_text;
         Ok(catalog)
     }
