@@ -141,7 +141,7 @@ pub struct StartTerminal<'a> {
     pub argv: &'a [&'a str],
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OpenedTerminal {
     pub address: String,
     pub name: String,
@@ -150,7 +150,6 @@ pub struct OpenedTerminal {
 pub trait Herdr {
     fn live_terminals(&self) -> Result<Vec<HcTerminal>>;
     fn start(&self, terminal: StartTerminal<'_>) -> Result<OpenedTerminal>;
-    fn attach(&self, address: &str) -> Result<()>;
 
     fn live_terminal(&self, address: &str) -> Result<Option<HcTerminal>> {
         Ok(self
@@ -257,17 +256,6 @@ impl Herdr for HcClient {
             Err(error) if is_error(&error, "not_found") => Ok(()),
             result => result.map(|_| ()),
         }
-    }
-
-    fn attach(&self, address: &str) -> Result<()> {
-        let status = Command::new(&self.executable)
-            .args(["attach", address])
-            .status()
-            .context("無法執行 hc attach")?;
-        if !status.success() {
-            bail!("hc attach 執行失敗（{status}）");
-        }
-        Ok(())
     }
 }
 

@@ -100,10 +100,16 @@ impl Fixture {
         )
         .unwrap();
 
+        fs::write(
+            home.join("stream.py"),
+            include_str!("../scripts/fixture-stream.py"),
+        )
+        .unwrap();
         let fake = home.join("hc");
         fs::write(
             &fake,
             r#"#!/bin/sh
+if [ "$1" = connect ]; then exec "$FIXTURE_PYTHON" -I "$HOME/stream.py"; fi
 printf '%s\t' "$@" >> "$HOME/hc.log"
 printf '\n' >> "$HOME/hc.log"
 case "$1" in
@@ -130,7 +136,6 @@ case "$1" in
     echo '{"address":"t99","state":"live"}' ;;
   label) echo '{}' ;;
   kill) > "$HOME/killed"; echo '{}' ;;
-  attach) printf 'FAKE ATTACH\n' ;;
   *) exit 2 ;;
 esac
 "#,
@@ -166,6 +171,11 @@ printf '%s\n' "$*" >> "$HOME/codex.log"
         let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_sheepdg"));
         command.cwd(self.dir.path().canonicalize().unwrap());
         command.env_clear();
+        let python = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|dir| dir.join("python3"))
+            .find(|path| path.is_file())
+            .expect("Python 3 for the fake hc connect peer");
+        command.env("FIXTURE_PYTHON", python);
         command.env("TERM", "xterm-256color");
         command.env("TZ", "Asia/Taipei");
         command.env(
@@ -275,10 +285,9 @@ impl Tui {
         self.writer.flush().unwrap();
     }
 
-    fn expect_attach(&mut self) {
-        self.expect("\x1b[?1049l");
-        self.expect("FAKE ATTACH");
-        self.expect("\x1b[?1049h");
+    fn back_to_list(&mut self) {
+        self.send("\x1b[24~"); // F12
+        self.expect_screen("調欄寬");
     }
 
     fn quit(&mut self) {
@@ -342,9 +351,9 @@ fn desktop_open_resume_and_new() {
     let fixture = Fixture::new();
     let mut tui = fixture.start();
     let expected = [
-        ("jj 1", "live-chat", None),
+        ("jj\r", "live-chat", None),
         (
-            "j 1",
+            "jo",
             "claude-draft",
             Some(run_args(
                 &fixture.work,
@@ -428,8 +437,9 @@ fn desktop_open_resume_and_new() {
         } else {
             "t1"
         };
-        tui.expect_attach();
-        expected_calls.push(vec!["attach".into(), address.into()]);
+        tui.expect_screen(&format!("EDIT {address}"));
+        assert!(tui.parser.screen().contents().contains("資料夾與對話"));
+        tui.back_to_list();
         expected_calls.extend(listing.clone());
     }
     tui.quit();
@@ -479,7 +489,8 @@ fn refresh_links_newest_unclaimed_codex_thread_in_the_launch_folder() {
     let fixture = Fixture::new();
     let mut tui = fixture.start();
     tui.send("\r12");
-    tui.expect_attach();
+    tui.expect_screen("EDIT t99");
+    tui.back_to_list();
     let calls = fixture.calls();
     let start = calls.iter().find(|call| call[0] == "run").unwrap();
     let launched: i64 = start
@@ -640,4 +651,50 @@ fn trash_permanent_codex_delete_invokes_the_fake_cli() {
         fs::read_to_string(fixture.home.join("codex.log")).unwrap(),
         "delete --force codex-closed\n"
     );
+}
+
+#[test]
+fn observe_focus_input_resize_and_switch_in_place() {
+    let fixture = Fixture::new();
+    let mut tui = fixture.start();
+    tui.send("jj");
+    tui.expect_screen("VIEW t1 56x18");
+    tui.send(">");
+    tui.expect_screen("VIEW t1 56x18"); // the observer keeps its remote grid
+    tui.send("\x1b[<0;55;6M"); // click the observed terminal
+    tui.expect_screen("EDIT t1 51x18");
+    for (input, bytes) in [
+        ("q", "71"),
+        ("\r", "0d"),
+        ("\x1b[13;2u", "1b5b31333b3275"),
+        ("\x03", "03"),
+        ("\x1bx", "1b78"),
+        ("\x1b[A", "1b5b41"),
+        ("\x1b[15~", "1b5b31357e"),
+        (
+            "\x1b[200~中\nx\x1b[201~",
+            "1b5b3230307ee4b8ad0a781b5b3230317e",
+        ),
+        ("\x1b[<0;50;5M", "1b5b3c303b323b324d"),
+    ] {
+        tui.send(input);
+        tui.expect_screen(&format!("KEY {bytes}"));
+    }
+    tui.send("\x1b[<0;48;7M\x1b[<32;61;7M\x1b[<0;61;7m");
+    tui.expect_screen("SIZE 38x18");
+    tui.back_to_list();
+    tui.expect_screen("VIEW t1 38x18");
+    tui.send("j");
+    tui.expect_screen("recent turn");
+    assert!(!tui.parser.screen().contents().contains("VIEW t1"));
+    tui.quit();
+
+    let state: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture.home.join("data/sheepdg/state.json")).unwrap())
+            .unwrap();
+    assert_eq!(state["list_width_percent"], 60);
+    let mut tui = fixture.start();
+    tui.send("jj");
+    tui.expect_screen("VIEW t1 38x18");
+    tui.quit();
 }

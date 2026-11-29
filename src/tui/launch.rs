@@ -90,10 +90,6 @@ mod tests {
                 name: "jiu-dui-hua".into(),
             })
         }
-
-        fn attach(&self, _: &str) -> Result<()> {
-            unreachable!("opening only resolves or starts the terminal")
-        }
     }
 
     #[test]

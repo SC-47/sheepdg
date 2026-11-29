@@ -8,7 +8,7 @@ use ratatui::{
     Frame,
 };
 
-use super::{agent_name, row_title, App, DeleteKind, InputKind, Menu, Program, Row, View};
+use super::{agent_name, row_title, App, DeleteKind, Focus, InputKind, Menu, Program, Row, View};
 use crate::Role;
 
 /// Colors the key of each `key label` hint so a key such as `/` cannot be
@@ -69,7 +69,7 @@ impl App {
 
     fn pane_block(&self, title: &'static str, right: bool) -> Block<'static> {
         Block::bordered().title(title).border_style(Style::new().fg(
-            if right == self.preview_open {
+            if right == (self.focus != Focus::List) {
                 Color::Cyan
             } else {
                 Color::DarkGray
@@ -131,7 +131,9 @@ impl App {
                     "找不到符合的對話"
                 },
             );
-            if !preview.is_empty() {
+            if let Some(live) = &self.live {
+                live.render(frame, preview, self.pane_block("", true));
+            } else if !preview.is_empty() {
                 self.preview_back = self.render_preview(frame, preview, rows.get(self.selected));
             }
         } else {
@@ -139,7 +141,9 @@ impl App {
             self.render_preview(frame, preview, None);
         }
 
-        let keys = if self.preview_open {
+        let keys = if self.focus == Focus::Terminal {
+            "輸入會傳送到終端機"
+        } else if self.focus == Focus::Preview {
             "↑↓ 捲動　Esc 返回"
         } else if self.editing {
             "Enter 確定　Esc 清除"
@@ -159,7 +163,11 @@ impl App {
             lines.push(Line::from(message.lines().next().unwrap_or_default()).yellow());
         }
         lines.extend(key_hints(keys));
-        lines.extend(key_hints("F12 回清單  < > 調欄寬  p 預覽  m 管理  q 離開"));
+        lines.extend(key_hints(if self.focus == Focus::Terminal {
+            "F12 回清單"
+        } else {
+            "F12 回清單  < > 調欄寬  p 預覽  m 管理  q 離開"
+        }));
         frame.render_widget(Paragraph::new(lines), footer);
 
         if let Some(menu) = &self.menu {

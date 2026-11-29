@@ -3,12 +3,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{layout::Rect, widgets::ListState, Frame};
 
 use crate::{Agent, Catalog, ListedConversation, SessionKey};
 
+mod input;
 pub mod launch;
+mod live;
 mod screen;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -183,6 +185,13 @@ impl TextInput {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Focus {
+    List,
+    Terminal,
+    Preview,
+}
+
 pub struct App {
     catalog: Catalog,
     home: PathBuf,
@@ -196,9 +205,12 @@ pub struct App {
     view_selected: usize,
     list: ListState,
     preview_back: usize,
-    preview_open: bool,
+    focus: Focus,
+    live: Option<live::LivePane>,
+    opened: Option<crate::OpenedTerminal>,
     list_percent: u16,
     dragging: bool,
+    focus_click: bool,
     status: Option<String>,
 }
 
@@ -207,6 +219,7 @@ impl App {
         Self {
             list_percent: catalog.list_width_percent(),
             dragging: false,
+            focus_click: false,
             catalog,
             home,
             expanded: BTreeSet::new(),
@@ -219,7 +232,9 @@ impl App {
             view_selected: 0,
             list: ListState::default(),
             preview_back: 0,
-            preview_open: false,
+            focus: Focus::List,
+            live: None,
+            opened: None,
             status: None,
         }
     }
@@ -297,6 +312,9 @@ impl App {
     }
 
     pub fn replace_catalog(&mut self, mut catalog: Catalog) {
+        if self.live.as_ref().is_some_and(|p| p.failed()) {
+            self.live = None;
+        }
         if self.catalog.interactive_only() != catalog.interactive_only() {
             catalog.toggle_interactive_only();
         }
@@ -341,7 +359,31 @@ impl App {
         }
     }
 
-    pub fn key(&mut self, key: KeyCode) -> Option<Action> {
+    pub fn key(&mut self, code: KeyCode) -> Option<Action> {
+        self.key_event(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    pub fn key_event(&mut self, event: KeyEvent) -> Option<Action> {
+        if event.code == KeyCode::F(12) && event.modifiers.is_empty() {
+            self.focus = Focus::List;
+            return None;
+        }
+        if self.focus == Focus::Terminal {
+            if let Some(live) = &mut self.live {
+                live.key(event);
+            }
+            return None;
+        }
+        if event
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return None;
+        }
+        let key = event.code;
+        if self.focus == Focus::List && !matches!(key, KeyCode::Char('<' | '>')) {
+            self.opened = None;
+        }
         if self.editing {
             self.search_key(key);
             return None;
@@ -361,10 +403,6 @@ impl App {
             }
             return None;
         }
-        if key == KeyCode::F(12) {
-            self.preview_open = false;
-            return None;
-        }
         if key == KeyCode::Char('q') {
             return Some(Action::Quit);
         }
@@ -372,10 +410,10 @@ impl App {
             return self.menu_key(key);
         }
         self.status = None;
-        if self.preview_open {
+        if self.focus == Focus::Preview {
             match key {
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('p' | '0') => {
-                    self.preview_open = false
+                    self.focus = Focus::List
                 }
                 KeyCode::Up | KeyCode::Char('[' | 'k') => {
                     self.preview_back = self.preview_back.saturating_add(3)
@@ -401,7 +439,7 @@ impl App {
         match key {
             KeyCode::Char('m') => self.menu = Some(Menu::Manage),
             KeyCode::Char('p') if matches!(self.selected(), Some(Row::Conversation { .. })) => {
-                self.preview_open = true
+                self.focus = Focus::Preview
             }
             KeyCode::Char('r') => return Some(Action::Refresh),
             KeyCode::Up | KeyCode::Char('k') => {
@@ -447,11 +485,29 @@ impl App {
     pub fn mouse(&mut self, mouse: MouseEvent, area: Rect) -> Option<Action> {
         let (list, right) = self.panes(area);
         let point = (mouse.column, mouse.row).into();
+        let inner = ratatui::widgets::Block::bordered().inner(right);
+        if self.focus_click {
+            match mouse.kind {
+                MouseEventKind::Up(MouseButton::Left) => {
+                    self.focus_click = false;
+                    return None;
+                }
+                MouseEventKind::Drag(MouseButton::Left) => return None,
+                MouseEventKind::Down(_) => self.focus_click = false,
+                _ => {}
+            }
+        }
+        if self.focus == Focus::Terminal && inner.contains(point) && !self.dragging {
+            if let Some(live) = &mut self.live {
+                live.mouse(mouse, inner);
+            }
+            return None;
+        }
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left)
                 if list.y <= mouse.row
                     && mouse.row < list.bottom()
-                    && (mouse.column == right.x || mouse.column + 1 == right.x) =>
+                    && (mouse.column == right.x || mouse.column.saturating_add(1) == right.x) =>
             {
                 self.dragging = true;
             }
@@ -468,10 +524,16 @@ impl App {
                 }
             }
             MouseEventKind::Down(MouseButton::Left) if list.contains(point) => {
-                self.preview_open = false;
-                if self.menu.is_none() && mouse.row > list.y && mouse.row + 1 < list.bottom() {
+                self.focus = Focus::List;
+                if self.menu.is_none()
+                    && mouse.row > list.y
+                    && mouse.row.saturating_add(1) < list.bottom()
+                {
                     let index = self.list.offset() + usize::from(mouse.row - list.y - 1);
                     if matches!(self.view, View::Conversations) && index < self.rows().len() {
+                        if self.selected != index {
+                            self.opened = None;
+                        }
                         self.selected = index;
                         self.preview_back = 0;
                     } else if index < self.view_len() {
@@ -480,13 +542,16 @@ impl App {
                 }
             }
             MouseEventKind::Down(MouseButton::Left) if right.contains(point) => {
-                if matches!(self.selected(), Some(Row::Conversation { .. }))
-                    && matches!(self.view, View::Conversations)
+                if let Some(target) = self.selected_terminal() {
+                    self.focus_click = true;
+                    self.focus_terminal(target);
+                } else if matches!(self.view, View::Conversations)
+                    && matches!(self.selected(), Some(Row::Conversation { .. }))
                 {
-                    self.menu = None;
-                    self.editing = false;
-                    self.preview_open = true;
+                    self.focus = Focus::Preview;
                 }
+                self.menu = None;
+                self.editing = false;
             }
             _ => {}
         }
@@ -509,6 +574,12 @@ impl App {
     }
 
     pub fn paste(&mut self, text: &str) {
+        if self.focus == Focus::Terminal {
+            if let Some(live) = &mut self.live {
+                live.paste(text);
+            }
+            return;
+        }
         if let Some(Menu::Input(_, input)) = &mut self.menu {
             input.insert(text);
         } else if self.editing {
@@ -585,7 +656,7 @@ impl App {
             }
             (Menu::Conversation(..), KeyCode::Char('4')) => {
                 self.menu = None;
-                self.preview_open = true;
+                self.focus = Focus::Preview;
             }
             (Menu::Conversation(..), KeyCode::Char('5'))
             | (Menu::Folder(_), KeyCode::Char('4')) => self.menu = Some(Menu::Manage),
