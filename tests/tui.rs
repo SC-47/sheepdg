@@ -98,6 +98,37 @@ fn several_folders() {
 }
 
 #[test]
+fn pinned_folders_lead_in_pin_order_and_the_first_row_is_selected() {
+    let state = serde_json::from_str(
+        r#"{"pinned_folders":["/fixture/Z pinned","/fixture/A pinned"],
+            "recent_folders":["/fixture/A pinned","/fixture/工作"]}"#,
+    )
+    .unwrap();
+    let mut app = app_with_state(2, true, true, state);
+    let rows = app.rows();
+    let folders: Vec<_> = rows
+        .iter()
+        .filter_map(|row| match row {
+            Row::Folder(folder) => folder.to_str(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        folders,
+        [
+            "/fixture/Z pinned",
+            "/fixture/A pinned",
+            "/fixture/牧場",
+            "/fixture/工作"
+        ]
+    );
+    assert!(
+        matches!(app.selected(), Some(Row::Folder(folder)) if folder.to_str() == Some(folders[0]))
+    );
+    insta::assert_snapshot!(screen(&mut app, 80, 16));
+}
+
+#[test]
 fn running_conversation() {
     let mut app = app(2, true, false);
     press(&mut app, [KeyCode::Down]);

@@ -636,7 +636,7 @@ mod tests {
             Paths::from_lookup(|name| (name == "HOME").then(|| home.clone().into_os_string()))
                 .unwrap();
         let mut state = State::default();
-        state.pinned_folders.insert(home.join("work"));
+        state.toggle_pin(home.join("work"));
         let catalog = Catalog::new(&paths, Config::default(), state, vec![], vec![]);
         let mut app = App::new(catalog, Mode::Desktop, home.clone());
 

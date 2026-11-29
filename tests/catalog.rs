@@ -115,31 +115,30 @@ fn catalog_toggle_keeps_private_hidden_and_trashed_sessions_out() {
         session(Agent::Claude, "trashed", &work, 6, true),
     ];
     let mut state = Store::new(&paths).load().unwrap();
-    state.pinned_folders.insert(incognito);
-    state.pinned_folders.insert(hidden.clone());
+    state.toggle_pin(incognito);
+    state.toggle_pin(hidden.clone());
     state.hidden_folders.insert(hidden);
     state.remember_folder(recent.clone());
     state.trash(&sessions[5].key(), 42);
     let mut catalog = Catalog::new(&paths, Config::default(), state, sessions, vec![]);
     let groups = catalog.groups();
     assert!(catalog.interactive_only());
-    assert_eq!(groups[0].folder, work);
-    assert_eq!(groups[0].visible().len(), 1);
-    assert_eq!(groups[0].visible()[0].conversation.id, "interactive");
+    assert_eq!(groups[1].folder, work);
+    assert_eq!(groups[1].visible().len(), 1);
+    assert_eq!(groups[1].visible()[0].conversation.id, "interactive");
     assert_eq!(groups.len(), 3);
     assert!(groups
         .iter()
         .any(|group| group.folder == recent && group.recent_rank == Some(0)));
-    assert!(groups
-        .iter()
-        .any(|group| group.folder == paths.chat_folder() && group.pinned));
+    assert_eq!(groups[0].folder, paths.chat_folder());
+    assert!(groups[0].pinned);
 
     catalog.toggle_interactive_only();
     let groups = catalog.groups();
     assert!(!catalog.interactive_only());
     assert_eq!(groups.len(), 3);
     assert_eq!(
-        groups[0]
+        groups[1]
             .visible()
             .iter()
             .map(|row| row.conversation.id.as_str())
@@ -185,9 +184,10 @@ esac
     let catalog = Catalog::load(&paths, &HcClient::new(fake)).unwrap();
     assert!(!catalog.interactive_only());
     let groups = catalog.groups();
-    assert_eq!(groups[0].folder, PathBuf::from("/work"));
-    assert_eq!(groups[0].visible().len(), 2);
-    let live = groups[0].visible()[0].terminal.unwrap();
+    assert_eq!(groups[0].folder, paths.chat_folder());
+    assert_eq!(groups[1].folder, PathBuf::from("/work"));
+    assert_eq!(groups[1].visible().len(), 2);
+    let live = groups[1].visible()[0].terminal.unwrap();
     assert_eq!(live.created_ms, Some(100));
     assert_eq!(live.status_ms, Some(200));
     assert_eq!(live.status.as_ref().unwrap().state, "idle");

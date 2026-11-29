@@ -102,7 +102,7 @@ Use Enter on a folder or conversation and press the number for the action. The m
 | Trash | Select a row and press Enter. **1** Restore · **2** Permanently delete |
 | Confirmation | **1** Confirm · **0** Cancel |
 
-In Hidden Folders, press Enter on a folder to unhide it. sheepdg pins `~/Projects/chat` by default and remembers folders you add or use.
+Pinned folders (◆) appear first, in the order you pinned them. sheepdg pins `~/Projects/chat` by default and remembers folders you add or use. In Hidden Folders, press Enter on a folder to unhide it.
 
 Incognito options require the `claude-incognito` and `codex-incognito` commands on Herdr's path. They always launch in `~/Projects/chat/incognito`. Create that directory before using them. sheepdg hides that folder, its subfolders, and their conversations from the main list and search. The wrappers control what the agents record.
 

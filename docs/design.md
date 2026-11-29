@@ -33,7 +33,7 @@ sheepdg 是 herdr 的牧羊犬：一個在 herdr-core（`hc`）裡常駐的終�
 
 ## 資料夾
 
-- 釘選 + 自動記住最近用過的。預設釘選 `~/Projects/chat`。
+- 釘選 + 自動記住最近用過的。預設釘選 `~/Projects/chat`。釘選的資料夾依釘選順序排在清單最前面，開啟清單時選取第一列。
 - 資料夾可以從清單隱藏（取消隱藏要有辦法做）。
 - 在資料夾開新對話可選：Claude、Codex、無痕 Claude（`claude-incognito`）、無痕 Codex（`codex-incognito`）、bash。
   無痕兩個不管選哪個資料夾，腳本都固定在 `~/Projects/chat/incognito` 跑。

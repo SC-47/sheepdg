@@ -157,10 +157,12 @@ fn perform(
         Action::Folder(folder, change) => {
             let message = Store::new(paths).update(|state| {
                 Ok(match change {
-                    FolderAction::TogglePin if state.pinned_folders.remove(&folder) => "已取消釘選",
                     FolderAction::TogglePin => {
-                        state.pinned_folders.insert(folder);
-                        "已釘選"
+                        if state.toggle_pin(folder) {
+                            "已釘選"
+                        } else {
+                            "已取消釘選"
+                        }
                     }
                     FolderAction::Hide => {
                         state.hidden_folders.insert(folder);
