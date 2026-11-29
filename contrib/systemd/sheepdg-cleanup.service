@@ -1,0 +1,6 @@
+[Unit]
+Description=Clean up sheepdg conversations and idle terminals
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/sheepdg cleanup
