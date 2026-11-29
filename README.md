@@ -1,0 +1,153 @@
+[繁體中文](README.zh-TW.md)
+
+# sheepdg
+
+sheepdg is herdr's sheepdog for Claude Code and Codex conversations. It groups both agents' conversations by folder in a Traditional Chinese terminal UI. Running conversations appear first and carry a ●. Each folder shows up to five conversations, with the rest under 「更多…」.
+
+![Desktop conversation list with a running session and message preview](docs/screenshots/main-list.png)
+
+![Phone mode shows the name of the terminal to open in Herdr](docs/screenshots/phone-opened.png)
+
+## Requirements
+
+- herdr-core (`hc`)
+- Claude Code (`claude`) and Codex (`codex`) on the path used by Herdr. Codex cleanup requires a CLI that supports `codex delete --force`.
+- Rust and Cargo to build from source
+
+## Install
+
+Run from the repository root. Either command sequence installs to `~/.local/bin/sheepdg`. Add `~/.local/bin` to your `PATH` to run `sheepdg` by name.
+
+```sh
+cargo build --release --locked
+install -Dm755 target/release/sheepdg "$HOME/.local/bin/sheepdg"
+```
+
+Or use Cargo to build and install in one step.
+
+```sh
+cargo install --path . --locked --root "$HOME/.local"
+```
+
+### Omarchy shortcut
+
+In `~/.config/hypr/bindings.lua`, use this binding to open sheepdg on **Super+Shift+A** or focus its existing terminal window.
+
+```lua
+o.rebind("SUPER + SHIFT + A", "sheepdg", {
+  tui = os.getenv("HOME") .. "/.local/bin/sheepdg",
+  focus = true,
+})
+```
+
+### Phone instance
+
+On the machine running herdr-core, start a background terminal named `sheepdg`. Open it from the Herdr app's terminal list.
+
+```sh
+hc run --bg --name sheepdg --outlive-parent -- "$HOME/.local/bin/sheepdg"
+```
+
+### Hourly cleanup timer
+
+The service uses `~/.local/bin/sheepdg`. Check what cleanup would do with `sheepdg cleanup --dry-run` before enabling the timer.
+
+```sh
+cargo build --release --locked
+install -Dm755 target/release/sheepdg "$HOME/.local/bin/sheepdg"
+install -Dm644 contrib/systemd/sheepdg-cleanup.service "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/sheepdg-cleanup.service"
+install -Dm644 contrib/systemd/sheepdg-cleanup.timer "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/sheepdg-cleanup.timer"
+systemctl --user import-environment PATH
+systemctl --user daemon-reload
+systemctl --user enable --now sheepdg-cleanup.timer
+```
+
+If you use custom agent or XDG paths, make those environment variables available to the user service too.
+
+## Usage
+
+**Desktop mode.** Run `sheepdg` outside an `hc` terminal. Opening a conversation attaches to its running terminal or starts a terminal to resume it and then attaches. Press `Ctrl+\` to detach and return to sheepdg.
+
+**Phone mode.** Inside an `hc` terminal, `HC_TERMINAL_ID` selects phone mode. Opening a conversation reuses its running terminal or starts it in the background. When you see 「已開好」, open the named terminal from the Herdr list. Both modes share the same settings and state.
+
+### Keys
+
+| Key | Action |
+| --- | --- |
+| ↑ or `k`, ↓ or `j` | Move up or down in a list. |
+| Enter | Open the selected row's menu, expand or collapse 「更多…」, or open Manage when the list is empty. |
+| `o` | Open the selected conversation directly. |
+| `n` | Open the new-conversation menu for the selected row's folder. |
+| `p` | Open the selected conversation's full-width preview. |
+| `[` and `]` | Scroll the preview up and down. The full-width preview also accepts ↑/↓ and `k`/`j`. |
+| `/` | Search titles and folder paths. Type or paste a query. Backspace removes its last character. Enter keeps the filter and returns to navigation. Esc clears it. |
+| `f` | Toggle full-text search from the main list. It also searches conversation messages. |
+| `a` | Toggle between interactive conversations and all conversations. |
+| `r` | Reload the list, including in Trash and Hidden Folders. |
+| `m` | Open Manage. |
+| `0` or Esc | Cancel a numbered menu or return from Trash, Hidden Folders, or the full-width preview. Enter and `p` also close the full-width preview. Esc clears the search on the main list. |
+| `q` | Quit outside text entry. |
+
+In Rename and Add Folder, type or paste text. Use ←/→ or Home/End to move the cursor, and Backspace/Delete to edit. Enter saves and Esc cancels. An empty rename restores the original title.
+
+### Numbered menus
+
+Use Enter on a folder or conversation and press the number for the action. The menus work in both modes.
+
+| Menu | Choices |
+| --- | --- |
+| Conversation | **1** Open or resume · **2** Rename · **3** Move to Trash · **4** Preview · **5** Manage |
+| Folder | **1** New conversation · **2** Pin or unpin · **3** Hide · **4** Manage |
+| New conversation | **1** Claude · **2** Codex · **3** Incognito Claude · **4** Incognito Codex · **5** Bash |
+| Manage | **1** Add an existing folder by path · **2** Hidden Folders · **3** Trash |
+| Trash | Select a row and press Enter. **1** Restore · **2** Permanently delete |
+| Confirmation | **1** Confirm · **0** Cancel |
+
+In Hidden Folders, press Enter on a folder to unhide it. sheepdg pins `~/Projects/chat` by default and remembers folders you add or use.
+
+Incognito options require the `claude-incognito` and `codex-incognito` commands on Herdr's path. They always launch in `~/Projects/chat/incognito`. Create that directory before using them. sheepdg hides that folder, its subfolders, and their conversations from the main list and search. The wrappers control what the agents record.
+
+## Config and data
+
+- Config lives in `~/.config/sheepdg/config.toml` or `$XDG_CONFIG_HOME/sheepdg/config.toml`.
+- Renames, pinned, hidden, and recent folders, and Trash live in `~/.local/share/sheepdg/state.json` or `$XDG_DATA_HOME/sheepdg/state.json`.
+- Claude Code transcripts and input history come from `projects/` and `history.jsonl` under `~/.claude`. Override this root with `CLAUDE_CONFIG_DIR`.
+- Codex reads thread metadata from the latest `state_*.sqlite` and from `session_index.jsonl`. It reads transcripts from `sessions/`, `archived_sessions/`, and the paths listed in the database. The default root is `~/.codex`. Override it with `CODEX_HOME`.
+
+These are the defaults. Set `interactive_only = false` to show all conversations at startup.
+
+```toml
+interactive_only = true
+
+[cleanup]
+idle_hours = 24
+trash_days = 30
+codex_days = 30
+```
+
+## Trash and cleanup
+
+Moving a conversation to Trash requires confirmation. For a running conversation, confirmation first closes its matched Herdr terminals. The agent records stay on disk. Restore returns the conversation to the catalog. You can also permanently delete it from Trash after confirming.
+
+Permanent deletion removes the Trash entry and any sheepdg rename after the agent records are deleted.
+
+- **Claude Code.** sheepdg removes the session's `<id>.jsonl` transcript and its matching `<id>/` directory under `projects/*/`. It removes lines whose `sessionId` matches from Claude's `history.jsonl`.
+- **Codex.** sheepdg runs `codex delete --force <id>` with the configured `CODEX_HOME`. The Codex CLI handles removal of the session records.
+
+The timer runs `sheepdg cleanup` hourly. Use `sheepdg cleanup --dry-run` to list the actions without applying them. By default, cleanup:
+
+- Closes live Herdr terminals with a `sheepdg` label that have reported `idle` for over 24 hours. This step keeps their conversation records for resuming later.
+- Permanently deletes conversations that have been in Trash for over 30 days.
+- Permanently deletes other Codex conversations last updated over 30 days ago. Claude Code's own `cleanupPeriodDays` setting governs age-based retention for Claude conversations outside Trash.
+
+Cleanup skips permanent deletion while sheepdg still sees a matching live terminal.
+
+## Regenerate screenshots
+
+Install VHS, ttyd, FFmpeg, a Chromium-based browser supported by VHS, Python 3, and the Maple Mono NF CN font. From the repository root, run:
+
+```sh
+scripts/screenshots.sh
+```
+
+The script builds sheepdg and runs the tapes in `docs/tapes/` with invented conversations, an isolated home, and a fake `hc`. It writes the PNGs to `docs/screenshots/`.

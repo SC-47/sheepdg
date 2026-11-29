@@ -1,0 +1,153 @@
+[English](README.md)
+
+# sheepdg
+
+sheepdg 是 herdr 的牧羊犬，用來管理 Claude Code 和 Codex 的對話。它用繁體中文終端機介面，將兩種對話依資料夾分組。執行中的對話排在前面，並標上 ●。每個資料夾最多先顯示五筆對話，其餘收在「更多…」。
+
+![電腦模式的對話清單、執行中的對話和訊息預覽](docs/screenshots/main-list.png)
+
+![手機模式顯示要從 Herdr 開啟的終端機名稱](docs/screenshots/phone-opened.png)
+
+## 需求
+
+- herdr-core（`hc`）
+- Herdr 的 `PATH` 上有 Claude Code（`claude`）和 Codex（`codex`）。清理 Codex 對話需要支援 `codex delete --force` 的版本。
+- 從原始碼編譯需要 Rust 和 Cargo
+
+## 安裝
+
+請在儲存庫根目錄執行。兩種方式都會安裝到 `~/.local/bin/sheepdg`。將 `~/.local/bin` 加入 `PATH` 後，就能直接執行 `sheepdg`。
+
+```sh
+cargo build --release --locked
+install -Dm755 target/release/sheepdg "$HOME/.local/bin/sheepdg"
+```
+
+也可以用 Cargo 一次完成編譯和安裝。
+
+```sh
+cargo install --path . --locked --root "$HOME/.local"
+```
+
+### Omarchy 快捷鍵
+
+在 `~/.config/hypr/bindings.lua` 設定以下快捷鍵。按 **Super+Shift+A** 會開啟 sheepdg，或聚焦到已開啟的終端機視窗。
+
+```lua
+o.rebind("SUPER + SHIFT + A", "sheepdg", {
+  tui = os.getenv("HOME") .. "/.local/bin/sheepdg",
+  focus = true,
+})
+```
+
+### 手機模式常駐終端機
+
+在執行 herdr-core 的電腦上，背景啟動名為 `sheepdg` 的終端機。接著從 Herdr app 的終端機清單開啟它。
+
+```sh
+hc run --bg --name sheepdg --outlive-parent -- "$HOME/.local/bin/sheepdg"
+```
+
+### 每小時清理計時器
+
+服務會執行 `~/.local/bin/sheepdg`。啟用計時器前，可以先用 `sheepdg cleanup --dry-run` 查看會清理哪些項目。
+
+```sh
+cargo build --release --locked
+install -Dm755 target/release/sheepdg "$HOME/.local/bin/sheepdg"
+install -Dm644 contrib/systemd/sheepdg-cleanup.service "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/sheepdg-cleanup.service"
+install -Dm644 contrib/systemd/sheepdg-cleanup.timer "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/sheepdg-cleanup.timer"
+systemctl --user import-environment PATH
+systemctl --user daemon-reload
+systemctl --user enable --now sheepdg-cleanup.timer
+```
+
+如果自訂了 agent 或 XDG 路徑，請讓使用者服務也能讀到這些環境變數。
+
+## 使用方式
+
+**電腦模式。** 在 `hc` 終端機之外執行 `sheepdg`。開啟對話時，會連接執行中的終端機，或先開新終端機繼續對話再連接。按 `Ctrl+\` 離開連接並回到 sheepdg。
+
+**手機模式。** 在 `hc` 終端機內，`HC_TERMINAL_ID` 會讓 sheepdg 進入手機模式。開啟對話時，會使用現有終端機，或在背景開一個。看到「已開好」後，從 Herdr 清單開啟畫面上顯示的終端機。兩種模式共用設定和資料。
+
+### 快捷鍵
+
+| 按鍵 | 動作 |
+| --- | --- |
+| ↑ 或 `k`、↓ 或 `j` | 在清單中上下移動。 |
+| Enter | 開啟所選項目的選單，或展開、收起「更多…」。清單為空時會開啟「管理」。 |
+| `o` | 直接開啟所選對話。 |
+| `n` | 對所選項目所在的資料夾開啟「開新對話」選單。 |
+| `p` | 開啟所選對話的全寬預覽。 |
+| `[` 和 `]` | 上下捲動預覽。全寬預覽也可以用 ↑／↓ 和 `k`／`j`。 |
+| `/` | 搜尋標題和資料夾路徑。可輸入或貼上關鍵字，Backspace 刪除最後一個字元。Enter 保留篩選並回到清單操作。Esc 清除搜尋。 |
+| `f` | 在主清單切換全文搜尋。全文搜尋也會比對對話訊息。 |
+| `a` | 切換僅顯示互動對話或顯示全部對話。 |
+| `r` | 更新清單，也適用於垃圾桶和隱藏資料夾。 |
+| `m` | 開啟「管理」。 |
+| `0` 或 Esc | 取消數字選單，或離開垃圾桶、隱藏資料夾和全寬預覽。Enter 和 `p` 也能關閉全寬預覽。在主清單按 Esc 會清除搜尋。 |
+| `q` | 離開 sheepdg。輸入文字時會當成字元。 |
+
+在「改名」和「新增資料夾」中，可以輸入或貼上文字。用 ←／→ 或 Home／End 移動游標，用 Backspace／Delete 編輯。Enter 儲存，Esc 取消。清空名稱再儲存可恢復原本的標題。
+
+### 數字選單
+
+選取資料夾或對話後按 Enter，再按數字選擇動作。兩種模式都可使用數字選單。
+
+| 選單 | 選項 |
+| --- | --- |
+| 對話操作 | **1** 開啟或繼續對話 · **2** 改名 · **3** 移至垃圾桶 · **4** 預覽 · **5** 管理 |
+| 資料夾操作 | **1** 開新對話 · **2** 釘選或取消釘選 · **3** 隱藏 · **4** 管理 |
+| 開新對話 | **1** Claude · **2** Codex · **3** 無痕 Claude · **4** 無痕 Codex · **5** Bash |
+| 管理 | **1** 輸入現有資料夾的路徑來新增 · **2** 隱藏資料夾 · **3** 垃圾桶 |
+| 垃圾桶 | 選取對話後按 Enter。**1** 還原 · **2** 永久刪除 |
+| 確認 | **1** 確認 · **0** 取消 |
+
+在「隱藏資料夾」選取資料夾後按 Enter，可取消隱藏。sheepdg 預設釘選 `~/Projects/chat`，也會記住你新增或使用過的資料夾。
+
+無痕選項需要 Herdr 的 `PATH` 上有 `claude-incognito` 和 `codex-incognito`。它們固定在 `~/Projects/chat/incognito` 啟動，請先建立該資料夾。sheepdg 會從主清單和搜尋結果隱藏該資料夾、其子資料夾和其中的對話。agent 實際寫入哪些紀錄由無痕指令決定。
+
+## 設定與資料
+
+- 設定檔位於 `~/.config/sheepdg/config.toml` 或 `$XDG_CONFIG_HOME/sheepdg/config.toml`。
+- 改名、釘選、隱藏、最近使用的資料夾及垃圾桶存在 `~/.local/share/sheepdg/state.json` 或 `$XDG_DATA_HOME/sheepdg/state.json`。
+- Claude Code 的對話紀錄和輸入歷史來自 `~/.claude` 下的 `projects/` 和 `history.jsonl`。可用 `CLAUDE_CONFIG_DIR` 指定其他根目錄。
+- Codex 對話資訊來自最新的 `state_*.sqlite` 和 `session_index.jsonl`。對話紀錄來自 `sessions/`、`archived_sessions/`，以及資料庫列出的路徑。預設根目錄為 `~/.codex`，可用 `CODEX_HOME` 指定其他路徑。
+
+以下是預設值。將 `interactive_only` 設為 `false`，啟動時就會顯示全部對話。
+
+```toml
+interactive_only = true
+
+[cleanup]
+idle_hours = 24
+trash_days = 30
+codex_days = 30
+```
+
+## 垃圾桶與清理
+
+將對話移至垃圾桶前需要確認。如果對話正在執行，確認後會先關閉對應的 Herdr 終端機。agent 紀錄仍保留在磁碟上。還原後，對話會回到對話清單。也可以在垃圾桶選擇永久刪除，再確認執行。
+
+永久刪除移除 agent 紀錄後，也會移除垃圾桶項目和 sheepdg 裡的改名紀錄。
+
+- **Claude Code。** sheepdg 會刪除 `projects/*/` 下該對話的 `<id>.jsonl` 紀錄和對應的 `<id>/` 目錄，也會從 Claude 的 `history.jsonl` 移除 `sessionId` 相符的行。
+- **Codex。** sheepdg 會使用指定的 `CODEX_HOME` 執行 `codex delete --force <id>`。Codex CLI 負責移除對話紀錄。
+
+計時器每小時執行 `sheepdg cleanup`。可用 `sheepdg cleanup --dry-run` 查看預計執行的動作。清理預設會：
+
+- 關閉有 `sheepdg` 標籤、回報 `idle` 超過 24 小時且仍存活的 Herdr 終端機。這個步驟會保留對話紀錄，之後可繼續對話。
+- 永久刪除在垃圾桶超過 30 天的對話。
+- 永久刪除其他超過 30 天未更新的 Codex 對話。垃圾桶以外的 Claude 對話由 Claude Code 自己的 `cleanupPeriodDays` 設定決定保留期限。
+
+如果 sheepdg 還能找到對應的執行中終端機，自動清理會跳過該對話的永久刪除。
+
+## 重新產生截圖
+
+請安裝 VHS、ttyd、FFmpeg、VHS 支援的 Chromium 系瀏覽器、Python 3 和 Maple Mono NF CN 字型。在儲存庫根目錄執行：
+
+```sh
+scripts/screenshots.sh
+```
+
+腳本會編譯 sheepdg，並使用虛構對話、隔離的家目錄和假的 `hc` 執行 `docs/tapes/` 裡的錄製腳本。PNG 會存到 `docs/screenshots/`。
