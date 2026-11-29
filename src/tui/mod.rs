@@ -57,6 +57,9 @@ pub enum Action {
     Rename(SessionKey, String),
     AddFolder(String),
     Folder(PathBuf, FolderAction),
+    Trash(SessionKey, bool),
+    Restore(SessionKey),
+    Purge(SessionKey, bool),
     Index,
     Refresh,
     Quit,
@@ -73,6 +76,7 @@ pub enum FolderAction {
 enum View {
     Conversations,
     HiddenFolders,
+    Trash,
 }
 
 pub enum Row<'a> {
@@ -117,6 +121,14 @@ enum Menu {
     New(PathBuf),
     Input(InputKind, TextInput),
     Manage,
+    Trashed(SessionKey, String, bool),
+    ConfirmDelete(SessionKey, String, bool, DeleteKind),
+}
+
+#[derive(Clone, Copy)]
+enum DeleteKind {
+    Trash,
+    Permanent,
 }
 
 enum InputKind {
@@ -484,6 +496,35 @@ impl App {
                     TextInput::new(title.lines().next().unwrap_or_default().to_owned()),
                 ));
             }
+            (Menu::Conversation(session, title, running), KeyCode::Char('3')) => {
+                self.menu = Some(Menu::ConfirmDelete(
+                    session.clone(),
+                    title.clone(),
+                    *running,
+                    DeleteKind::Trash,
+                ));
+            }
+            (Menu::Trashed(session, ..), KeyCode::Char('1')) => {
+                let action = Action::Restore(session.clone());
+                self.menu = None;
+                return Some(action);
+            }
+            (Menu::Trashed(session, title, running), KeyCode::Char('2')) => {
+                self.menu = Some(Menu::ConfirmDelete(
+                    session.clone(),
+                    title.clone(),
+                    *running,
+                    DeleteKind::Permanent,
+                ));
+            }
+            (Menu::ConfirmDelete(session, _, close, kind), KeyCode::Char('1')) => {
+                let action = match kind {
+                    DeleteKind::Trash => Action::Trash(session.clone(), *close),
+                    DeleteKind::Permanent => Action::Purge(session.clone(), *close),
+                };
+                self.menu = None;
+                return Some(action);
+            }
             (Menu::Conversation(..), KeyCode::Char('4')) => {
                 self.menu = None;
                 self.preview_open = true;
@@ -497,6 +538,7 @@ impl App {
                 ));
             }
             (Menu::Manage, KeyCode::Char('2')) => self.open_view(View::HiddenFolders),
+            (Menu::Manage, KeyCode::Char('3')) => self.open_view(View::Trash),
             (Menu::Folder(folder), KeyCode::Char('2' | '3')) => {
                 let action = if key == KeyCode::Char('2') {
                     FolderAction::TogglePin
@@ -534,6 +576,7 @@ impl App {
         match self.view {
             View::Conversations => 0,
             View::HiddenFolders => self.catalog.hidden_folders().count(),
+            View::Trash => self.catalog.trash().len(),
         }
     }
 
@@ -548,10 +591,18 @@ impl App {
                 self.view_selected =
                     (self.view_selected + 1).min(self.view_len().saturating_sub(1));
             }
-            KeyCode::Enter => {
-                let folder = self.catalog.hidden_folders().nth(self.view_selected)?;
-                return Some(Action::Folder(folder.to_path_buf(), FolderAction::Unhide));
-            }
+            KeyCode::Enter => match self.view {
+                View::HiddenFolders => {
+                    let folder = self.catalog.hidden_folders().nth(self.view_selected)?;
+                    return Some(Action::Folder(folder.to_path_buf(), FolderAction::Unhide));
+                }
+                View::Trash => {
+                    let row = self.catalog.trash().into_iter().nth(self.view_selected)?;
+                    let title = row.title.unwrap_or(&row.key.id).to_owned();
+                    self.menu = Some(Menu::Trashed(row.key, title, row.running));
+                }
+                View::Conversations => {}
+            },
             _ => {}
         }
         None

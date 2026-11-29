@@ -108,7 +108,9 @@ printf '%s\t' "$@" >> "$HOME/hc.log"
 printf '\n' >> "$HOME/hc.log"
 case "$1" in
   ls)
-    if [ -f "$HOME/pending" ]; then
+    if [ -f "$HOME/killed" ]; then
+      echo '{"terminals":[]}'
+    elif [ -f "$HOME/pending" ]; then
       echo '{"terminals":[{"address":"t1","state":"live"},{"address":"t99","state":"live"}]}'
     else
       echo '{"terminals":[{"address":"t1","state":"live"}]}'
@@ -127,6 +129,7 @@ case "$1" in
     fi
     echo '{"address":"t99","state":"live"}' ;;
   label) echo '{}' ;;
+  kill) > "$HOME/killed"; echo '{}' ;;
   attach) printf 'FAKE ATTACH\n' ;;
   *) exit 2 ;;
 esac
@@ -134,6 +137,16 @@ esac
         )
         .unwrap();
         fs::set_permissions(fake, fs::Permissions::from_mode(0o700)).unwrap();
+        let codex = home.join("codex-cli");
+        fs::create_dir(&codex).unwrap();
+        fs::write(
+            codex.join("codex"),
+            r#"#!/bin/sh
+printf '%s\n' "$*" >> "$HOME/codex.log"
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(codex.join("codex"), fs::Permissions::from_mode(0o700)).unwrap();
         Self { dir, home, work }
     }
 
@@ -154,7 +167,10 @@ esac
         command.cwd(self.dir.path().canonicalize().unwrap());
         command.env_clear();
         command.env("TERM", "xterm-256color");
-        command.env("PATH", &self.home);
+        command.env(
+            "PATH",
+            std::env::join_paths([self.home.clone(), self.home.join("codex-cli")]).unwrap(),
+        );
         command.env("HOME", &self.home);
         for (key, folder) in [
             ("CLAUDE_CONFIG_DIR", "claude"),
@@ -550,4 +566,62 @@ fn add_pin_hide_and_unhide_folder() {
     tui.send("0");
     tui.expect_screen("~/手動加入");
     tui.quit();
+}
+
+#[test]
+fn trash_running_conversation_then_restore_and_permanently_delete() {
+    let fixture = Fixture::new();
+    let transcript = fixture.home.join("claude/projects/work/claude-live.jsonl");
+    let children = transcript.with_extension("");
+    fs::create_dir(&children).unwrap();
+    fs::write(children.join("child.jsonl"), "synthetic").unwrap();
+    let history = fixture.home.join("claude/history.jsonl");
+    let retained = "{\"sessionId\":\"unrelated\"}\r\ninvalid partial row";
+    fs::write(
+        &history,
+        format!("{{\"sessionId\":\"claude-live\"}}\n{retained}"),
+    )
+    .unwrap();
+
+    let mut tui = fixture.start(true);
+    tui.send("j\r30");
+    tui.expect_screen("● [Claude] Live Chat");
+    assert!(!fixture.calls().iter().any(|call| call[0] == "kill"));
+    tui.send("\r31");
+    tui.expect_screen("已移至垃圾桶");
+    assert!(transcript.exists());
+    assert!(children.exists());
+    assert!(fixture
+        .calls()
+        .iter()
+        .any(|call| call == &["kill", "--json", "t1"]));
+    tui.send("m3\r1");
+    tui.expect_screen("垃圾桶是空的");
+    tui.send("0");
+    tui.expect_screen("[Claude] Live Chat");
+    tui.send("/Live Chat\rj\r31");
+    tui.expect_screen("已移至垃圾桶");
+    tui.send("m3\r201");
+    assert!(transcript.exists());
+    tui.send("\r21");
+    tui.expect_screen("垃圾桶是空的");
+    tui.quit();
+    assert!(!transcript.exists());
+    assert!(!children.exists());
+    assert_eq!(fs::read_to_string(history).unwrap(), retained);
+}
+
+#[test]
+fn trash_permanent_codex_delete_invokes_the_fake_cli() {
+    let fixture = Fixture::new();
+    let mut tui = fixture.start(true);
+    tui.send("/Codex Notes\rj\r31");
+    tui.expect_screen("已移至垃圾桶");
+    tui.send("m3\r21");
+    tui.expect_screen("垃圾桶是空的");
+    tui.quit();
+    assert_eq!(
+        fs::read_to_string(fixture.home.join("codex.log")).unwrap(),
+        "delete --force codex-closed\n"
+    );
 }

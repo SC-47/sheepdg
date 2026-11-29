@@ -8,6 +8,10 @@ use sheepdg::{
 };
 
 fn app(sessions: usize, running: bool, second_folder: bool) -> App {
+    app_with_state(sessions, running, second_folder, State::default())
+}
+
+fn app_with_state(sessions: usize, running: bool, second_folder: bool, state: State) -> App {
     let home = PathBuf::from("/fixture");
     let paths =
         Paths::from_lookup(|name| (name == "HOME").then(|| home.clone().into_os_string())).unwrap();
@@ -52,7 +56,7 @@ fn app(sessions: usize, running: bool, second_folder: bool) -> App {
         .into_iter()
         .collect();
     App::new(
-        Catalog::new(&paths, Config::default(), State::default(), rows, terminals),
+        Catalog::new(&paths, Config::default(), state, rows, terminals),
         Mode::Phone,
         home,
     )
@@ -242,4 +246,38 @@ fn folder_menu() {
             sheepdg::tui::FolderAction::TogglePin
         ))
     );
+}
+
+#[test]
+fn delete_confirmation() {
+    let mut app = app(1, true, false);
+    press(
+        &mut app,
+        [KeyCode::Down, KeyCode::Enter, KeyCode::Char('3')],
+    );
+    let view = screen(&mut app, 45, 16);
+    assert!(view.contains("關閉終端機"));
+    insta::assert_snapshot!(view);
+    assert!(matches!(app.key(KeyCode::Char('1')), Some(Action::Trash(key, true)) if key.id == "1"));
+}
+
+#[test]
+fn trash_view() {
+    let mut state = State::default();
+    state.trash(
+        &sheepdg::SessionKey {
+            agent: Agent::Claude,
+            id: "1".into(),
+        },
+        1_735_689_600_000,
+    );
+    let mut app = app_with_state(2, false, false, state);
+    press(&mut app, [KeyCode::Char('m'), KeyCode::Char('3')]);
+    let view = screen(&mut app, 45, 16);
+    assert!(view.contains("2025-01-01"));
+    insta::assert_snapshot!(view);
+    press(&mut app, [KeyCode::Enter, KeyCode::Char('2')]);
+    assert!(screen(&mut app, 45, 16).contains("永久刪除"));
+    press(&mut app, [KeyCode::Char('0'), KeyCode::Enter]);
+    assert!(matches!(app.key(KeyCode::Char('1')), Some(Action::Restore(key)) if key.id == "1"));
 }

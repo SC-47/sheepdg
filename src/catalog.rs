@@ -35,6 +35,13 @@ impl ListedConversation<'_> {
     }
 }
 
+pub(crate) struct TrashedConversation<'a> {
+    pub key: SessionKey,
+    pub title: Option<&'a str>,
+    pub deleted_at: i64,
+    pub running: bool,
+}
+
 pub struct FolderGroup<'a> {
     pub folder: &'a Path,
     pub pinned: bool,
@@ -144,6 +151,30 @@ impl Catalog {
 
     pub fn toggle_interactive_only(&mut self) {
         self.interactive_only = !self.interactive_only;
+    }
+
+    pub(crate) fn trash(&self) -> Vec<TrashedConversation<'_>> {
+        let mut rows: Vec<_> = self
+            .state
+            .trashed_sessions()
+            .map(|(key, deleted_at)| {
+                let conversation = self
+                    .conversations
+                    .iter()
+                    .find(|row| row.agent == key.agent && row.id == key.id);
+                let rename = self.state.rename_for(&key);
+                let title = conversation.and_then(|row| row.title(rename)).or(rename);
+                let running = self.live.contains_key(&key);
+                TrashedConversation {
+                    key,
+                    title,
+                    deleted_at,
+                    running,
+                }
+            })
+            .collect();
+        rows.sort_by(|a, b| (Reverse(a.deleted_at), &a.key).cmp(&(Reverse(b.deleted_at), &b.key)));
+        rows
     }
 
     pub(crate) fn pinned(&self, folder: &Path) -> bool {
