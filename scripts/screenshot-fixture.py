@@ -117,7 +117,7 @@ case "$1" in
     *) exit 2 ;;
 esac
 exec /usr/bin/env -i HOME="$root/home" PATH="$root/bin" TERM=xterm-256color \\
-    LANG=C.UTF-8 TMPDIR="$root/tmp" CLAUDE_CONFIG_DIR="$root/claude" CODEX_HOME="$root/codex" \\
+    LANG=C.UTF-8 TZ=Asia/Taipei TMPDIR="$root/tmp" CLAUDE_CONFIG_DIR="$root/claude" CODEX_HOME="$root/codex" \\
     XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data" XDG_CACHE_HOME="$root/cache" \\
     XDG_STATE_HOME="$root/state" XDG_RUNTIME_DIR="$root/runtime" "${mode[@]}" "$root/sheepdg"
 """)

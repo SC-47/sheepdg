@@ -295,18 +295,25 @@ fn delete_confirmation() {
 #[test]
 fn trash_view() {
     let mut state = State::default();
+    let deleted_at = 1_735_689_600_000;
     state.trash(
         &sheepdg::SessionKey {
             agent: Agent::Claude,
             id: "1".into(),
         },
-        1_735_689_600_000,
+        deleted_at,
     );
     let mut app = app_with_state(2, false, false, state);
     press(&mut app, [KeyCode::Char('m'), KeyCode::Char('3')]);
     let view = screen(&mut app, 45, 16);
-    assert!(view.contains("2025-01-01"));
-    insta::assert_snapshot!(view);
+    let local_date = chrono::DateTime::from_timestamp_millis(deleted_at)
+        .unwrap()
+        .with_timezone(&chrono::Local)
+        .format("%Y-%m-%d");
+    let date_prefix = format!("{local_date} [Claude]");
+    assert!(view.contains(&date_prefix));
+    let normalized = view.replace(&date_prefix, "2025-01-01 [Claude]");
+    insta::assert_snapshot!(normalized);
     press(&mut app, [KeyCode::Enter, KeyCode::Char('2')]);
     assert!(screen(&mut app, 45, 16).contains("永久刪除"));
     press(&mut app, [KeyCode::Char('0'), KeyCode::Enter]);
