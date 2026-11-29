@@ -8,7 +8,7 @@ use ratatui::{
     Frame,
 };
 
-use super::{agent_name, row_title, App, InputKind, Menu, Mode, Program, Row, View};
+use super::{agent_name, row_title, App, DeleteKind, InputKind, Menu, Mode, Program, Row, View};
 use crate::Role;
 
 impl App {
@@ -144,22 +144,49 @@ impl App {
         footer: Rect,
         state: &mut ListState,
     ) {
-        let items: Vec<_> = self
-            .catalog
-            .hidden_folders()
-            .map(|folder| ListItem::new(self.folder_name(folder)))
-            .collect();
+        let (title, empty, action, items): (_, _, _, Vec<_>) = match self.view {
+            View::HiddenFolders => (
+                " 隱藏資料夾 ",
+                "沒有隱藏的資料夾",
+                "取消隱藏",
+                self.catalog
+                    .hidden_folders()
+                    .map(|folder| ListItem::new(self.folder_name(folder)))
+                    .collect(),
+            ),
+            View::Trash => (
+                " 垃圾桶 · 刪除日期（UTC） ",
+                "垃圾桶是空的",
+                "選單",
+                self.catalog
+                    .trash()
+                    .into_iter()
+                    .map(|row| {
+                        let date = chrono::DateTime::from_timestamp_millis(row.deleted_at)
+                            .map_or_else(
+                                || "日期不明".to_owned(),
+                                |at| at.format("%Y-%m-%d").to_string(),
+                            );
+                        ListItem::new(format!(
+                            "{date} [{}] {}",
+                            agent_name(row.key.agent),
+                            row.title
+                                .unwrap_or(&row.key.id)
+                                .lines()
+                                .next()
+                                .unwrap_or_default()
+                        ))
+                    })
+                    .collect(),
+            ),
+            View::Conversations => return,
+        };
         state.select((!items.is_empty()).then_some(self.view_selected));
-        self.render_list(
-            frame,
-            body,
-            state,
-            " 隱藏資料夾 ",
-            items,
-            "沒有隱藏的資料夾",
-        );
+        self.render_list(frame, body, state, title, items, empty);
+        let message = self.status.as_deref().unwrap_or("0／Esc 返回");
         frame.render_widget(
-            Paragraph::new("↑↓／jk 移動　Enter 取消隱藏\n0／Esc 返回"),
+            Paragraph::new(format!("↑↓／jk 移動　Enter {action}\n{message}"))
+                .wrap(Wrap { trim: true }),
             footer,
         );
         if let Some(menu) = &self.menu {
@@ -280,6 +307,7 @@ impl App {
                     vec![
                         Line::from(label),
                         Line::from("2  改名"),
+                        Line::from("3  移至垃圾桶"),
                         Line::from("4  預覽"),
                         Line::from("5  管理"),
                     ],
@@ -299,10 +327,35 @@ impl App {
                     Line::from("4  管理"),
                 ],
             ),
+            Menu::Trashed(_, title, _) => (
+                " 垃圾桶操作 ",
+                title.lines().next().unwrap_or_default().to_owned(),
+                vec![Line::from("1  還原"), Line::from("2  永久刪除…")],
+            ),
+            Menu::ConfirmDelete(_, title, running, kind) => {
+                let (heading, warning) = match kind {
+                    DeleteKind::Trash => (" 確認移至垃圾桶 ", "可從垃圾桶還原對話"),
+                    DeleteKind::Permanent => (" 確認永久刪除 ", "將刪除對話紀錄，無法還原"),
+                };
+                let mut lines = vec![Line::from(warning)];
+                if *running {
+                    lines.push(Line::from("確認後會先關閉終端機").fg(Color::Yellow));
+                }
+                lines.push(Line::from("1  確認"));
+                (
+                    heading,
+                    title.lines().next().unwrap_or_default().to_owned(),
+                    lines,
+                )
+            }
             Menu::Manage => (
                 " 管理 ",
                 String::new(),
-                vec![Line::from("1  新增資料夾"), Line::from("2  隱藏資料夾")],
+                vec![
+                    Line::from("1  新增資料夾"),
+                    Line::from("2  隱藏資料夾"),
+                    Line::from("3  垃圾桶"),
+                ],
             ),
             Menu::Input(InputKind::AddFolder, input) => (
                 " 新增資料夾 ",

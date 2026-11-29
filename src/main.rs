@@ -13,6 +13,7 @@ use crossterm::{
 };
 use ratatui::{backend::CrosstermBackend, Terminal};
 use sheepdg::{
+    trash::{move_to_trash, purge_trash, CodexCli},
     tui::{launch, Action, App, FolderAction, Mode},
     Catalog, HcClient, Herdr, OpenedTerminal, Paths, Store,
 };
@@ -140,6 +141,27 @@ fn perform(
             })?;
             refresh(app, paths, herdr)?;
             app.status(message.into());
+            return Ok(());
+        }
+        Action::Trash(key, close) => {
+            move_to_trash(paths, herdr, &key, close)?;
+            refresh(app, paths, herdr)?;
+            app.status("已移至垃圾桶".into());
+            return Ok(());
+        }
+        Action::Restore(key) => {
+            Store::new(paths).update(|state| {
+                state.restore(&key);
+                Ok(())
+            })?;
+            refresh(app, paths, herdr)?;
+            app.status("已還原對話".into());
+            return Ok(());
+        }
+        Action::Purge(key, close) => {
+            purge_trash(paths, herdr, &CodexCli, &key, close)?;
+            refresh(app, paths, herdr)?;
+            app.status("已永久刪除對話".into());
             return Ok(());
         }
         Action::Refresh => return refresh(app, paths, herdr),
