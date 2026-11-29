@@ -1,7 +1,4 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::Path;
 
 use sheepdg::{Agent, Catalog, Config, Conversation, HcTerminal, Paths, State, Store};
 use tempfile::{tempdir_in, TempDir};
@@ -149,7 +146,7 @@ fn catalog_toggle_keeps_private_hidden_and_trashed_sessions_out() {
 #[cfg(unix)]
 #[test]
 fn catalog_loads_both_agents_and_queries_live_hc_details() {
-    use std::os::unix::fs::PermissionsExt;
+    use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
 
     use sheepdg::HcClient;
 
