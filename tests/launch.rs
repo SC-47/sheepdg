@@ -575,6 +575,11 @@ fn trash_running_conversation_then_restore_and_permanently_delete() {
     let children = transcript.with_extension("");
     fs::create_dir(&children).unwrap();
     fs::write(children.join("child.jsonl"), "synthetic").unwrap();
+    let duplicate = fixture.home.join("claude/projects/other/claude-live.jsonl");
+    fs::create_dir(duplicate.parent().unwrap()).unwrap();
+    fs::write(&duplicate, "{}").unwrap();
+    let unrelated = duplicate.with_extension("");
+    fs::write(&unrelated, "leave regular sibling files alone").unwrap();
     let history = fixture.home.join("claude/history.jsonl");
     let retained = "{\"sessionId\":\"unrelated\"}\r\ninvalid partial row";
     fs::write(
@@ -608,6 +613,8 @@ fn trash_running_conversation_then_restore_and_permanently_delete() {
     tui.quit();
     assert!(!transcript.exists());
     assert!(!children.exists());
+    assert!(!duplicate.exists());
+    assert!(unrelated.exists());
     assert_eq!(fs::read_to_string(history).unwrap(), retained);
 }
 

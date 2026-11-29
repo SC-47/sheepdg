@@ -112,7 +112,12 @@ fn delete_claude(home: &Path, id: &str) -> Result<()> {
             let transcript = project.path().join(format!("{id}.jsonl"));
             let children = project.path().join(id);
             remove_if_present(&transcript, |path| fs::remove_file(path))?;
-            remove_if_present(&children, |path| fs::remove_dir_all(path))?;
+            remove_if_present(&children, |path| {
+                if fs::symlink_metadata(path)?.is_dir() {
+                    fs::remove_dir_all(path)?;
+                }
+                Ok(())
+            })?;
         }
     }
     filter_history(home, id)
