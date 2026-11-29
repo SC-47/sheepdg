@@ -8,7 +8,7 @@ use ratatui::{
     Frame,
 };
 
-use super::{agent_name, row_title, App, Menu, Mode, Program, Row};
+use super::{agent_name, row_title, App, InputKind, Menu, Mode, Program, Row};
 use crate::Role;
 
 impl App {
@@ -109,6 +109,8 @@ impl App {
             "↑↓／jk 捲動　0／Esc 返回"
         } else if self.editing {
             "Enter 確定　Esc 清除"
+        } else if matches!(self.menu, Some(Menu::Input(..))) {
+            "Enter 儲存　Esc 取消"
         } else if self.menu.is_some() {
             "數字 選擇　0／Esc 取消　q 離開"
         } else if narrow {
@@ -204,6 +206,7 @@ impl App {
     }
 
     fn render_menu(&self, frame: &mut Frame<'_>, area: Rect, menu: &Menu) {
+        let width = 46.min(area.width.saturating_sub(4));
         let (title, context, mut lines) = match menu {
             Menu::Conversation(_, title, running) => {
                 let label = match (running, self.mode) {
@@ -214,13 +217,22 @@ impl App {
                 (
                     " 對話操作 ",
                     title.lines().next().unwrap_or_default().to_owned(),
-                    vec![Line::from(label), Line::from("4  預覽")],
+                    vec![
+                        Line::from(label),
+                        Line::from("2  改名"),
+                        Line::from("4  預覽"),
+                    ],
                 )
             }
             Menu::Folder(folder) => (
                 " 資料夾操作 ",
                 self.folder_name(folder),
                 vec![Line::from("1  開新對話")],
+            ),
+            Menu::Input(InputKind::Rename(_), input) => (
+                " 改名 ",
+                input.display(width.saturating_sub(2)),
+                vec![Line::from("清空可恢復原本的標題")],
             ),
             Menu::New(folder) => (
                 " 開新對話 ",
@@ -233,8 +245,9 @@ impl App {
             ),
         };
         lines.insert(0, Line::from(context).bold());
-        lines.push(Line::from("0  取消"));
-        let width = 46.min(area.width.saturating_sub(4));
+        if !matches!(menu, Menu::Input(..)) {
+            lines.push(Line::from("0  取消"));
+        }
         let height = (lines.len() as u16 + 2).min(area.height);
         let menu_area = Rect::new(
             area.x + (area.width - width) / 2,
@@ -247,5 +260,21 @@ impl App {
             Paragraph::new(lines).block(Block::bordered().title(title)),
             menu_area,
         );
+    }
+}
+
+impl super::TextInput {
+    fn display(&self, width: u16) -> String {
+        let before = &self.value[..self.cursor];
+        let mut start = self.cursor;
+        let mut used = 1;
+        for (at, ch) in before.char_indices().rev() {
+            used += Line::from(ch.to_string()).width();
+            if used > usize::from(width) {
+                break;
+            }
+            start = at;
+        }
+        format!("{}▏{}", &before[start..], &self.value[self.cursor..])
     }
 }

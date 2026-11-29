@@ -138,6 +138,10 @@ esac
     }
 
     fn start(&self, phone: bool) -> Tui {
+        self.start_with_title(phone, "Live Chat")
+    }
+
+    fn start_with_title(&self, phone: bool, title: &str) -> Tui {
         let pty = native_pty_system()
             .openpty(PtySize {
                 rows: 24,
@@ -187,7 +191,7 @@ esac
             pending: Vec::new(),
             parser: vt100::Parser::new(24, 100, 0),
         };
-        tui.expect_screen("Live Chat");
+        tui.expect_screen(title);
         tui
     }
 
@@ -504,4 +508,20 @@ fn refresh_links_newest_unclaimed_codex_thread_in_the_launch_folder() {
         .calls()
         .iter()
         .any(|call| call == &["label", "--json", "t99", "session_id=newest"]));
+}
+
+#[test]
+fn rename_persists_and_empty_input_restores_the_agent_title() {
+    let fixture = Fixture::new();
+    let mut tui = fixture.start(true);
+    tui.send("j\r2");
+    tui.expect_screen("改名");
+    tui.send(&format!("{}新標題\r", "\x7f".repeat("Live Chat".len())));
+    tui.expect_screen("● [Claude] 新標題");
+    tui.quit();
+
+    let mut tui = fixture.start_with_title(true, "新標題");
+    tui.send("j\r2\x7f\x7f\x7f\r");
+    tui.expect_screen("● [Claude] Live Chat");
+    tui.quit();
 }
