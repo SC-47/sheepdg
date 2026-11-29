@@ -200,3 +200,16 @@ fn full_text_search_includes_message_text_and_title_search_does_not() {
     assert_eq!(app.key(KeyCode::Char('f')), Some(Action::Index));
     assert_eq!(app.rows().len(), 3);
 }
+
+#[test]
+fn phone_list_at_45_columns() {
+    let mut app = app(2, false, false);
+    press(&mut app, [KeyCode::Down]);
+    let list = screen(&mut app, 45, 16);
+    assert!(!list.contains("已整理完畢"));
+    insta::assert_snapshot!(list);
+    press(&mut app, [KeyCode::Enter, KeyCode::Char('4')]);
+    assert!(screen(&mut app, 45, 16).contains("已整理完畢"));
+    press(&mut app, [KeyCode::Esc]);
+    assert!(!screen(&mut app, 45, 16).contains("已整理完畢"));
+}
