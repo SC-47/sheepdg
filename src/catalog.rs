@@ -178,7 +178,14 @@ impl Catalog {
     }
 
     pub(crate) fn pinned(&self, folder: &Path) -> bool {
-        self.state.pinned_folders.contains(folder)
+        self.pin_rank(folder).is_some()
+    }
+
+    fn pin_rank(&self, folder: &Path) -> Option<usize> {
+        self.state
+            .pinned_folders
+            .iter()
+            .position(|pin| pin == folder)
     }
 
     pub(crate) fn hidden_folders(&self) -> impl Iterator<Item = &Path> {
@@ -243,7 +250,7 @@ impl Catalog {
                 });
                 FolderGroup {
                     folder,
-                    pinned: self.state.pinned_folders.contains(folder),
+                    pinned: self.pinned(folder),
                     recent_rank: self
                         .state
                         .recent_folders
@@ -255,6 +262,7 @@ impl Catalog {
             .collect();
         folders.sort_by_key(|group| {
             (
+                self.pin_rank(group.folder).unwrap_or(usize::MAX),
                 Reverse(group.has_running()),
                 Reverse(group.newest()),
                 group.folder,

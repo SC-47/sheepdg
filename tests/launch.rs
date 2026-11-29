@@ -337,7 +337,7 @@ fn launch_in_mode(phone: bool) {
     let fixture = Fixture::new();
     let mut tui = fixture.start(phone);
     let expected = [
-        ("j\r1", "live-chat", None),
+        ("jj\r1", "live-chat", None),
         (
             "j\r1",
             "claude-draft",
@@ -530,14 +530,14 @@ fn refresh_links_newest_unclaimed_codex_thread_in_the_launch_folder() {
 fn rename_persists_and_empty_input_restores_the_agent_title() {
     let fixture = Fixture::new();
     let mut tui = fixture.start(true);
-    tui.send("j\r2");
+    tui.send("jj\r2");
     tui.expect_screen("改名");
     tui.send(&format!("{}新標題\r", "\x7f".repeat("Live Chat".len())));
     tui.expect_screen("● [Claude] 新標題");
     tui.quit();
 
     let mut tui = fixture.start_with_title(true, "新標題");
-    tui.send("j\r2\x7f\x7f\x7f\r");
+    tui.send("jj\r2\x7f\x7f\x7f\r");
     tui.expect_screen("● [Claude] Live Chat");
     tui.quit();
 }
@@ -589,7 +589,7 @@ fn trash_running_conversation_then_restore_and_permanently_delete() {
     .unwrap();
 
     let mut tui = fixture.start(true);
-    tui.send("j\r30");
+    tui.send("jj\r30");
     tui.expect_screen("● [Claude] Live Chat");
     assert!(!fixture.calls().iter().any(|call| call[0] == "kill"));
     tui.send("\r31");

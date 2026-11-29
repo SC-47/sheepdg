@@ -15,7 +15,7 @@ use crate::{Agent, Paths, SessionKey};
 #[serde(default)]
 pub struct State {
     renames: BTreeMap<Agent, BTreeMap<String, String>>,
-    pub pinned_folders: BTreeSet<PathBuf>,
+    pub pinned_folders: Vec<PathBuf>,
     pub hidden_folders: BTreeSet<PathBuf>,
     pub recent_folders: Vec<PathBuf>,
     trash: BTreeMap<Agent, BTreeMap<String, i64>>,
@@ -43,6 +43,16 @@ impl State {
     pub fn remember_folder(&mut self, folder: PathBuf) {
         self.recent_folders.retain(|recent| recent != &folder);
         self.recent_folders.insert(0, folder);
+    }
+
+    pub fn toggle_pin(&mut self, folder: PathBuf) -> bool {
+        if self.pinned_folders.contains(&folder) {
+            self.pinned_folders.retain(|pinned| pinned != &folder);
+            false
+        } else {
+            self.pinned_folders.push(folder);
+            true
+        }
     }
 
     /// A Unix timestamp in milliseconds.
@@ -98,7 +108,7 @@ impl Store {
             Ok(file) => file,
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 return Ok(State {
-                    pinned_folders: BTreeSet::from([self.default_pin.clone()]),
+                    pinned_folders: vec![self.default_pin.clone()],
                     ..State::default()
                 });
             }

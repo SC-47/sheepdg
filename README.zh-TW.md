@@ -102,7 +102,7 @@ systemctl --user enable --now sheepdg-cleanup.timer
 | 垃圾桶 | 選取對話後按 Enter。**1** 還原 · **2** 永久刪除 |
 | 確認 | **1** 確認 · **0** 取消 |
 
-在「隱藏資料夾」選取資料夾後按 Enter，可取消隱藏。sheepdg 預設釘選 `~/Projects/chat`，也會記住你新增或使用過的資料夾。
+釘選的資料夾（◆）依釘選順序排在清單最前面。sheepdg 預設釘選 `~/Projects/chat`，也會記住你新增或使用過的資料夾。在「隱藏資料夾」選取資料夾後按 Enter，可取消隱藏。
 
 無痕選項需要 Herdr 的 `PATH` 上有 `claude-incognito` 和 `codex-incognito`。它們固定在 `~/Projects/chat/incognito` 啟動，請先建立該資料夾。sheepdg 會從主清單和搜尋結果隱藏該資料夾、其子資料夾和其中的對話。agent 實際寫入哪些紀錄由無痕指令決定。
 

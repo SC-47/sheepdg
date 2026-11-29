@@ -91,7 +91,7 @@ fn store_round_trips_all_fields_and_explicit_unpin() {
         .update(|state| {
             state.rename(&claude, Some("My title"));
             state.rename(&codex, Some("Other title"));
-            state.pinned_folders.remove(&chat);
+            assert!(!state.toggle_pin(chat.clone()));
             state.hidden_folders.insert(folder.clone());
             state.remember_folder(folder.clone());
             state.remember_folder(PathBuf::from("/elsewhere"));
@@ -117,6 +117,8 @@ fn store_round_trips_all_fields_and_explicit_unpin() {
         .update(|state| {
             state.restore(&claude);
             state.hidden_folders.remove(&folder);
+            assert!(state.toggle_pin(folder.clone()));
+            assert!(state.toggle_pin(chat.clone()));
             state.rename(&claude, None);
             Ok(())
         })
@@ -126,6 +128,7 @@ fn store_round_trips_all_fields_and_explicit_unpin() {
     assert_eq!(state.rename_for(&claude), None);
     assert_eq!(state.rename_for(&codex), Some("Other title"));
     assert!(state.hidden_folders.is_empty());
+    assert_eq!(state.pinned_folders, [folder, chat]);
 }
 
 #[test]
