@@ -342,9 +342,9 @@ fn desktop_open_resume_and_new() {
     let fixture = Fixture::new();
     let mut tui = fixture.start();
     let expected = [
-        ("jj\r1", "live-chat", None),
+        ("jj 1", "live-chat", None),
         (
-            "j\r1",
+            "j 1",
             "claude-draft",
             Some(run_args(
                 &fixture.work,
@@ -355,7 +355,7 @@ fn desktop_open_resume_and_new() {
             )),
         ),
         (
-            "j\r1",
+            "j 1",
             "codex-notes",
             Some(run_args(
                 &fixture.work,
@@ -519,14 +519,14 @@ fn refresh_links_newest_unclaimed_codex_thread_in_the_launch_folder() {
 fn rename_persists_and_empty_input_restores_the_agent_title() {
     let fixture = Fixture::new();
     let mut tui = fixture.start();
-    tui.send("jj\r2");
+    tui.send("jj 2");
     tui.expect_screen("改名");
     tui.send(&format!("{}新標題\r", "\x7f".repeat("Live Chat".len())));
     tui.expect_screen("● [Claude] 新標題");
     tui.quit();
 
     let mut tui = fixture.start_with_title("新標題");
-    tui.send("jj\r2\x7f\x7f\x7f\r");
+    tui.send("jj 2\x7f\x7f\x7f\r");
     tui.expect_screen("● [Claude] Live Chat");
     tui.quit();
 }
@@ -598,10 +598,10 @@ fn trash_running_conversation_then_restore_and_permanently_delete() {
     .unwrap();
 
     let mut tui = fixture.start();
-    tui.send("jj\r30");
+    tui.send("jj 30");
     tui.expect_screen("● [Claude] Live Chat");
     assert!(!fixture.calls().iter().any(|call| call[0] == "kill"));
-    tui.send("\r31");
+    tui.send(" 31");
     tui.expect_screen("已移至垃圾桶");
     assert!(transcript.exists());
     assert!(children.exists());
@@ -613,7 +613,7 @@ fn trash_running_conversation_then_restore_and_permanently_delete() {
     tui.expect_screen("垃圾桶是空的");
     tui.send("0");
     tui.expect_screen("[Claude] Live Chat");
-    tui.send("/Live Chat\rj\r31");
+    tui.send("/Live Chat\rj 31");
     tui.expect_screen("已移至垃圾桶");
     tui.send("m3\r201");
     assert!(transcript.exists());
@@ -631,7 +631,7 @@ fn trash_running_conversation_then_restore_and_permanently_delete() {
 fn trash_permanent_codex_delete_invokes_the_fake_cli() {
     let fixture = Fixture::new();
     let mut tui = fixture.start();
-    tui.send("/Codex Notes\rj\r31");
+    tui.send("/Codex Notes\rj 31");
     tui.expect_screen("已移至垃圾桶");
     tui.send("m3\r21");
     tui.expect_screen("垃圾桶是空的");

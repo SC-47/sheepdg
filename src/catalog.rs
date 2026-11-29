@@ -145,6 +145,10 @@ impl Catalog {
         }
     }
 
+    pub(crate) fn list_width_percent(&self) -> u16 {
+        self.state.list_width_percent.unwrap_or(42).clamp(15, 85)
+    }
+
     pub fn interactive_only(&self) -> bool {
         self.interactive_only
     }
