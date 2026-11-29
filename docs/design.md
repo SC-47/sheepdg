@@ -7,7 +7,9 @@ sheepdg 是 herdr 的牧羊犬：一個在 herdr-core（`hc`）裡常駐的終�
 ## 基本
 
 - Rust + ratatui，單一執行檔。Repo：`~/Repositories/sheepdg`（之後推到私人 GitHub repo）。
-- 常駐在 hc 裡，hc 終端機名字叫 `sheepdg`。電腦用 Super+Shift+A 打開（已開就聚焦）；手機 Herdr app 的清單也看得到它。
+- 兩種執行模式，共用同一份資料：
+  - **電腦模式**（不在 hc 裡，沒有 `HC_TERMINAL_ID`）：Super+Shift+A 開終端機視窗跑 sheepdg（已開就聚焦）。選對話時以子行程執行 `hc attach <t>`，Ctrl+\ 離開後回到 sheepdg。
+  - **手機模式**（在 hc 裡，有 `HC_TERMINAL_ID`）：常駐一個名叫 `sheepdg` 的 hc 終端機，手機 Herdr app 清單看得到。因為巢狀 `hc attach` 按 Ctrl+\ 會跳出外層、回不來，這個模式不 attach：選對話時在背景開好或 resume 它的 hc 終端機（名字用對話標題），然後顯示「已開好『名稱』，請從 Herdr 清單打開」。
 - 介面文字一律繁體中文。
 - 手機不能按 Ctrl：Enter 跳出數字選單（1、2、3… 選動作）；電腦另外保留單鍵快捷鍵。不可有只能靠 Ctrl 才能做的事。
 
@@ -38,14 +40,14 @@ sheepdg 是 herdr 的牧羊犬：一個在 herdr-core（`hc`）裡常駐的終�
 
 ## 操作
 
-- 選正在跑的對話 → attach 到它的 hc 終端機；選已關的 → 開新 hc 終端機 resume。
+- 選正在跑的對話 → attach 到它的 hc 終端機；選已關的 → 開新 hc 終端機 resume（手機模式只開不 attach，見上）。
 - sheepdg 開的 hc 終端機要加 label（例如 `sheepdg=1`、agent、session id），用來對應對話。
 - 改名存在 sheepdg 自己的檔案，不改 agent 的紀錄。
 - 只有刪除，沒有封存。刪除前要確認。刪除先進垃圾桶（sheepdg 自己記錄，對話從清單消失但檔案還在），可從垃圾桶救回；30 天後才真正刪掉 agent 的紀錄。
 
 ## 自動清理（`sheepdg cleanup` 子指令，systemd 使用者計時器每小時跑）
 
-- 閒置超過 24 小時的對話終端機自動關掉（`hc kill`，對話紀錄保留，之後可 resume）。
+- 閒置超過 24 小時的對話終端機自動關掉（`hc kill`，對話紀錄保留，之後可 resume）。判斷方式：`hc get` 的 status 是 idle，且 `status_ms` 超過 24 小時；hc 沒有最後輸入時間可查。只處理 sheepdg 開的終端機（有 `sheepdg` label）。
 - 垃圾桶超過 30 天的對話真正刪除。
 - Codex 超過 30 天的舊對話刪除。Claude 靠它自己預設的 30 天（`cleanupPeriodDays`），sheepdg 不處理。
 - 提供 `--dry-run`，列出會做什麼但不動手。
