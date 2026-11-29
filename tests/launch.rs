@@ -14,6 +14,8 @@ use portable_pty::{native_pty_system, Child, CommandBuilder, PtySize};
 use serde_json::json;
 use tempfile::{tempdir_in, TempDir};
 
+const DETACH_HINT: &str = r"按 Ctrl+\ 可離開對話並回到 sheepdg。";
+
 struct Fixture {
     dir: TempDir,
     home: PathBuf,
@@ -278,6 +280,12 @@ impl Tui {
         self.writer.flush().unwrap();
     }
 
+    fn expect_attach(&mut self) {
+        self.expect("\x1b[?1049l");
+        self.expect("FAKE ATTACH");
+        self.expect("\x1b[?1049h");
+    }
+
     fn quit(&mut self) {
         self.send("q");
         self.expect("\x1b[?1049l");
@@ -412,6 +420,11 @@ fn launch_in_mode(phone: bool) {
     let mut expected_calls: Vec<Vec<String>> = listing.to_vec();
     for (index, (keys, name, run)) in expected.into_iter().enumerate() {
         tui.send(keys);
+        if !phone {
+            tui.expect_screen(DETACH_HINT);
+            assert_eq!(fixture.calls().len(), expected_calls.len());
+            tui.send("\r");
+        }
         if index < 3 {
             expected_calls.extend(listing.clone());
         }
@@ -426,10 +439,9 @@ fn launch_in_mode(phone: bool) {
         };
         if phone {
             tui.expect_screen(&format!("已開好『{name}』，請從 Herdr 清單打開"));
+            assert!(!tui.parser.screen().contents().contains(DETACH_HINT));
         } else {
-            tui.expect("\x1b[?1049l");
-            tui.expect("FAKE ATTACH");
-            tui.expect("\x1b[?1049h");
+            tui.expect_attach();
             expected_calls.push(vec!["attach".into(), address.into()]);
         }
         expected_calls.extend(listing.clone());
@@ -469,6 +481,59 @@ fn desktop_open_resume_and_new() {
 #[test]
 fn phone_open_resume_and_new() {
     launch_in_mode(true);
+}
+
+#[test]
+fn desktop_detach_hint_escape_or_zero_cancels_before_opening_any_terminal() {
+    let fixture = Fixture::new();
+    let mut tui = fixture.start(false);
+    let initial_calls = fixture.calls();
+
+    tui.send("jjj\r1");
+    tui.expect_screen(DETACH_HINT);
+    tui.send("\x1b");
+    tui.expect_screen("p 預覽  m 管理");
+    assert_eq!(fixture.calls(), initial_calls);
+
+    tui.send("n1");
+    tui.expect_screen(DETACH_HINT);
+    tui.send("0");
+    tui.expect_screen("p 預覽  m 管理");
+    tui.quit();
+    assert_eq!(fixture.calls(), initial_calls);
+    assert!(!fixture.home.join("data/sheepdg/state.json").exists());
+}
+
+#[test]
+fn desktop_detach_hint_can_be_hidden_across_opens_and_restarts() {
+    let fixture = Fixture::new();
+    let mut tui = fixture.start(false);
+    tui.send("jjo");
+    tui.expect_screen(DETACH_HINT);
+    tui.send("d");
+    tui.expect_attach();
+    tui.expect_screen("Live Chat");
+
+    let state_path = fixture.home.join("data/sheepdg/state.json");
+    let mut state: serde_json::Value =
+        serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+    assert_eq!(state["hide_detach_hint"], true);
+
+    tui.send("o");
+    tui.expect_attach();
+    tui.quit();
+
+    let mut tui = fixture.start(false);
+    tui.send("jjo");
+    tui.expect_attach();
+    tui.quit();
+
+    state["hide_detach_hint"] = json!(false);
+    fs::write(state_path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let mut tui = fixture.start(false);
+    tui.send("jjo");
+    tui.expect_screen(DETACH_HINT);
+    tui.quit();
 }
 
 #[test]

@@ -3,7 +3,7 @@ use std::path::Path;
 use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style, Stylize},
-    text::Line,
+    text::{Line, Span},
     widgets::{Block, Clear, List, ListItem, ListState, Paragraph, Wrap},
     Frame,
 };
@@ -11,13 +11,64 @@ use ratatui::{
 use super::{agent_name, row_title, App, DeleteKind, InputKind, Menu, Mode, Program, Row, View};
 use crate::Role;
 
+const WIDE_LIST_KEYS: &str = concat!(
+    "↑↓ 移動  Enter 選單  o 開啟  n 新建  / 搜尋  f 範圍  a 篩選  r 更新  q 離開\n",
+    "p 預覽  m 管理  [ ] 捲動",
+);
+
+/// Colors the key of each `key label` hint so a key such as `/` cannot be
+/// read as a separator between labels.
+fn key_hints(text: &str) -> Vec<Line<'_>> {
+    let key = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
+    text.lines()
+        .map(|mut rest| {
+            let mut spans = Vec::new();
+            while !rest.is_empty() {
+                let sep = [
+                    rest.find("  ").map(|i| (i, 2)),
+                    rest.find('　').map(|i| (i, 3)),
+                ]
+                .into_iter()
+                .flatten()
+                .min();
+                let (group, sep, next) = match sep {
+                    Some((i, n)) => (&rest[..i], &rest[i..i + n], &rest[i + n..]),
+                    None => (rest, "", ""),
+                };
+                match group.rsplit_once(' ') {
+                    Some((k, label)) => {
+                        spans.push(Span::styled(k, key));
+                        spans.push(Span::raw(" "));
+                        spans.push(Span::raw(label));
+                    }
+                    None => spans.push(Span::raw(group)),
+                }
+                if !sep.is_empty() {
+                    spans.push(Span::raw(sep));
+                }
+                rest = next;
+            }
+            Line::from(spans)
+        })
+        .collect()
+}
+
 impl App {
     pub(super) fn render(&mut self, frame: &mut Frame<'_>, list_state: &mut ListState) {
         let area = frame.area();
         let narrow = area.width < 68;
+        let list_help = matches!(self.view, View::Conversations)
+            && !self.preview_open
+            && !self.editing
+            && self.menu.is_none();
+        let compact_help = narrow
+            || (list_help
+                && WIDE_LIST_KEYS
+                    .lines()
+                    .any(|line| Line::from(line).width() > usize::from(area.width)));
         let footer_height = if area.width < 34 {
             4
-        } else if narrow {
+        } else if compact_help {
             3
         } else {
             2
@@ -99,17 +150,19 @@ impl App {
         }
 
         let keys = if self.preview_open {
-            "↑↓／jk 捲動　0／Esc 返回"
+            "↑↓ 捲動　0／Esc 返回"
         } else if self.editing {
             "Enter 確定　Esc 清除"
         } else if matches!(self.menu, Some(Menu::Input(..))) {
             "Enter 儲存　Esc 取消"
+        } else if matches!(self.menu, Some(Menu::DetachHint(_))) {
+            ""
         } else if self.menu.is_some() {
             "數字 選擇　0／Esc 取消　q 離開"
-        } else if narrow {
-            "↑↓／jk 移動　Enter 選單　/ 搜尋\nf 全文　a 篩選　r 更新　q 離開\np 預覽　m 管理"
+        } else if compact_help {
+            "↑↓ 移動　Enter 選單　/ 搜尋\nf 範圍　a 篩選　r 更新　q 離開\np 預覽　m 管理"
         } else {
-            "↑↓／jk 移動  Enter 選單  o 開啟  n 新建  / 搜尋  f 全文  a 篩選  r 更新  q 離開\np 預覽  m 管理  [ ] 捲動預覽"
+            WIDE_LIST_KEYS
         };
         let (status, help) = if let Some(message) = &self.status {
             let [status, help] =
@@ -124,12 +177,15 @@ impl App {
         } else {
             (false, footer)
         };
-        let keys = if status && narrow {
+        let keys = if status && compact_help {
             "Enter 選單　/ 搜尋　q 離開"
         } else {
             keys
         };
-        frame.render_widget(Paragraph::new(keys).wrap(Wrap { trim: true }), help);
+        frame.render_widget(
+            Paragraph::new(key_hints(keys)).wrap(Wrap { trim: true }),
+            help,
+        );
 
         if let Some(menu) = &self.menu {
             self.render_menu(frame, area, menu);
@@ -189,8 +245,7 @@ impl App {
         self.render_list(frame, body, state, title, items, empty);
         let message = self.status.as_deref().unwrap_or("0／Esc 返回");
         frame.render_widget(
-            Paragraph::new(format!("↑↓／jk 移動　Enter {action}\n{message}"))
-                .wrap(Wrap { trim: true }),
+            Paragraph::new(format!("↑↓ 移動　Enter {action}\n{message}")).wrap(Wrap { trim: true }),
             footer,
         );
         if let Some(menu) = &self.menu {
@@ -380,14 +435,25 @@ impl App {
                     .map(|(i, program)| Line::from(format!("{}  {}", i + 1, program.label())))
                     .collect(),
             ),
+            Menu::DetachHint(_) => {
+                let mut lines = vec![Line::from(r"按 Ctrl+\ 可離開對話並回到 sheepdg。")];
+                lines.extend(key_hints("Enter 繼續　d 不再提示　Esc 取消"));
+                ("", String::new(), lines)
+            }
         };
         if !context.is_empty() {
             lines.insert(0, Line::from(context).bold());
         }
-        if !matches!(menu, Menu::Input(..)) {
+        if !matches!(menu, Menu::Input(..) | Menu::DetachHint(_)) {
             lines.push(Line::from("0  取消"));
         }
-        let height = (lines.len() as u16 + 2).min(area.height);
+        let mut height = lines.len();
+        let mut paragraph = Paragraph::new(lines);
+        if matches!(menu, Menu::DetachHint(_)) {
+            paragraph = paragraph.wrap(Wrap { trim: true });
+            height = paragraph.line_count(width.saturating_sub(2));
+        }
+        let height = (height as u16 + 2).min(area.height);
         let menu_area = Rect::new(
             area.x + (area.width - width) / 2,
             area.y + (area.height - height) / 2,
@@ -395,10 +461,13 @@ impl App {
             height,
         );
         frame.render_widget(Clear, menu_area);
-        frame.render_widget(
-            Paragraph::new(lines).block(Block::bordered().title(title)),
-            menu_area,
-        );
+        let block = Block::bordered();
+        let block = if title.is_empty() {
+            block
+        } else {
+            block.title(title)
+        };
+        frame.render_widget(paragraph.block(block), menu_area);
     }
 }
 

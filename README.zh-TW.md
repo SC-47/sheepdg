@@ -65,7 +65,7 @@ systemctl --user enable --now sheepdg-cleanup.timer
 
 ## 使用方式
 
-**電腦模式。** 在 `hc` 終端機之外執行 `sheepdg`。開啟對話時，會連接執行中的終端機，或先開新終端機繼續對話再連接。按 `Ctrl+\` 離開連接並回到 sheepdg。
+**電腦模式。** 在 `hc` 終端機之外執行 `sheepdg`。開啟對話時，會連接執行中的終端機，或先開新終端機繼續對話再連接。按 `Ctrl+\` 離開連接並回到 sheepdg。若曾按 `d` 關閉離開提示，可在結束 sheepdg 後將 `state.json` 的 `"hide_detach_hint"` 設為 `false` 以恢復顯示。
 
 **手機模式。** 在 `hc` 終端機內，`HC_TERMINAL_ID` 會讓 sheepdg 進入手機模式。開啟對話時，會使用現有終端機，或在背景開一個。看到「已開好」後，從 Herdr 清單開啟畫面上顯示的終端機。兩種模式共用設定和資料。
 

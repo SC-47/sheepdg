@@ -15,7 +15,7 @@ use ratatui::{backend::CrosstermBackend, Terminal};
 use sheepdg::{
     cleanup, now_ms,
     trash::{move_to_trash, purge_trash, CodexCli},
-    tui::{launch, Action, App, FolderAction, Mode},
+    tui::{launch, Action, App, FolderAction, LaunchTarget, Mode},
     Catalog, HcClient, Herdr, OpenedTerminal, Paths, Store,
 };
 
@@ -103,20 +103,32 @@ fn perform(
     herdr: &impl Herdr,
 ) -> Result<()> {
     let (opened, folder) = match action {
-        Action::Open(key) => {
-            let entry = app.conversation(&key).context("找不到這筆對話")?;
-            let opened = Store::new(paths).update(|state| {
-                anyhow::ensure!(state.deleted_at(&key).is_none(), "對話已在垃圾桶");
-                let opened = launch::open(herdr, &entry)?;
-                state.remember_folder(entry.conversation.folder.clone());
-                Ok(opened)
-            })?;
-            (opened, None)
+        Action::Launch { target, hide_hint } => {
+            let store = Store::new(paths);
+            if hide_hint {
+                store.update(|state| {
+                    state.hide_detach_hint = true;
+                    Ok(())
+                })?;
+                app.hide_detach_hint();
+            }
+            match target {
+                LaunchTarget::Open(key) => {
+                    let entry = app.conversation(&key).context("找不到這筆對話")?;
+                    let opened = store.update(|state| {
+                        anyhow::ensure!(state.deleted_at(&key).is_none(), "對話已在垃圾桶");
+                        let opened = launch::open(herdr, &entry)?;
+                        state.remember_folder(entry.conversation.folder.clone());
+                        Ok(opened)
+                    })?;
+                    (opened, None)
+                }
+                LaunchTarget::New(folder, program) => (
+                    launch::start(herdr, paths, &folder, program)?,
+                    (!program.incognito()).then_some(folder),
+                ),
+            }
         }
-        Action::New(folder, program) => (
-            launch::start(herdr, paths, &folder, program)?,
-            (!program.incognito()).then_some(folder),
-        ),
         Action::Index => {
             app.status("正在讀取對話全文…".into());
             screen.0.draw(|frame| app.draw(frame))?;

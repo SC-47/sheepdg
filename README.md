@@ -65,7 +65,7 @@ If you use custom agent or XDG paths, make those environment variables available
 
 ## Usage
 
-**Desktop mode.** Run `sheepdg` outside an `hc` terminal. Opening a conversation attaches to its running terminal or starts a terminal to resume it and then attaches. Press `Ctrl+\` to detach and return to sheepdg.
+**Desktop mode.** Run `sheepdg` outside an `hc` terminal. Opening a conversation attaches to its running terminal or starts a terminal to resume it and then attaches. Press `Ctrl+\` to detach and return to sheepdg. If you hide the detach hint with `d`, restore it by setting `"hide_detach_hint": false` in `state.json` while sheepdg is closed.
 
 **Phone mode.** Inside an `hc` terminal, `HC_TERMINAL_ID` selects phone mode. Opening a conversation reuses its running terminal or starts it in the background. When you see 「已開好」, open the named terminal from the Herdr list. Both modes share the same settings and state.
 

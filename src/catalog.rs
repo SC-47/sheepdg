@@ -153,6 +153,14 @@ impl Catalog {
         self.interactive_only = !self.interactive_only;
     }
 
+    pub(crate) fn detach_hint_hidden(&self) -> bool {
+        self.state.hide_detach_hint
+    }
+
+    pub(crate) fn hide_detach_hint(&mut self) {
+        self.state.hide_detach_hint = true;
+    }
+
     pub(crate) fn trash(&self) -> Vec<TrashedConversation<'_>> {
         let mut rows: Vec<_> = self
             .state
