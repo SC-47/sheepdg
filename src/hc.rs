@@ -174,6 +174,9 @@ impl Herdr for HcClient {
     }
 
     fn start(&self, terminal: StartTerminal<'_>) -> Result<OpenedTerminal> {
+        if !terminal.folder.is_dir() {
+            bail!("資料夾不存在：{}", terminal.folder.display());
+        }
         let base = terminal_name(terminal.name, terminal.agent);
         let agent = format!("agent={}", terminal.agent);
         let session_label = terminal.session.map(|key| format!("session_id={}", key.id));
