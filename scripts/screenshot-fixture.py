@@ -96,9 +96,14 @@ def seed(root):
         },
     }), encoding="utf-8")
 
+    (root / "bin/python3").symlink_to(sys.executable)
+    (root / "bin/fixture-stream.py").write_bytes(
+        Path(__file__).with_name("fixture-stream.py").read_bytes()
+    )
     # The same ls/get JSON protocol as the fake in tests/launch.rs.
     write_executable(root / "bin/hc", """#!/bin/sh
 case "$1" in
+    connect) exec python3 -I "$HOME/../bin/fixture-stream.py" screenshot ;;
     ls) echo '{"terminals":[{"address":"t1","state":"live"}]}' ;;
     get) echo '{"address":"t1","state":"live","name":"trail-notes","labels":{"sheepdg":"1","agent":"claude","session_id":"trail-notes"}}' ;;
     *) exit 2 ;;
