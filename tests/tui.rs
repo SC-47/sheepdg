@@ -533,3 +533,26 @@ fn regex_toggle_matches_text_and_reports_invalid_patterns() {
     assert_eq!(app.rows().len(), 3);
     assert!(screen(&mut app, 100, 16).contains("The draft is ready."));
 }
+
+#[test]
+fn traditional_chinese_description_prompt() {
+    use crossterm::event::{KeyEvent, KeyModifiers};
+
+    let mut app = app_with_state(
+        1,
+        false,
+        false,
+        State::default(),
+        Language::TraditionalChinese,
+    );
+    assert_eq!(
+        app.key_event(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL)),
+        None
+    );
+    app.paste("哪次整理了草稿");
+    insta::assert_snapshot!("traditional_chinese_description", screen(&mut app, 80, 16));
+    assert_eq!(
+        app.key(KeyCode::Enter),
+        Some(Action::Describe("哪次整理了草稿".into()))
+    );
+}

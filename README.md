@@ -78,6 +78,7 @@ sheepdg shows two panes. The conversation list is on the left. The right pane pr
 | `/` | Search titles and folder paths. Type or paste a query. Backspace removes its last character. Enter keeps the filter and returns to navigation. Esc clears it. |
 | `f` | Toggle full-text search from the main list. It also searches user and assistant messages, tool calls and results, and thinking blocks for an exact phrase, ignoring case. The preview shows a matching excerpt. Uses ripgrep (`rg`) when available. |
 | Ctrl+R | Toggle case-insensitive regular expressions for the current search scope. |
+| Ctrl+G | Search by describing a conversation. Enter starts the search. Esc cancels it or returns to the list. |
 | `a` | Toggle between interactive conversations and all conversations. |
 | `r` | Reload the list, including in Trash and Hidden Folders. |
 | `m` | Open Manage. |
@@ -87,6 +88,8 @@ sheepdg shows two panes. The conversation list is on the left. The right pane pr
 | `q` | Quit outside text entry. |
 
 In Rename and Add Folder, type or paste text. Use ←/→ or Home/End to move the cursor, and Backspace/Delete to edit. Enter saves and Esc cancels. An empty rename restores the original title.
+
+Description search uses `claude -p` to suggest several phrases, searches Claude Code and Codex history locally, and sends the shortlisted titles and excerpts to Claude for ranking. It shows up to five conversations, with a reason in each preview. Hidden folders, Trash, and incognito are excluded.
 
 ### Numbered menus
 

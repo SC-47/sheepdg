@@ -84,12 +84,16 @@ fn run(
         app.sync_stream(herdr, area);
         screen.0.draw(|frame| app.draw(frame))?;
         let action = loop {
-            if app.streaming() {
+            if app.streaming() || app.description_working() {
                 let (changed, action) = app.poll_stream();
+                let description_changed = app.poll_description();
+                if description_changed {
+                    app.sync_stream(herdr, area);
+                }
                 if action.is_some() {
                     break action;
                 }
-                if changed {
+                if changed || description_changed {
                     screen.0.draw(|frame| app.draw(frame))?;
                 }
                 if !event::poll(std::time::Duration::from_millis(16))? {
@@ -155,6 +159,10 @@ fn perform(
                 state.list_width_percent = Some(percent);
                 Ok(())
             })
+        }
+        Action::Describe(query) => {
+            app.start_description(paths.clone(), query);
+            return Ok(());
         }
         Action::Index => {
             app.status(text::INDEXING.get(language).into());

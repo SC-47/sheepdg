@@ -16,5 +16,5 @@ Search (Title / folder) › ^chat [12]$▏  [Ctrl+R Regex on]
 │                                        ││                                                        │
 │                                        ││                                                        │
 └────────────────────────────────────────┘└────────────────────────────────────────────────────────┘
-Enter Apply  Esc Clear
+Enter Apply  Esc Clear  Ctrl+G Describe
 F12 Back to list  < > Resize  p Preview  m Manage  q Quit

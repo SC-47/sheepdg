@@ -32,6 +32,7 @@ impl Fixture {
             home.join("codex/sessions"),
             home.join("config/sheepdg"),
             home.join("data"),
+            home.join("bin"),
         ] {
             fs::create_dir_all(folder).unwrap();
         }
@@ -105,7 +106,7 @@ impl Fixture {
             include_str!("../scripts/fixture-stream.py"),
         )
         .unwrap();
-        let fake = home.join("hc");
+        let fake = home.join("bin/hc");
         fs::write(
             &fake,
             r#"#!/bin/sh
@@ -180,9 +181,15 @@ printf '%s\n' "$*" >> "$HOME/codex.log"
         command.env("TZ", "Asia/Taipei");
         command.env(
             "PATH",
-            std::env::join_paths([self.home.clone(), self.home.join("codex-cli")]).unwrap(),
+            std::env::join_paths([
+                self.home.join("bin"),
+                self.home.join("codex-cli"),
+                self.home.join("claude-cli"),
+            ])
+            .unwrap(),
         );
         command.env("HOME", &self.home);
+        command.env("TMPDIR", &self.home);
         for (key, folder) in [
             ("CLAUDE_CONFIG_DIR", "claude"),
             ("CODEX_HOME", "codex"),
@@ -715,5 +722,95 @@ fn tui_reads_traditional_chinese_from_config() {
     tui.expect_screen("資料夾與對話");
     tui.send("m1/nonexistent\r");
     tui.expect_screen("操作失敗：資料夾不存在或無法開啟");
+    tui.quit();
+}
+
+#[test]
+fn description_search_expands_phrases_ranks_history_and_opens_a_result() {
+    let fixture = Fixture::new();
+    let claude = fixture.home.join("claude-cli");
+    fs::create_dir(&claude).unwrap();
+    fs::write(
+        claude.join("claude"),
+        "#!/bin/sh\nexec \"$FIXTURE_PYTHON\" -I \"$HOME/description.py\" \"$@\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(claude.join("claude"), fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(
+        fixture.home.join("description.py"),
+        r#"import json, sys, time
+args = sys.argv[1:]
+assert "-p" in args and "--no-session-persistence" in args
+assert args[args.index("--tools") + 1] == ""
+prompt = sys.stdin.read()
+if "Generate search phrases" in prompt:
+    assert "half remembered database" in prompt or "cancel me" in prompt
+    if "cancel me" in prompt:
+        time.sleep(10)
+    result = ["older-claude-needle", "OLDER-CODEX-NEEDLE", "database connection pool"]
+else:
+    assert "older-claude-needle" in prompt and "OLDER-CODEX-NEEDLE" in prompt
+    assert "Private stash" not in prompt
+    candidates = json.loads(prompt.split("Candidates:\n", 1)[1])
+    by_title = {candidate["title"]: candidate["number"] for candidate in candidates}
+    result = [
+        {"number": by_title["Codex Notes"], "reason": "Confirmed the database issue in Codex."},
+        {"number": 999, "reason": "Invented candidate"},
+        {"number": by_title["Claude Draft"], "reason": "Claude investigated the same symptom."},
+    ]
+print(json.dumps({"result": json.dumps(result)}))
+"#,
+    )
+    .unwrap();
+    let private = fixture.home.join("Projects/chat/incognito");
+    fs::write(
+        fixture.home.join("claude/projects/work/private.jsonl"),
+        format!(
+            "{}\n",
+            json!({"type":"user","sessionId":"private","entrypoint":"cli","cwd":private,
+                "message":{"content":"Private stash older-claude-needle"}})
+        ),
+    )
+    .unwrap();
+
+    let mut tui = fixture.start();
+    tui.send("\x07");
+    tui.expect_screen("Describe a conversation");
+    tui.send("cancel me\r");
+    tui.expect_screen("Finding search phrases");
+    tui.send("\x1b");
+    tui.expect_screen("Search canceled");
+
+    tui.send("\x07half remembered database\r");
+    tui.expect_screen("Confirmed the database issue in Codex.");
+    assert!(tui.parser.screen().contents().contains("Claude Draft"));
+    assert!(!tui
+        .parser
+        .screen()
+        .contents()
+        .contains("Invented candidate"));
+    tui.send("j");
+    tui.expect_screen("Claude investigated the same symptom.");
+    tui.send("\r");
+    tui.expect_screen("claude-draft");
+    assert!(fixture.calls().contains(&run_args(
+        &fixture.work,
+        "claude-draft",
+        "claude",
+        Some("claude-closed"),
+        &["claude", "--resume", "claude-closed"],
+    )));
+    tui.back_to_list();
+    tui.quit();
+}
+
+#[test]
+fn missing_claude_leaves_description_search_available_to_dismiss() {
+    let fixture = Fixture::new();
+    let mut tui = fixture.start();
+    tui.send("\x07database\r");
+    tui.expect_screen("Claude CLI was not found");
+    tui.send("jj");
+    tui.expect_screen("live-chat");
     tui.quit();
 }
