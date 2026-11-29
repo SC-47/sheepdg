@@ -19,7 +19,7 @@ pub struct Catalog {
     state: State,
     conversations: Vec<Conversation>,
     live: BTreeMap<SessionKey, HcTerminal>,
-    search_text: Option<BTreeMap<SessionKey, String>>,
+    search_text: Option<crate::search::Index>,
 }
 
 #[derive(Clone)]
@@ -102,7 +102,7 @@ impl Catalog {
         let mut terminals = hc.live_terminals()?;
         crate::codex::link_live_threads(&paths.codex_home, hc, &mut terminals)?;
         let mut catalog = Self::new(paths, config, state, conversations, terminals);
-        catalog.search_text = search_text;
+        catalog.search_text = search_text.map(crate::search::Index::new);
         Ok(catalog)
     }
 
@@ -110,11 +110,10 @@ impl Catalog {
         self.search_text.is_some()
     }
 
-    pub(crate) fn contains_text(&self, conversation: &Conversation, query: &str) -> bool {
+    pub(crate) fn search(&self, query: &str) -> BTreeMap<SessionKey, String> {
         self.search_text
             .as_ref()
-            .and_then(|text| text.get(&conversation.key()))
-            .is_some_and(|text| text.contains(query))
+            .map_or_else(BTreeMap::new, |index| index.find(query))
     }
 
     pub fn new(

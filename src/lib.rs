@@ -3,6 +3,7 @@
 mod claude;
 mod codex;
 mod model;
+mod search;
 mod source;
 
 pub use claude::read_claude;

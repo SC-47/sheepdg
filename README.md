@@ -76,7 +76,7 @@ sheepdg shows two panes. The conversation list is on the left. The right pane pr
 | `p` | Open the selected conversation's full-width preview. |
 | `[` and `]` | Scroll the preview up and down. The full-width preview also accepts ↑/↓ and `k`/`j`. |
 | `/` | Search titles and folder paths. Type or paste a query. Backspace removes its last character. Enter keeps the filter and returns to navigation. Esc clears it. |
-| `f` | Toggle full-text search from the main list. It also searches conversation messages. |
+| `f` | Toggle full-text search from the main list. It also searches user and assistant messages, tool calls and results, and thinking blocks for an exact phrase, ignoring case. The preview shows a matching excerpt. Uses ripgrep (`rg`) when available. |
 | `a` | Toggle between interactive conversations and all conversations. |
 | `r` | Reload the list, including in Trash and Hidden Folders. |
 | `m` | Open Manage. |

@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -201,6 +201,7 @@ pub struct App {
     query: String,
     editing: bool,
     full_text: bool,
+    matches: BTreeMap<SessionKey, String>,
     menu: Option<Menu>,
     selected: usize,
     view: View,
@@ -229,6 +230,7 @@ impl App {
             query: String::new(),
             editing: false,
             full_text: false,
+            matches: BTreeMap::new(),
             menu: None,
             selected: 0,
             view: View::Conversations,
@@ -290,16 +292,42 @@ impl App {
     }
 
     fn contains_text(&self, row: &ListedConversation<'_>, query: &str) -> bool {
-        let conversation = row.conversation;
-        conversation
+        self.matches.contains_key(&row.conversation.key())
+            || self.message_snippet(row, query).is_some()
+    }
+
+    fn message_snippet(&self, row: &ListedConversation<'_>, query: &str) -> Option<String> {
+        row.conversation
             .first_message
-            .as_ref()
-            .is_some_and(|text| text.to_lowercase().contains(query))
-            || conversation
-                .preview
-                .iter()
-                .any(|message| message.text.to_lowercase().contains(query))
-            || self.catalog.contains_text(conversation, query)
+            .iter()
+            .map(String::as_str)
+            .chain(
+                row.conversation
+                    .preview
+                    .iter()
+                    .map(|message| message.text.as_str()),
+            )
+            .flat_map(str::lines)
+            .find_map(|line| crate::search::phrase_snippet(line, query))
+    }
+
+    fn matched_snippet(&self, row: &ListedConversation<'_>) -> Option<String> {
+        let query = self.query.trim();
+        if !self.full_text || query.is_empty() {
+            return None;
+        }
+        self.matches
+            .get(&row.conversation.key())
+            .cloned()
+            .or_else(|| self.message_snippet(row, &query.to_lowercase()))
+    }
+
+    fn update_matches(&mut self) {
+        self.matches = if self.full_text && !self.query.trim().is_empty() {
+            self.catalog.search(self.query.trim())
+        } else {
+            BTreeMap::new()
+        };
     }
 
     pub fn selected(&self) -> Option<Row<'_>> {
@@ -309,6 +337,7 @@ impl App {
     fn preserve_selection(&mut self, update: impl FnOnce(&mut Self)) {
         let previous = self.selected().map(|row| row.id());
         update(self);
+        self.update_matches();
         let position = self
             .rows()
             .iter()

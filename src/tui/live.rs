@@ -44,6 +44,9 @@ impl App {
         let Row::Conversation { entry } = self.selected()? else {
             return None;
         };
+        if self.focus == Focus::List && self.matched_snippet(&entry).is_some() {
+            return None;
+        }
         let terminal = entry.terminal?;
         Some(OpenedTerminal {
             address: terminal.address.clone(),

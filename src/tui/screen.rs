@@ -256,8 +256,16 @@ impl App {
     }
 
     fn render_preview(&self, frame: &mut Frame<'_>, preview: Rect, row: Option<&Row<'_>>) -> usize {
-        let text = match row {
-            Some(Row::Conversation { entry }) if !entry.conversation.preview.is_empty() => {
+        let hit = match row {
+            Some(Row::Conversation { entry }) => self.matched_snippet(entry),
+            _ => None,
+        };
+        let text = match (hit, row) {
+            (Some(hit), _) => vec![
+                Line::from(text::SEARCH_MATCH.get(self.language)).bold(),
+                Line::from(hit),
+            ],
+            (None, Some(Row::Conversation { entry })) if !entry.conversation.preview.is_empty() => {
                 let mut lines = Vec::new();
                 for message in &entry.conversation.preview {
                     let role = match message.role {
@@ -271,7 +279,9 @@ impl App {
                 lines.pop();
                 lines
             }
-            Some(Row::Conversation { .. }) => vec![Line::from(text::NO_PREVIEW.get(self.language))],
+            (None, Some(Row::Conversation { .. })) => {
+                vec![Line::from(text::NO_PREVIEW.get(self.language))]
+            }
             _ => vec![Line::from(text::SELECT_CONVERSATION.get(self.language))],
         };
         let paragraph = Paragraph::new(text)

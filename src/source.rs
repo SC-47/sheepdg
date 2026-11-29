@@ -17,8 +17,29 @@ pub(crate) fn push_recent<T>(items: &mut VecDeque<T>, item: T) {
 }
 
 pub(crate) fn add_search_text(buffer: &mut String, text: &str) {
-    buffer.push_str(&text.to_lowercase());
-    buffer.push('\n');
+    if !text.trim().is_empty() {
+        buffer.push_str(text);
+        buffer.push('\n');
+    }
+}
+
+// Render structured tool inputs and outputs without escaping strings a second time.
+pub(crate) fn render_value(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(value) => value.clone(),
+        Value::Array(items) => items
+            .iter()
+            .map(render_value)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(key, value)| format!("{key}: {}", render_value(value)))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        value => value.to_string(),
+    }
 }
 
 pub(crate) fn entries(path: &Path) -> io::Result<Vec<fs::DirEntry>> {
