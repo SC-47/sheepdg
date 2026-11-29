@@ -146,6 +146,18 @@ impl Catalog {
         self.interactive_only = !self.interactive_only;
     }
 
+    pub(crate) fn pinned(&self, folder: &Path) -> bool {
+        self.state.pinned_folders.contains(folder)
+    }
+
+    pub(crate) fn hidden_folders(&self) -> impl Iterator<Item = &Path> {
+        self.state
+            .hidden_folders
+            .iter()
+            .map(PathBuf::as_path)
+            .filter(|folder| !folder.starts_with(&self.incognito))
+    }
+
     pub fn groups(&self) -> Vec<FolderGroup<'_>> {
         self.groups_matching(|_, _| true)
     }

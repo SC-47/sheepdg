@@ -525,3 +525,29 @@ fn rename_persists_and_empty_input_restores_the_agent_title() {
     tui.expect_screen("● [Claude] Live Chat");
     tui.quit();
 }
+
+#[test]
+fn add_pin_hide_and_unhide_folder() {
+    let fixture = Fixture::new();
+    let added = fixture.home.join("手動加入");
+    fs::create_dir(&added).unwrap();
+    let mut tui = fixture.start(true);
+    tui.send("m1~/missing\r");
+    tui.expect_screen("資料夾不存在");
+    tui.send("m1~/手動加入\r");
+    tui.expect_screen("~/手動加入");
+    tui.send("/手動加入\r\r2");
+    tui.expect_screen("已釘選");
+    tui.send("\r2");
+    tui.expect_screen("已取消釘選");
+    tui.send("\r3");
+    tui.expect_screen("找不到符合的對話");
+    tui.send("m2");
+    tui.expect_screen("隱藏資料夾");
+    tui.expect_screen("~/手動加入");
+    tui.send("\r");
+    tui.expect_screen("沒有隱藏的資料夾");
+    tui.send("0");
+    tui.expect_screen("~/手動加入");
+    tui.quit();
+}

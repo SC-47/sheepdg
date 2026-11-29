@@ -8,7 +8,7 @@ use ratatui::{
     Frame,
 };
 
-use super::{agent_name, row_title, App, InputKind, Menu, Mode, Program, Row};
+use super::{agent_name, row_title, App, InputKind, Menu, Mode, Program, Row, View};
 use crate::Role;
 
 impl App {
@@ -28,6 +28,10 @@ impl App {
             Constraint::Length(footer_height),
         ])
         .areas(area);
+        if !matches!(self.view, View::Conversations) {
+            self.render_view(frame, area, body, footer, list_state);
+            return;
+        }
         let [list, preview] = if self.preview_open {
             [Rect::default(), body]
         } else if narrow {
@@ -74,33 +78,22 @@ impl App {
 
         let rows = self.rows();
         list_state.select((!rows.is_empty()).then_some(self.selected));
-        let block = Block::bordered().title(" 資料夾與對話 ");
-        if rows.is_empty() {
-            let message = if self.query.trim().is_empty() {
+        let items = rows
+            .iter()
+            .map(|row| ListItem::new(self.row_label(row)))
+            .collect();
+        self.render_list(
+            frame,
+            list,
+            list_state,
+            " 資料夾與對話 ",
+            items,
+            if self.query.trim().is_empty() {
                 "尚無對話"
             } else {
                 "找不到符合的對話"
-            };
-            frame.render_widget(Paragraph::new(message).block(block), list);
-        } else {
-            let items: Vec<_> = rows
-                .iter()
-                .map(|row| ListItem::new(self.row_label(row)))
-                .collect();
-            frame.render_stateful_widget(
-                List::new(items)
-                    .block(block)
-                    .highlight_symbol("› ")
-                    .highlight_spacing(ratatui::widgets::HighlightSpacing::Always)
-                    .highlight_style(
-                        Style::new()
-                            .fg(Color::Cyan)
-                            .add_modifier(Modifier::REVERSED),
-                    ),
-                list,
-                list_state,
-            );
-        }
+            },
+        );
         if !preview.is_empty() {
             self.preview_back = self.render_preview(frame, preview, rows.get(self.selected));
         }
@@ -114,9 +107,9 @@ impl App {
         } else if self.menu.is_some() {
             "數字 選擇　0／Esc 取消　q 離開"
         } else if narrow {
-            "↑↓／jk 移動　Enter 選單　/ 搜尋\nf 全文　a 篩選　r 更新　q 離開\np 預覽"
+            "↑↓／jk 移動　Enter 選單　/ 搜尋\nf 全文　a 篩選　r 更新　q 離開\np 預覽　m 管理"
         } else {
-            "↑↓／jk 移動  Enter 選單  o 開啟  n 新建  / 搜尋  f 全文  a 篩選  r 更新  q 離開\np 預覽  [ ] 捲動預覽"
+            "↑↓／jk 移動  Enter 選單  o 開啟  n 新建  / 搜尋  f 全文  a 篩選  r 更新  q 離開\np 預覽  m 管理  [ ] 捲動預覽"
         };
         let (status, help) = if let Some(message) = &self.status {
             let [status, help] =
@@ -140,6 +133,66 @@ impl App {
 
         if let Some(menu) = &self.menu {
             self.render_menu(frame, area, menu);
+        }
+    }
+
+    fn render_view(
+        &self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        body: Rect,
+        footer: Rect,
+        state: &mut ListState,
+    ) {
+        let items: Vec<_> = self
+            .catalog
+            .hidden_folders()
+            .map(|folder| ListItem::new(self.folder_name(folder)))
+            .collect();
+        state.select((!items.is_empty()).then_some(self.view_selected));
+        self.render_list(
+            frame,
+            body,
+            state,
+            " 隱藏資料夾 ",
+            items,
+            "沒有隱藏的資料夾",
+        );
+        frame.render_widget(
+            Paragraph::new("↑↓／jk 移動　Enter 取消隱藏\n0／Esc 返回"),
+            footer,
+        );
+        if let Some(menu) = &self.menu {
+            self.render_menu(frame, area, menu);
+        }
+    }
+
+    fn render_list(
+        &self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        state: &mut ListState,
+        title: &'static str,
+        items: Vec<ListItem<'_>>,
+        empty: &str,
+    ) {
+        let block = Block::bordered().title(title);
+        if items.is_empty() {
+            frame.render_widget(Paragraph::new(empty).block(block), area);
+        } else {
+            frame.render_stateful_widget(
+                List::new(items)
+                    .block(block)
+                    .highlight_symbol("› ")
+                    .highlight_spacing(ratatui::widgets::HighlightSpacing::Always)
+                    .highlight_style(
+                        Style::new()
+                            .fg(Color::Cyan)
+                            .add_modifier(Modifier::REVERSED),
+                    ),
+                area,
+                state,
+            );
         }
     }
 
@@ -186,7 +239,14 @@ impl App {
 
     fn row_label(&self, row: &Row<'_>) -> String {
         match row {
-            Row::Folder(folder) => self.folder_name(folder),
+            Row::Folder(folder) => {
+                let name = self.folder_name(folder);
+                if self.catalog.pinned(folder) {
+                    format!("{name} ◆")
+                } else {
+                    name
+                }
+            }
             Row::Conversation { entry } => format!(
                 "  {}[{}] {}",
                 if entry.running() { "● " } else { "" },
@@ -221,13 +281,33 @@ impl App {
                         Line::from(label),
                         Line::from("2  改名"),
                         Line::from("4  預覽"),
+                        Line::from("5  管理"),
                     ],
                 )
             }
             Menu::Folder(folder) => (
                 " 資料夾操作 ",
                 self.folder_name(folder),
-                vec![Line::from("1  開新對話")],
+                vec![
+                    Line::from("1  開新對話"),
+                    Line::from(if self.catalog.pinned(folder) {
+                        "2  取消釘選"
+                    } else {
+                        "2  釘選"
+                    }),
+                    Line::from("3  隱藏"),
+                    Line::from("4  管理"),
+                ],
+            ),
+            Menu::Manage => (
+                " 管理 ",
+                String::new(),
+                vec![Line::from("1  新增資料夾"), Line::from("2  隱藏資料夾")],
+            ),
+            Menu::Input(InputKind::AddFolder, input) => (
+                " 新增資料夾 ",
+                input.display(width.saturating_sub(2)),
+                vec![Line::from("輸入現有資料夾的路徑")],
             ),
             Menu::Input(InputKind::Rename(_), input) => (
                 " 改名 ",
@@ -244,7 +324,9 @@ impl App {
                     .collect(),
             ),
         };
-        lines.insert(0, Line::from(context).bold());
+        if !context.is_empty() {
+            lines.insert(0, Line::from(context).bold());
+        }
         if !matches!(menu, Menu::Input(..)) {
             lines.push(Line::from("0  取消"));
         }
