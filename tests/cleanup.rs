@@ -138,6 +138,15 @@ impl Fixture {
             )
             .unwrap();
         }
+        fs::write(
+            home.join("t7"),
+            json!({
+                "address": "t7", "state": "live", "labels": {"sheepdg":"legacy"},
+                "status": {"state":"idle"}, "status_ms": now - 25 * HOUR,
+            })
+            .to_string(),
+        )
+        .unwrap();
         executable(
             &bin.join("hc"),
             r#"#!/bin/sh
@@ -145,7 +154,7 @@ case "$1" in
   ls)
     printf '{"terminals":['
     added=
-    for f in "$HOME"/t[1-6]; do
+    for f in "$HOME"/t[1-7]; do
       [ -f "$f" ] || continue
       printf '%s{"address":"%s","state":"live"}' "$added" "${f##*/}"
       added=,
@@ -232,7 +241,7 @@ fn cleanup_dry_run_and_apply_respect_default_retention() {
         .join("projects/work/expired-trash.jsonl");
     let dry = fixture.run(true);
     let report = String::from_utf8(dry.stdout).unwrap();
-    for action in ["t1", "expired-trash", "idle-codex", "old"] {
+    for action in ["t1", "t7", "expired-trash", "idle-codex", "old"] {
         assert!(report.contains(action), "{report}");
     }
     assert!(!report.contains("unknown-age"));
@@ -247,7 +256,7 @@ fn cleanup_dry_run_and_apply_respect_default_retention() {
         .contains("expired-trash"));
     assert_eq!(
         fs::read_to_string(home.join("hc-kill.log")).unwrap(),
-        "kill --json t1\n"
+        "kill --json t1\nkill --json t7\n"
     );
     assert_eq!(
         fs::read_to_string(home.join("codex-delete.log")).unwrap(),
