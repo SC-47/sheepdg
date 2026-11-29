@@ -1,0 +1,383 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
+
+use crossterm::event::KeyCode;
+use ratatui::{widgets::ListState, Frame};
+
+use crate::{Agent, Catalog, ListedConversation, SessionKey};
+
+mod screen;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Mode {
+    Desktop,
+    Phone,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Program {
+    Claude,
+    Codex,
+    IncognitoClaude,
+    IncognitoCodex,
+    Bash,
+}
+
+impl Program {
+    const ALL: [Self; 5] = [
+        Self::Claude,
+        Self::Codex,
+        Self::IncognitoClaude,
+        Self::IncognitoCodex,
+        Self::Bash,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Codex => "Codex",
+            Self::IncognitoClaude => "無痕 Claude",
+            Self::IncognitoCodex => "無痕 Codex",
+            Self::Bash => "bash",
+        }
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum Action {
+    Open(SessionKey),
+    New(PathBuf, Program),
+    Index,
+    Refresh,
+    Quit,
+}
+
+pub enum Row<'a> {
+    Folder(&'a Path),
+    Conversation {
+        entry: ListedConversation<'a>,
+    },
+    More {
+        folder: &'a Path,
+        count: usize,
+        expanded: bool,
+    },
+}
+
+impl Row<'_> {
+    fn id(&self) -> RowId {
+        match self {
+            Self::Folder(folder) => RowId::Folder(folder.to_path_buf()),
+            Self::Conversation { entry } => RowId::Conversation(entry.conversation.key()),
+            Self::More { folder, .. } => RowId::More(folder.to_path_buf()),
+        }
+    }
+
+    fn folder(&self) -> &Path {
+        match self {
+            Self::Folder(folder) | Self::More { folder, .. } => folder,
+            Self::Conversation { entry } => &entry.conversation.folder,
+        }
+    }
+}
+
+#[derive(Eq, PartialEq)]
+enum RowId {
+    Folder(PathBuf),
+    Conversation(SessionKey),
+    More(PathBuf),
+}
+
+enum Menu {
+    Conversation(SessionKey, String, bool),
+    Folder(PathBuf),
+    New(PathBuf),
+}
+
+pub struct App {
+    catalog: Catalog,
+    mode: Mode,
+    home: PathBuf,
+    expanded: BTreeSet<PathBuf>,
+    query: String,
+    editing: bool,
+    full_text: bool,
+    transcripts: Option<BTreeMap<SessionKey, String>>,
+    menu: Option<Menu>,
+    selected: usize,
+    list: ListState,
+    preview_back: usize,
+    status: Option<String>,
+}
+
+impl App {
+    pub fn new(catalog: Catalog, mode: Mode, home: PathBuf) -> Self {
+        Self {
+            catalog,
+            mode,
+            home,
+            expanded: BTreeSet::new(),
+            query: String::new(),
+            editing: false,
+            full_text: false,
+            transcripts: None,
+            menu: None,
+            selected: 0,
+            list: ListState::default(),
+            preview_back: 0,
+            status: None,
+        }
+    }
+
+    pub fn rows(&self) -> Vec<Row<'_>> {
+        let query = self.query.trim().to_lowercase();
+        let mut rows = Vec::new();
+        let groups = self.catalog.groups_matching(|folder, entry| {
+            query.is_empty()
+                || folder.to_string_lossy().to_lowercase().contains(&query)
+                || entry.is_some_and(|row| {
+                    row.title
+                        .is_some_and(|title| title.to_lowercase().contains(&query))
+                        || (self.full_text && self.contains_text(row, &query))
+                })
+        });
+        for group in groups {
+            rows.push(Row::Folder(group.folder));
+            rows.extend(
+                group
+                    .visible()
+                    .iter()
+                    .cloned()
+                    .map(|entry| Row::Conversation { entry }),
+            );
+            if group.more_count() > 0 {
+                let expanded = self.expanded.contains(group.folder);
+                rows.push(Row::More {
+                    folder: group.folder,
+                    count: group.more_count(),
+                    expanded,
+                });
+                if expanded {
+                    rows.extend(
+                        group
+                            .more()
+                            .iter()
+                            .cloned()
+                            .map(|entry| Row::Conversation { entry }),
+                    );
+                }
+            }
+        }
+        rows
+    }
+
+    fn contains_text(&self, row: &ListedConversation<'_>, query: &str) -> bool {
+        let conversation = row.conversation;
+        conversation
+            .first_message
+            .as_ref()
+            .is_some_and(|text| text.to_lowercase().contains(query))
+            || conversation
+                .preview
+                .iter()
+                .any(|message| message.text.to_lowercase().contains(query))
+            || self
+                .transcripts
+                .as_ref()
+                .and_then(|transcripts| transcripts.get(&conversation.key()))
+                .is_some_and(|text| text.contains(query))
+    }
+
+    pub fn selected(&self) -> Option<Row<'_>> {
+        self.rows().into_iter().nth(self.selected)
+    }
+
+    fn preserve_selection(&mut self, update: impl FnOnce(&mut Self)) {
+        let previous = self.selected().map(|row| row.id());
+        update(self);
+        self.selected = self
+            .rows()
+            .iter()
+            .position(|row| Some(row.id()) == previous)
+            .unwrap_or(0);
+        if self.selected().map(|row| row.id()) != previous {
+            self.preview_back = 0;
+        }
+    }
+
+    pub fn replace_catalog(&mut self, mut catalog: Catalog) {
+        if self.catalog.interactive_only() != catalog.interactive_only() {
+            catalog.toggle_interactive_only();
+        }
+        self.preserve_selection(|app| app.catalog = catalog);
+    }
+
+    pub fn set_transcripts(&mut self, transcripts: BTreeMap<SessionKey, String>) {
+        self.preserve_selection(|app| app.transcripts = Some(transcripts));
+    }
+
+    pub fn has_transcripts(&self) -> bool {
+        self.transcripts.is_some()
+    }
+
+    pub fn conversation(&self, key: &SessionKey) -> Option<ListedConversation<'_>> {
+        self.catalog.groups().into_iter().find_map(|group| {
+            group
+                .visible()
+                .iter()
+                .chain(group.more())
+                .find(|row| row.conversation.key() == *key)
+                .cloned()
+        })
+    }
+
+    pub fn opened(&mut self, name: &str) {
+        self.status = Some(format!("已開好『{name}』，請從 Herdr 清單打開"));
+    }
+
+    pub fn status(&mut self, message: String) {
+        self.status = Some(message);
+    }
+
+    pub fn key(&mut self, key: KeyCode) -> Option<Action> {
+        if self.editing {
+            self.search_key(key);
+            return None;
+        }
+        if key == KeyCode::Char('q') {
+            return Some(Action::Quit);
+        }
+        if self.menu.is_some() {
+            return self.menu_key(key);
+        }
+        self.status = None;
+        match key {
+            KeyCode::Char('r') => return Some(Action::Refresh),
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.selected = self.selected.saturating_sub(1);
+                self.preview_back = 0;
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.selected = (self.selected + 1).min(self.rows().len().saturating_sub(1));
+                self.preview_back = 0;
+            }
+            KeyCode::Char('[') => self.preview_back = self.preview_back.saturating_add(3),
+            KeyCode::Char(']') => self.preview_back = self.preview_back.saturating_sub(3),
+            KeyCode::Char('/') => self.editing = true,
+            KeyCode::Esc => self.preserve_selection(|app| app.query.clear()),
+            KeyCode::Char('a') => {
+                self.preserve_selection(|app| app.catalog.toggle_interactive_only())
+            }
+            KeyCode::Char('f') => {
+                self.preserve_selection(|app| app.full_text = !app.full_text);
+                if self.full_text && !self.has_transcripts() {
+                    return Some(Action::Index);
+                }
+            }
+            KeyCode::Enter => self.activate(),
+            KeyCode::Char('o') => {
+                if let Some(Row::Conversation { entry }) = self.selected() {
+                    return Some(Action::Open(entry.conversation.key()));
+                }
+            }
+            KeyCode::Char('n') => {
+                self.menu = self
+                    .selected()
+                    .map(|row| Menu::New(row.folder().to_path_buf()));
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn search_key(&mut self, key: KeyCode) {
+        match key {
+            KeyCode::Enter => self.editing = false,
+            KeyCode::Esc => self.preserve_selection(|app| {
+                app.editing = false;
+                app.query.clear();
+            }),
+            KeyCode::Backspace => self.preserve_selection(|app| {
+                app.query.pop();
+            }),
+            KeyCode::Char(letter) => self.preserve_selection(|app| app.query.push(letter)),
+            _ => {}
+        }
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        if self.editing {
+            self.preserve_selection(|app| {
+                app.query.extend(text.chars().filter(|c| !c.is_control()))
+            });
+        }
+    }
+
+    fn activate(&mut self) {
+        match self.selected() {
+            Some(Row::Folder(folder)) => self.menu = Some(Menu::Folder(folder.to_path_buf())),
+            Some(Row::Conversation { entry }) => {
+                self.menu = Some(Menu::Conversation(
+                    entry.conversation.key(),
+                    row_title(&entry).to_owned(),
+                    entry.running(),
+                ));
+            }
+            Some(Row::More {
+                folder, expanded, ..
+            }) => {
+                let folder = folder.to_path_buf();
+                if expanded {
+                    self.expanded.remove(&folder);
+                } else {
+                    self.expanded.insert(folder);
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn menu_key(&mut self, key: KeyCode) -> Option<Action> {
+        match (self.menu.as_ref()?, key) {
+            (_, KeyCode::Esc | KeyCode::Char('0')) => self.menu = None,
+            (Menu::Conversation(session, ..), KeyCode::Char('1')) => {
+                let action = Action::Open(session.clone());
+                self.menu = None;
+                return Some(action);
+            }
+            (Menu::Folder(folder), KeyCode::Char('1')) => {
+                self.menu = Some(Menu::New(folder.clone()));
+            }
+            (Menu::New(folder), KeyCode::Char('1'..='5')) => {
+                let KeyCode::Char(digit) = key else {
+                    unreachable!()
+                };
+                let program = Program::ALL[usize::from(digit as u8 - b'1')];
+                let action = Action::New(folder.clone(), program);
+                self.menu = None;
+                return Some(action);
+            }
+            _ => {}
+        }
+        None
+    }
+
+    pub fn draw(&mut self, frame: &mut Frame<'_>) {
+        let mut list = std::mem::take(&mut self.list);
+        self.render(frame, &mut list);
+        self.list = list;
+    }
+}
+
+fn row_title<'a>(row: &ListedConversation<'a>) -> &'a str {
+    row.title.unwrap_or("未命名對話")
+}
+
+fn agent_name(agent: Agent) -> &'static str {
+    match agent {
+        Agent::Claude => "Claude",
+        Agent::Codex => "Codex",
+    }
+}

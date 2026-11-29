@@ -1,0 +1,241 @@
+use std::path::Path;
+
+use ratatui::{
+    layout::{Constraint, Layout, Rect},
+    style::{Color, Modifier, Style, Stylize},
+    text::Line,
+    widgets::{Block, Clear, List, ListItem, ListState, Paragraph, Wrap},
+    Frame,
+};
+
+use super::{agent_name, row_title, App, Menu, Mode, Program, Row};
+use crate::Role;
+
+impl App {
+    pub(super) fn render(&mut self, frame: &mut Frame<'_>, list_state: &mut ListState) {
+        let area = frame.area();
+        let narrow = area.width < 68;
+        let footer_height = if area.width < 34 {
+            4
+        } else if narrow {
+            3
+        } else {
+            2
+        };
+        let [header, body, footer] = Layout::vertical([
+            Constraint::Length(2),
+            Constraint::Min(0),
+            Constraint::Length(footer_height),
+        ])
+        .areas(area);
+        let [list, preview] = if narrow {
+            Layout::vertical([Constraint::Percentage(55), Constraint::Percentage(45)]).areas(body)
+        } else {
+            Layout::horizontal([Constraint::Percentage(48), Constraint::Percentage(52)]).areas(body)
+        };
+
+        let mode = if self.mode == Mode::Phone {
+            "手機"
+        } else {
+            "電腦"
+        };
+        let scope = if self.catalog.interactive_only() {
+            "僅互動"
+        } else {
+            "全部"
+        };
+        let search = if self.full_text {
+            "全文"
+        } else {
+            "標題／資料夾"
+        };
+        let query = if self.editing || !self.query.is_empty() {
+            format!(
+                "搜尋（{search}） › {}{}",
+                self.query,
+                if self.editing { "▏" } else { "" }
+            )
+        } else {
+            format!("搜尋範圍　{search}")
+        };
+        frame.render_widget(
+            Paragraph::new(vec![
+                Line::from(format!("sheepdg  ·  {mode}  ·  {scope}")).bold(),
+                Line::from(query).style(if self.editing {
+                    Style::new().fg(Color::Yellow)
+                } else {
+                    Style::default()
+                }),
+            ]),
+            header,
+        );
+
+        let rows = self.rows();
+        list_state.select((!rows.is_empty()).then_some(self.selected));
+        let block = Block::bordered().title(" 資料夾與對話 ");
+        if rows.is_empty() {
+            let message = if self.query.trim().is_empty() {
+                "尚無對話"
+            } else {
+                "找不到符合的對話"
+            };
+            frame.render_widget(Paragraph::new(message).block(block), list);
+        } else {
+            let items: Vec<_> = rows
+                .iter()
+                .map(|row| ListItem::new(self.row_label(row)))
+                .collect();
+            frame.render_stateful_widget(
+                List::new(items)
+                    .block(block)
+                    .highlight_symbol("› ")
+                    .highlight_spacing(ratatui::widgets::HighlightSpacing::Always)
+                    .highlight_style(
+                        Style::new()
+                            .fg(Color::Cyan)
+                            .add_modifier(Modifier::REVERSED),
+                    ),
+                list,
+                list_state,
+            );
+        }
+        let text = match rows.get(self.selected) {
+            Some(Row::Conversation { entry }) if !entry.conversation.preview.is_empty() => {
+                let mut lines = Vec::new();
+                for message in &entry.conversation.preview {
+                    let role = match message.role {
+                        Role::User => "你",
+                        Role::Assistant => agent_name(entry.conversation.agent),
+                    };
+                    lines.push(Line::from(role).bold());
+                    lines.extend(message.text.lines().map(Line::from));
+                    lines.push(Line::default());
+                }
+                lines.pop();
+                lines
+            }
+            Some(Row::Conversation { .. }) => vec![Line::from("沒有可預覽的訊息")],
+            _ => vec![Line::from("選取對話查看最近訊息")],
+        };
+        let paragraph = Paragraph::new(text)
+            .block(Block::bordered().title(" 預覽 "))
+            .wrap(Wrap { trim: false });
+        let offset = paragraph
+            .line_count(preview.width)
+            .saturating_sub(usize::from(preview.height));
+        let back = self.preview_back.min(offset);
+        frame.render_widget(
+            paragraph.scroll(((offset - back).min(usize::from(u16::MAX)) as u16, 0)),
+            preview,
+        );
+        self.preview_back = back;
+
+        let keys = if self.editing {
+            "Enter 確定　Esc 清除"
+        } else if self.menu.is_some() {
+            "數字 選擇　0／Esc 取消　q 離開"
+        } else if narrow {
+            "↑↓／jk 移動　Enter 選單　/ 搜尋\nf 全文　a 篩選　r 更新　q 離開\n[ ] 捲動預覽"
+        } else {
+            "↑↓／jk 移動  Enter 選單  o 開啟  n 新建  / 搜尋  f 全文  a 篩選  r 更新  q 離開\n[ ] 捲動預覽"
+        };
+        let (status, help) = if let Some(message) = &self.status {
+            let [status, help] =
+                Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(footer);
+            frame.render_widget(
+                Paragraph::new(message.as_str())
+                    .wrap(Wrap { trim: true })
+                    .fg(Color::Yellow),
+                status,
+            );
+            (true, help)
+        } else {
+            (false, footer)
+        };
+        let keys = if status && narrow {
+            "Enter 選單　/ 搜尋　q 離開"
+        } else {
+            keys
+        };
+        frame.render_widget(Paragraph::new(keys).wrap(Wrap { trim: true }), help);
+
+        if let Some(menu) = &self.menu {
+            self.render_menu(frame, area, menu);
+        }
+    }
+
+    fn folder_name(&self, folder: &Path) -> String {
+        match folder.strip_prefix(&self.home) {
+            Ok(relative) if relative.as_os_str().is_empty() => "~".into(),
+            Ok(relative) => format!("~/{}", relative.display()),
+            Err(_) => folder.display().to_string(),
+        }
+    }
+
+    fn row_label(&self, row: &Row<'_>) -> String {
+        match row {
+            Row::Folder(folder) => self.folder_name(folder),
+            Row::Conversation { entry } => format!(
+                "  {}[{}] {}",
+                if entry.running() { "● " } else { "" },
+                agent_name(entry.conversation.agent),
+                row_title(entry).lines().next().unwrap_or_default(),
+            ),
+            Row::More {
+                count, expanded, ..
+            } => {
+                if *expanded {
+                    "  收起".into()
+                } else {
+                    format!("  更多…（{count}）")
+                }
+            }
+        }
+    }
+
+    fn render_menu(&self, frame: &mut Frame<'_>, area: Rect, menu: &Menu) {
+        let (title, context, mut lines) = match menu {
+            Menu::Conversation(_, title, running) => {
+                let label = match (running, self.mode) {
+                    (true, Mode::Desktop) => "1  連接執行中的對話",
+                    (true, Mode::Phone) => "1  開啟執行中的對話",
+                    (false, _) => "1  繼續對話",
+                };
+                (
+                    " 對話操作 ",
+                    title.lines().next().unwrap_or_default().to_owned(),
+                    vec![Line::from(label)],
+                )
+            }
+            Menu::Folder(folder) => (
+                " 資料夾操作 ",
+                self.folder_name(folder),
+                vec![Line::from("1  開新對話")],
+            ),
+            Menu::New(folder) => (
+                " 開新對話 ",
+                self.folder_name(folder),
+                Program::ALL
+                    .iter()
+                    .enumerate()
+                    .map(|(i, program)| Line::from(format!("{}  {}", i + 1, program.label())))
+                    .collect(),
+            ),
+        };
+        lines.insert(0, Line::from(context).bold());
+        lines.push(Line::from("0  取消"));
+        let width = 46.min(area.width.saturating_sub(4));
+        let height = (lines.len() as u16 + 2).min(area.height);
+        let menu_area = Rect::new(
+            area.x + (area.width - width) / 2,
+            area.y + (area.height - height) / 2,
+            width,
+            height,
+        );
+        frame.render_widget(Clear, menu_area);
+        frame.render_widget(
+            Paragraph::new(lines).block(Block::bordered().title(title)),
+            menu_area,
+        );
+    }
+}
