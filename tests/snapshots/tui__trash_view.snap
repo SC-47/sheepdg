@@ -1,6 +1,6 @@
 ---
 source: tests/tui.rs
-expression: "view.replace(&format!(\"{local_date} [Claude]\"), \"2025-01-01 [Claude]\")"
+expression: normalized
 ---
 
 
@@ -15,5 +15,5 @@ expression: "view.replace(&format!(\"{local_date} [Claude]\"), \"2025-01-01 [Cla
 │                                           │
 │                                           │
 └───────────────────────────────────────────┘
-↑↓／jk 移動　Enter 選單
+↑↓ 移動　Enter 選單
 0／Esc 返回

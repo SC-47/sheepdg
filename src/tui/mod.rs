@@ -52,8 +52,10 @@ impl Program {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum Action {
-    Open(SessionKey),
-    New(PathBuf, Program),
+    Launch {
+        target: LaunchTarget,
+        hide_hint: bool,
+    },
     Rename(SessionKey, String),
     AddFolder(String),
     Folder(PathBuf, FolderAction),
@@ -63,6 +65,12 @@ pub enum Action {
     Index,
     Refresh,
     Quit,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum LaunchTarget {
+    Open(SessionKey),
+    New(PathBuf, Program),
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -119,6 +127,7 @@ enum Menu {
     Conversation(SessionKey, String, bool),
     Folder(PathBuf),
     New(PathBuf),
+    DetachHint(LaunchTarget),
     Input(InputKind, TextInput),
     Manage,
     Trashed(SessionKey, String, bool),
@@ -325,6 +334,10 @@ impl App {
         self.status = Some(format!("已開好『{name}』，請從 Herdr 清單打開"));
     }
 
+    pub fn hide_detach_hint(&mut self) {
+        self.catalog.hide_detach_hint();
+    }
+
     pub fn status(&mut self, message: String) {
         self.status = Some(message);
     }
@@ -418,7 +431,7 @@ impl App {
             KeyCode::Enter => self.activate(),
             KeyCode::Char('o') => {
                 if let Some(Row::Conversation { entry }) = self.selected() {
-                    return Some(Action::Open(entry.conversation.key()));
+                    return self.request_launch(LaunchTarget::Open(entry.conversation.key()));
                 }
             }
             KeyCode::Char('n') => {
@@ -483,10 +496,16 @@ impl App {
     fn menu_key(&mut self, key: KeyCode) -> Option<Action> {
         match (self.menu.as_ref()?, key) {
             (_, KeyCode::Esc | KeyCode::Char('0')) => self.menu = None,
+            (Menu::DetachHint(_), KeyCode::Enter | KeyCode::Char('d')) => {
+                if let Some(Menu::DetachHint(target)) = self.menu.take() {
+                    return Some(Action::Launch {
+                        target,
+                        hide_hint: key == KeyCode::Char('d'),
+                    });
+                }
+            }
             (Menu::Conversation(session, ..), KeyCode::Char('1')) => {
-                let action = Action::Open(session.clone());
-                self.menu = None;
-                return Some(action);
+                return self.request_launch(LaunchTarget::Open(session.clone()));
             }
             (Menu::Conversation(session, title, _), KeyCode::Char('2')) => {
                 self.menu = Some(Menu::Input(
@@ -555,13 +574,23 @@ impl App {
                     unreachable!()
                 };
                 let program = Program::ALL[usize::from(digit as u8 - b'1')];
-                let action = Action::New(folder.clone(), program);
-                self.menu = None;
-                return Some(action);
+                return self.request_launch(LaunchTarget::New(folder.clone(), program));
             }
             _ => {}
         }
         None
+    }
+
+    fn request_launch(&mut self, target: LaunchTarget) -> Option<Action> {
+        if self.mode == Mode::Desktop && !self.catalog.detach_hint_hidden() {
+            self.menu = Some(Menu::DetachHint(target));
+            return None;
+        }
+        self.menu = None;
+        Some(Action::Launch {
+            target,
+            hide_hint: false,
+        })
     }
 
     fn open_view(&mut self, view: View) {
@@ -644,9 +673,13 @@ mod tests {
         assert_eq!(app.key(KeyCode::Char('1')), None);
         assert_eq!(app.key(KeyCode::Char('0')), None);
         assert_eq!(app.key(KeyCode::Char('n')), None);
+        assert_eq!(app.key(KeyCode::Char('5')), None);
         assert_eq!(
-            app.key(KeyCode::Char('5')),
-            Some(Action::New(home.join("work"), Program::Bash))
+            app.key(KeyCode::Enter),
+            Some(Action::Launch {
+                target: LaunchTarget::New(home.join("work"), Program::Bash),
+                hide_hint: false,
+            })
         );
         app.key(KeyCode::Char('/'));
         for letter in "qoa".chars() {
