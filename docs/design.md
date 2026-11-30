@@ -1,12 +1,11 @@
 # sheepdg 設計
 
-sheepdg 是 herdr 的牧羊犬：一個在 herdr-core（`hc`）裡常駐的終端機小工具，
-用來管理 Claude Code 和 Codex 的對話，取代 Claude 和 ChatGPT 的桌面 app。
-這份文件是已和使用者確認的設計，實作要照它做；有衝突或做不到的地方先回報，不要自己改設計。
+sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code 和 Codex 對話的終端機工具。
+原始碼依 MIT 授權公開於 [GitHub](https://github.com/SC-47/sheepdg)。
 
 ## 基本
 
-- Rust + ratatui，單一執行檔。Repo：`~/Repositories/sheepdg`（之後推到私人 GitHub repo）。
+- 使用 Rust 和 ratatui，編譯為單一執行檔。
 - sheepdg 必須透過 herdr-core（`hc`）啟動每段對話，並將對話終端機嵌入右側窗格。即使不使用手機也需要 `hc`。
 - 電腦上用 sheepdg 管理對話；手機則透過 Tailscale 和 Herdr app 直接連到同一台電腦上的對話終端機，不需要在手機安裝或執行 sheepdg。
 - 在電腦以 Super+Shift+A 開啟 sheepdg 終端機視窗（已開啟就聚焦）。選對話時在右側窗格 attach 到其 hc 終端機；離開連線後回到 sheepdg。
@@ -17,8 +16,8 @@ sheepdg 是 herdr 的牧羊犬：一個在 herdr-core（`hc`）裡常駐的終�
 
 - Claude Code：`$CLAUDE_CONFIG_DIR`（預設 `~/.claude`）。對話在 `projects/<路徑非英數字元換成 ->/<uuid>.jsonl`，輸入歷史在 `history.jsonl`（有 `project`、`sessionId`）。resume：在該資料夾執行 `claude --resume <uuid>`。
 - Codex：`$CODEX_HOME`（預設 `~/.codex`）。threads 在最新的 `state_*.sqlite`（有 `cwd` 等欄位），另有 `sessions/`、`archived_sessions/`、`session_index.jsonl`、`history.jsonl`。resume：`codex resume <id>`。刪除：`codex delete --force <id>`。
-- 實際欄位名稱和格式要先讀本機真實檔案確認（只讀）。測試用的假資料要自己合成，不可把真實對話內容複製進 repo。
-- 無痕資料夾 `~/Projects/chat/incognito` 的對話不列入歷史，該資料夾也不出現在清單。
+- 測試使用合成的對話紀錄。
+- 無痕資料夾 `~/Projects/chat/incognito`、其子資料夾及其中的對話不會出現在清單或搜尋結果。
 
 ## 清單
 
@@ -66,11 +65,10 @@ sheepdg 是 herdr 的牧羊犬：一個在 herdr-core（`hc`）裡常駐的終�
 
 ## 測試
 
-- TDD：先寫會失敗的測試，再寫程式。一次一件事，Conventional Commits。
-- 單元測試涵蓋上面每一條規則。
+- 單元測試與整合測試涵蓋對話讀取、清單、設定、啟動及清理等行為。
 - 畫面測試：ratatui `TestBackend` 輸出純文字快照比對，預設為英文，另有繁體中文畫面快照。
 - 整合測試：暫存資料夾假造 `~/.claude`、`~/.codex`；假的 `hc` 放進 PATH 記錄被呼叫的指令。測試絕不碰真實的家目錄資料。
-- 截圖：每個畫面情境寫一個 VHS 腳本，以各語言的假資料錄製，PNG 分別存到 `docs/screenshots/en/` 和 `docs/screenshots/zh-TW/`。
+- 截圖以 VHS 腳本搭配合成資料錄製，PNG 分別存於 `docs/screenshots/en/` 和 `docs/screenshots/zh-TW/`。
 
 ## 文件
 
