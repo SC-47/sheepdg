@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
 };
@@ -96,7 +97,7 @@ fn read_session(
     let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
         return Ok(None);
     };
-    let mut folder = None;
+    let mut folder = None::<PathBuf>;
     let mut relocated = None;
     let mut native_title = None;
     let mut agent_title = None;
@@ -112,7 +113,9 @@ fn read_session(
             return;
         }
         has_rows = true;
-        if let Some(cwd) = text(&row["cwd"]) {
+        if let Some(cwd) = text(&row["cwd"])
+            .filter(|cwd| folder.as_ref().is_none_or(|path| path.as_os_str() != *cwd))
+        {
             folder = Some(PathBuf::from(cwd));
         }
         if let Some(at) = timestamp(&row["timestamp"]) {
@@ -161,7 +164,7 @@ fn read_session(
                 let content = content_text(&row["message"]["content"], &["text"]);
                 let content = match role {
                     Role::User => content.as_deref().and_then(user_text).map(str::to_owned),
-                    Role::Assistant => content,
+                    Role::Assistant => content.map(Cow::into_owned),
                 };
                 if let Some(text) = content {
                     if role == Role::User {

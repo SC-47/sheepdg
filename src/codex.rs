@@ -29,6 +29,7 @@ struct Thread {
     rollout_path: Option<PathBuf>,
 }
 
+#[derive(Default)]
 struct IndexEntry {
     title: Option<String>,
     updated_at_ms: Option<i64>,
@@ -75,9 +76,9 @@ pub(crate) fn read_codex_with_text(
 
     let mut rollouts = BTreeMap::<String, Rollout>::new();
     for path in files {
-        let rollout =
+        let mut rollout =
             read_rollout(&path, index_text).localized_context(|| read_path(path.display()))?;
-        if let Some(id) = rollout.id.clone() {
+        if let Some(id) = rollout.id.take() {
             if rollouts
                 .get(&id)
                 .is_none_or(|old| rollout.times.last > old.times.last)
@@ -93,18 +94,18 @@ pub(crate) fn read_codex_with_text(
     Ok(threads
         .into_iter()
         .filter_map(|(id, thread)| {
-            let entry = index.remove(&id);
+            let IndexEntry {
+                title: indexed_title,
+                updated_at_ms: indexed_updated_at_ms,
+            } = index.remove(&id).unwrap_or_default();
             let rollout = rollouts.remove(&id).unwrap_or_default();
             let folder = thread.folder.or(rollout.folder)?;
             let first_message = thread.first_message.or(rollout.user.first);
-            let agent_title = thread
-                .name
-                .or_else(|| entry.as_ref().and_then(|row| row.title.clone()))
-                .or_else(|| {
-                    thread
-                        .title
-                        .filter(|title| Some(title) != first_message.as_ref())
-                });
+            let agent_title = thread.name.or(indexed_title).or_else(|| {
+                thread
+                    .title
+                    .filter(|title| Some(title) != first_message.as_ref())
+            });
             let created_at_ms = thread
                 .created_at_ms
                 .or(rollout.times.first)
@@ -112,7 +113,7 @@ pub(crate) fn read_codex_with_text(
             let updated_at_ms = [
                 thread.updated_at_ms,
                 rollout.times.last,
-                entry.and_then(|row| row.updated_at_ms),
+                indexed_updated_at_ms,
             ]
             .into_iter()
             .flatten()
@@ -453,7 +454,8 @@ fn rollout_message(row: &Value, payload: &Value) -> Option<(Role, u8, String)> {
                 content_text(
                     &item["content"],
                     &["text", "Text", "input_text", "output_text"],
-                )?,
+                )?
+                .into_owned(),
             ))
         }
         ("event_msg", "user_message") => {
@@ -471,7 +473,7 @@ fn rollout_message(row: &Value, payload: &Value) -> Option<(Role, u8, String)> {
             Some((
                 role,
                 1,
-                content_text(&payload["content"], &["input_text", "output_text"])?,
+                content_text(&payload["content"], &["input_text", "output_text"])?.into_owned(),
             ))
         }
         _ => None,
