@@ -171,3 +171,16 @@ scripts/screenshots.sh
 ```
 
 腳本會編譯 sheepdg，並使用虛構對話、隔離的家目錄和假的 `hc` 執行 `docs/tapes/` 裡的錄製腳本。英文 PNG 存到 `docs/screenshots/en/`，繁體中文 PNG 存到 `docs/screenshots/zh-TW/`。
+
+## 致謝
+
+- [Herdr](https://herdr.dev) 與 [herdr-core](https://github.com/herdrdev/herdr-core) 提供 sheepdg 啟動並嵌入介面的終端機工作階段。
+- [Claude Code](https://github.com/anthropics/claude-code) 與 [OpenAI Codex CLI](https://github.com/openai/codex) 是 sheepdg 管理對話的兩個程式開發代理。
+- [Tailscale](https://github.com/tailscale/tailscale) 連接手機與電腦，讓使用者從遠端接續執行中的工作階段。
+- [Ratatui](https://github.com/ratatui/ratatui) 繪製終端機介面，[Crossterm](https://github.com/crossterm-rs/crossterm) 處理終端機輸入與控制。
+- sheepdg 透過 [rusqlite](https://github.com/rusqlite/rusqlite) 與 [SQLite](https://sqlite.org/) 讀取 Codex 的對話中繼資料。
+- [vt100](https://github.com/doy/vt100-rust) 追蹤即時終端機畫面，[vte](https://github.com/alacritty/vte) 解析終端機控制序列，供轉送輸入時使用。
+- [cargo-dist](https://github.com/axodotdev/cargo-dist) 建置發行壓縮檔與安裝程式。
+- [VHS](https://github.com/charmbracelet/vhs) 擷取文件使用的截圖。
+
+sheepdg 是獨立專案，與 Herdr、Anthropic 或 OpenAI 無隸屬關係。所有商標均屬各自的權利人所有。

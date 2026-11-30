@@ -171,3 +171,16 @@ scripts/screenshots.sh
 ```
 
 The script builds sheepdg and runs the tapes in `docs/tapes/` with invented conversations, an isolated home, and a fake `hc`. It writes the English PNGs to `docs/screenshots/en/` and the Traditional Chinese PNGs to `docs/screenshots/zh-TW/`.
+
+## Acknowledgements
+
+- [Herdr](https://herdr.dev) and [herdr-core](https://github.com/herdrdev/herdr-core) provide the terminal sessions that sheepdg launches and embeds.
+- [Claude Code](https://github.com/anthropics/claude-code) and [OpenAI Codex CLI](https://github.com/openai/codex) are the coding agents whose conversations sheepdg manages.
+- [Tailscale](https://github.com/tailscale/tailscale) connects the phone and computer for remote access to live sessions.
+- [Ratatui](https://github.com/ratatui/ratatui) renders the terminal interface, and [Crossterm](https://github.com/crossterm-rs/crossterm) handles terminal input and control.
+- [rusqlite](https://github.com/rusqlite/rusqlite) and [SQLite](https://sqlite.org/) let sheepdg read Codex thread metadata.
+- [vt100](https://github.com/doy/vt100-rust) tracks the live terminal screen, and [vte](https://github.com/alacritty/vte) parses terminal control sequences for input forwarding.
+- [cargo-dist](https://github.com/axodotdev/cargo-dist) builds release archives and installers.
+- [VHS](https://github.com/charmbracelet/vhs) captures the documentation screenshots.
+
+sheepdg is an independent project with no affiliation with Herdr, Anthropic, or OpenAI. All trademarks belong to their respective owners.
