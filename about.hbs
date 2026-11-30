@@ -1,0 +1,22 @@
+Third-party license notices for sheepdg
+Generated with cargo-about from Cargo.lock, including build, test, and
+platform-specific dependencies.
+
+Bundled SQLite is in the public domain: https://sqlite.org/copyright.html
+The windows-rs crates listed below carry Copyright (c) Microsoft Corporation.
+
+{{#each licenses}}
+{{#unless (eq used_by.0.crate.name "sheepdg")}}
+===============================================================================
+{{name}} ({{id}})
+
+Applies to these crates (with links to their source archives):
+{{#each used_by}}
+- {{crate.name}} {{crate.version}}
+  https://static.crates.io/crates/{{crate.name}}/{{crate.name}}-{{crate.version}}.crate
+{{/each}}
+
+{{{text}}}
+
+{{/unless}}
+{{/each}}

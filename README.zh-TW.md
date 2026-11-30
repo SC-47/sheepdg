@@ -151,7 +151,18 @@ codex_days = 30
 
 如果 sheepdg 還能找到對應的執行中終端機，自動清理會跳過該對話的永久刪除。
 
-## 重新產生截圖
+## 開發
+
+### 重新產生第三方授權聲明
+
+更新相依套件後，請在儲存庫根目錄執行以下指令。
+
+```sh
+cargo install cargo-about --version 0.9.3 --locked
+cargo about generate --locked --fail about.hbs --output-file THIRD-PARTY-LICENSES
+```
+
+### 重新產生截圖
 
 請安裝 VHS、ttyd、FFmpeg、VHS 支援的 Chromium 系瀏覽器、Python 3 和 Maple Mono NF CN 字型。在儲存庫根目錄執行：
 

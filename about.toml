@@ -1,0 +1,15 @@
+# Prefer MIT for dependencies that offer a choice.
+accepted = [
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "Apache-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+workarounds = ["chrono"]
+
+# Pulled in by dirs-sys. Keep this exception scoped to that crate.
+[option-ext]
+accepted = ["MPL-2.0"]

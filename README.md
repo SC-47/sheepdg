@@ -151,7 +151,18 @@ The timer runs `sheepdg cleanup` hourly. Use `sheepdg cleanup --dry-run` to list
 
 Cleanup skips permanent deletion while sheepdg still sees a matching live terminal.
 
-## Regenerate screenshots
+## Development
+
+### Regenerate third-party license notices
+
+Run these commands from the repository root after updating dependencies.
+
+```sh
+cargo install cargo-about --version 0.9.3 --locked
+cargo about generate --locked --fail about.hbs --output-file THIRD-PARTY-LICENSES
+```
+
+### Regenerate screenshots
 
 Install VHS, ttyd, FFmpeg, a Chromium-based browser supported by VHS, Python 3, and the Maple Mono NF CN font. From the repository root, run:
 
