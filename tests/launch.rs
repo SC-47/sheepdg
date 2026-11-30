@@ -179,6 +179,7 @@ printf '%s\n' "$*" >> "$HOME/codex.log"
         command.env("FIXTURE_PYTHON", python);
         command.env("TERM", "xterm-256color");
         command.env("TZ", "Asia/Taipei");
+        // Only fixture commands are on PATH. In particular, there is no rg.
         command.env(
             "PATH",
             std::env::join_paths([
@@ -481,17 +482,21 @@ fn desktop_open_resume_and_new() {
 }
 
 #[test]
-fn full_text_search_can_find_messages_older_than_the_preview() {
+fn full_text_search_without_rg_finds_messages_older_than_the_preview() {
     let fixture = Fixture::new();
     let mut tui = fixture.start();
     tui.send("/older-claude-needle\r");
     tui.expect_screen("No matching conversations");
     tui.send("f");
     tui.expect_screen("Claude Draft");
+    tui.send("j");
+    tui.expect_screen("Search match");
     tui.send("\x1b");
     tui.expect_screen("Live Chat");
-    tui.send("/older-codex-needle\r");
+    tui.send("\x12/^older-codex-needl[e]$\r");
     tui.expect_screen("Codex Notes");
+    tui.send("j");
+    tui.expect_screen("OLDER-CODEX-NEEDLE");
     tui.quit();
 }
 
