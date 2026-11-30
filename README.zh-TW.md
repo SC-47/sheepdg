@@ -22,26 +22,34 @@ sheepdg 會將每段對話都放在 herdr-core（`hc`）終端機中執行，讓
 
 ## 安裝
 
-請在儲存庫根目錄執行。兩種方式都會安裝到 `~/.local/bin/sheepdg`。將 `~/.local/bin` 加入 `PATH` 後，就能直接執行 `sheepdg`。
+1. 安裝 [herdr-core（`hc`）](https://github.com/herdrdev/herdr-core)。
+2. 依照作業系統執行對應指令來安裝 sheepdg。
+
+   **macOS 和 Linux**
+
+   ```sh
+   curl --proto '=https' --tlsv1.2 -LsSf https://github.com/SC-47/sheepdg/releases/latest/download/sheepdg-installer.sh | sh
+   ```
+
+   **Windows PowerShell**
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -c "irm https://github.com/SC-47/sheepdg/releases/latest/download/sheepdg-installer.ps1 | iex"
+   ```
+
+若要從原始碼編譯並安裝，請在儲存庫根目錄執行以下指令。
 
 ```sh
-cargo build --release --locked
-install -Dm755 target/release/sheepdg "$HOME/.local/bin/sheepdg"
-```
-
-也可以用 Cargo 一次完成編譯和安裝。
-
-```sh
-cargo install --path . --locked --root "$HOME/.local"
+cargo install --path . --locked
 ```
 
 ### Omarchy 快捷鍵
 
-在 `~/.config/hypr/bindings.lua` 設定以下快捷鍵。按 **Super+Shift+A** 會開啟 sheepdg，或聚焦到已開啟的終端機視窗。
+在 `~/.config/hypr/bindings.lua` 設定以下快捷鍵。按 **Super+Shift+A** 會開啟 sheepdg，或聚焦到已開啟的終端機視窗。如果安裝在其他位置，請調整執行檔路徑。
 
 ```lua
 o.rebind("SUPER + SHIFT + A", "sheepdg", {
-  tui = os.getenv("HOME") .. "/.local/bin/sheepdg",
+  tui = os.getenv("HOME") .. "/.cargo/bin/sheepdg",
   focus = true,
 })
 ```

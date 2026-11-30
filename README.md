@@ -22,26 +22,34 @@ sheepdg runs every conversation in a herdr-core (`hc`) terminal so you can pick 
 
 ## Install
 
-Run from the repository root. Either command sequence installs to `~/.local/bin/sheepdg`. Add `~/.local/bin` to your `PATH` to run `sheepdg` by name.
+1. Install [herdr-core (`hc`)](https://github.com/herdrdev/herdr-core).
+2. Install sheepdg with the command for your platform.
+
+   **macOS and Linux**
+
+   ```sh
+   curl --proto '=https' --tlsv1.2 -LsSf https://github.com/SC-47/sheepdg/releases/latest/download/sheepdg-installer.sh | sh
+   ```
+
+   **Windows PowerShell**
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -c "irm https://github.com/SC-47/sheepdg/releases/latest/download/sheepdg-installer.ps1 | iex"
+   ```
+
+To build and install from source, run this from the repository root.
 
 ```sh
-cargo build --release --locked
-install -Dm755 target/release/sheepdg "$HOME/.local/bin/sheepdg"
-```
-
-Or use Cargo to build and install in one step.
-
-```sh
-cargo install --path . --locked --root "$HOME/.local"
+cargo install --path . --locked
 ```
 
 ### Omarchy shortcut
 
-In `~/.config/hypr/bindings.lua`, use this binding to open sheepdg on **Super+Shift+A** or focus its existing terminal window.
+In `~/.config/hypr/bindings.lua`, use this binding to open sheepdg on **Super+Shift+A** or focus its existing terminal window. Adjust the binary path if you installed it elsewhere.
 
 ```lua
 o.rebind("SUPER + SHIFT + A", "sheepdg", {
-  tui = os.getenv("HOME") .. "/.local/bin/sheepdg",
+  tui = os.getenv("HOME") .. "/.cargo/bin/sheepdg",
   focus = true,
 })
 ```
