@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "A terminal interface for managing Claude Code and Codex conversations in Herdr"
 repository = "https://github.com/SC-47/sheepdg"
+license = "MIT"
 
 [dependencies]
 anyhow = "1"
