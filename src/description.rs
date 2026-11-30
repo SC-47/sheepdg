@@ -112,11 +112,10 @@ fn find(
         let excerpts = catalog.search(&matcher);
         for entry in &entries {
             let key = entry.conversation.key();
-            let hit = excerpts.get(&key).cloned().or_else(|| {
-                entry
-                    .title
-                    .and_then(|title| search::match_snippet(title, &matcher))
-            });
+            let hit = excerpts
+                .get(&key)
+                .cloned()
+                .or_else(|| entry.title.and_then(|title| matcher.match_snippet(title)));
             if let Some(hit) = hit {
                 let found = evidence.entry(key).or_default();
                 found.score += 1;

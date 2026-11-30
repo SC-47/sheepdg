@@ -185,11 +185,12 @@ fn pump(
         .take(MAX_FRAME as u64)
         .read_until(b'\n', &mut hello)?;
     result(&hello, 1)?;
+    let observe = attach["observe"] == true;
     write_frame(
         &mut out,
         0,
         DATA,
-        &serde_json::to_vec(&rpc(2, "terminal.attach", attach.clone()))?,
+        &serde_json::to_vec(&rpc(2, "terminal.attach", attach))?,
     )?;
     let (channel, kind, bytes) = read_frame(&mut input)?;
     ensure!(
@@ -203,7 +204,7 @@ fn pump(
             .localized_context(|| text::MISSING_STREAM_ID)?,
     )?;
     ensure!(stream != 0, text::INVALID_STREAM_ID.diagnostic());
-    if attach["observe"] == true {
+    if observe {
         ensure!(
             reply["resize_notifications"] == true,
             text::UNSUPPORTED_RESIZE.diagnostic()

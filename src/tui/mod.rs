@@ -7,6 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 use ratatui::{layout::Rect, widgets::ListState, Frame};
 
 use crate::i18n::{text, Language};
+use crate::search::Matcher;
 use crate::{Agent, Catalog, ListedConversation, SessionKey};
 use description::Description;
 
@@ -114,11 +115,24 @@ impl Row<'_> {
     }
 }
 
-#[derive(Eq, PartialEq)]
 enum RowId {
     Folder(PathBuf),
     Conversation(SessionKey),
     More(PathBuf),
+}
+
+impl RowId {
+    fn matches(&self, row: &Row<'_>) -> bool {
+        match (self, row) {
+            (Self::Folder(a), Row::Folder(b)) | (Self::More(a), Row::More { folder: b, .. }) => {
+                a == b
+            }
+            (Self::Conversation(key), Row::Conversation { entry }) => {
+                key.agent == entry.conversation.agent && key.id == entry.conversation.id
+            }
+            _ => false,
+        }
+    }
 }
 
 enum Menu {
@@ -206,7 +220,7 @@ pub struct App {
     full_text: bool,
     matches: BTreeMap<SessionKey, String>,
     regex: bool,
-    matcher: Option<regex::Regex>,
+    matcher: Option<Matcher>,
     description: Option<Description>,
     menu: Option<Menu>,
     selected: usize,
@@ -267,8 +281,9 @@ impl App {
                 .collect();
         }
         let mut rows = Vec::new();
+        let query_empty = self.query.trim().is_empty();
         let groups = self.catalog.groups_matching(|folder, entry| {
-            self.query.trim().is_empty()
+            query_empty
                 || self.matcher.as_ref().is_some_and(|matcher| {
                     matcher.is_match(&folder.to_string_lossy())
                         || entry.is_some_and(|row| {
@@ -307,16 +322,12 @@ impl App {
         rows
     }
 
-    fn contains_text(&self, row: &ListedConversation<'_>, matcher: &regex::Regex) -> bool {
+    fn contains_text(&self, row: &ListedConversation<'_>, matcher: &Matcher) -> bool {
         self.matches.contains_key(&row.conversation.key())
-            || self.message_snippet(row, matcher).is_some()
+            || Self::message_lines(row).any(|line| matcher.is_match(line))
     }
 
-    fn message_snippet(
-        &self,
-        row: &ListedConversation<'_>,
-        matcher: &regex::Regex,
-    ) -> Option<String> {
+    fn message_lines<'a>(row: &ListedConversation<'a>) -> impl Iterator<Item = &'a str> {
         row.conversation
             .first_message
             .iter()
@@ -328,7 +339,6 @@ impl App {
                     .map(|message| message.text.as_str()),
             )
             .flat_map(str::lines)
-            .find_map(|line| crate::search::match_snippet(line, matcher))
     }
 
     fn matched_snippet(&self, row: &ListedConversation<'_>) -> Option<String> {
@@ -339,7 +349,7 @@ impl App {
         self.matches
             .get(&row.conversation.key())
             .cloned()
-            .or_else(|| self.message_snippet(row, matcher))
+            .or_else(|| Self::message_lines(row).find_map(|line| matcher.match_snippet(line)))
     }
 
     fn update_matches(&mut self) {
@@ -370,15 +380,18 @@ impl App {
     fn preserve_selection(&mut self, update: impl FnOnce(&mut Self)) {
         let previous = self.selected().map(|row| row.id());
         update(self);
-        self.update_matches();
-        let position = self
-            .rows()
-            .iter()
-            .position(|row| Some(row.id()) == previous);
+        let position = previous.and_then(|id| self.rows().iter().position(|row| id.matches(row)));
         self.selected = position.unwrap_or(0);
         if position.is_none() {
             self.preview_back = 0;
         }
+    }
+
+    fn update_search(&mut self, update: impl FnOnce(&mut Self)) {
+        self.preserve_selection(|app| {
+            update(app);
+            app.update_matches();
+        });
     }
 
     pub fn replace_catalog(&mut self, mut catalog: Catalog) {
@@ -388,7 +401,7 @@ impl App {
         if self.catalog.interactive_only() != catalog.interactive_only() {
             catalog.toggle_interactive_only();
         }
-        self.preserve_selection(|app| app.catalog = catalog);
+        self.update_search(|app| app.catalog = catalog);
         self.view_selected = self.view_selected.min(self.view_len().saturating_sub(1));
     }
 
@@ -397,7 +410,7 @@ impl App {
     }
 
     pub fn disable_full_text(&mut self) {
-        self.preserve_selection(|app| app.full_text = false);
+        self.update_search(|app| app.full_text = false);
     }
 
     pub fn conversation(&self, key: &SessionKey) -> Option<ListedConversation<'_>> {
@@ -456,7 +469,7 @@ impl App {
             && event.code == KeyCode::Char('r')
             && event.modifiers == KeyModifiers::CONTROL
         {
-            self.preserve_selection(|app| app.regex = !app.regex);
+            self.update_search(|app| app.regex = !app.regex);
             return None;
         }
         if event
@@ -543,14 +556,14 @@ impl App {
             }
             KeyCode::Esc => {
                 if !self.dismiss_description() {
-                    self.preserve_selection(|app| app.query.clear());
+                    self.update_search(|app| app.query.clear());
                 }
             }
             KeyCode::Char('a') => {
                 self.preserve_selection(|app| app.catalog.toggle_interactive_only())
             }
             KeyCode::Char('f') => {
-                self.preserve_selection(|app| app.full_text = !app.full_text);
+                self.update_search(|app| app.full_text = !app.full_text);
                 if self.full_text && !self.catalog.indexed() {
                     return Some(Action::Index);
                 }
@@ -656,14 +669,14 @@ impl App {
     fn search_key(&mut self, key: KeyCode) {
         match key {
             KeyCode::Enter => self.editing = false,
-            KeyCode::Esc => self.preserve_selection(|app| {
+            KeyCode::Esc => self.update_search(|app| {
                 app.editing = false;
                 app.query.clear();
             }),
-            KeyCode::Backspace => self.preserve_selection(|app| {
+            KeyCode::Backspace => self.update_search(|app| {
                 app.query.pop();
             }),
-            KeyCode::Char(letter) => self.preserve_selection(|app| app.query.push(letter)),
+            KeyCode::Char(letter) => self.update_search(|app| app.query.push(letter)),
             _ => {}
         }
     }
@@ -680,9 +693,7 @@ impl App {
         } else if let Some(Menu::Input(_, input)) = &mut self.menu {
             input.insert(text);
         } else if self.editing {
-            self.preserve_selection(|app| {
-                app.query.extend(text.chars().filter(|c| !c.is_control()))
-            });
+            self.update_search(|app| app.query.extend(text.chars().filter(|c| !c.is_control())));
         }
     }
 

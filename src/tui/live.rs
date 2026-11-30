@@ -44,13 +44,13 @@ impl App {
         let Row::Conversation { entry } = self.selected()? else {
             return None;
         };
+        let terminal = entry.terminal?;
         if self.focus == Focus::List
             && (self.description_reason(&entry.conversation.key()).is_some()
                 || self.matched_snippet(&entry).is_some())
         {
             return None;
         }
-        let terminal = entry.terminal?;
         Some(OpenedTerminal {
             address: terminal.address.clone(),
             name: terminal

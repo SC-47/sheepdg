@@ -8,36 +8,64 @@ pub(crate) struct Index {
     documents: BTreeMap<SessionKey, String>,
 }
 
+pub(crate) struct Matcher {
+    regex: Regex,
+    line_literal: bool,
+}
+
+impl Matcher {
+    pub(crate) fn is_match(&self, text: &str) -> bool {
+        self.regex.is_match(text)
+    }
+
+    pub(crate) fn match_snippet(&self, line: &str) -> Option<String> {
+        let hit = self.regex.find(line)?;
+        Some(snippet(line, line[..hit.start()].chars().count()))
+    }
+
+    fn document_snippet(&self, content: &str) -> Option<String> {
+        if !self.line_literal {
+            return content.lines().find_map(|line| self.match_snippet(line));
+        }
+
+        if let Some(hit) = self.match_snippet(content.lines().next()?) {
+            return Some(hit);
+        }
+        // A literal without line breaks can only match within one line.
+        // Scan the document at once to avoid running the regex on each line.
+        let hit = self.regex.find(content)?.start();
+        let start = content[..hit].rfind('\n').map_or(0, |newline| newline + 1);
+        let line = content[start..].lines().next()?;
+        Some(snippet(line, content[start..hit].chars().count()))
+    }
+}
+
 impl Index {
     pub(crate) fn new(documents: BTreeMap<SessionKey, String>) -> Self {
         Self { documents }
     }
 
-    pub(crate) fn find(&self, matcher: &Regex) -> BTreeMap<SessionKey, String> {
+    pub(crate) fn find(&self, matcher: &Matcher) -> BTreeMap<SessionKey, String> {
         self.documents
             .iter()
             .filter_map(|(key, content)| {
-                let hit = content
-                    .lines()
-                    .find_map(|line| match_snippet(line, matcher))?;
+                let hit = matcher.document_snippet(content)?;
                 Some((key.clone(), hit))
             })
             .collect()
     }
 }
 
-pub(crate) fn matcher(query: &str, regex: bool) -> Result<Regex, regex::Error> {
+pub(crate) fn matcher(query: &str, regex: bool) -> Result<Matcher, regex::Error> {
     let pattern = if regex {
         query.to_owned()
     } else {
         regex::escape(query)
     };
-    RegexBuilder::new(&pattern).case_insensitive(true).build()
-}
-
-pub(crate) fn match_snippet(line: &str, matcher: &Regex) -> Option<String> {
-    let hit = matcher.find(line)?;
-    Some(snippet(line, line[..hit.start()].chars().count()))
+    Ok(Matcher {
+        regex: RegexBuilder::new(&pattern).case_insensitive(true).build()?,
+        line_literal: !regex && !query.is_empty() && !query.contains(['\r', '\n']),
+    })
 }
 
 fn snippet(line: &str, offset: usize) -> String {
@@ -100,5 +128,33 @@ mod tests {
         assert!(index
             .find(&matcher("first line\nÉCHEC", false).unwrap())
             .is_empty());
+    }
+
+    #[test]
+    fn search_preserves_line_boundaries_and_unicode_context() {
+        let key = SessionKey {
+            agent: Agent::Claude,
+            id: "fixture".into(),
+        };
+        let line = format!("{}ÉCHEC\tsuite", "界".repeat(40));
+        let index = Index::new(BTreeMap::from([(
+            key.clone(),
+            format!("other\r\n{line}\r\néchec again\nlast\r"),
+        )]));
+        for (query, regex, expected) in [
+            (
+                "échec",
+                false,
+                Some(format!("…{}ÉCHEC suite", "界".repeat(36))),
+            ),
+            ("^échec", true, Some("échec again".into())),
+            ("suite\r", false, None),
+            ("last\r", false, Some("last ".into())),
+            ("\r\néchec", false, None),
+            ("^$", true, None),
+        ] {
+            let hits = index.find(&matcher(query, regex).unwrap());
+            assert_eq!(hits.get(&key), expected.as_ref(), "{query:?}");
+        }
     }
 }

@@ -64,7 +64,10 @@ impl App {
     }
 
     pub fn panes(&self, area: Rect) -> (Rect, Rect) {
-        let body = self.regions(area)[1];
+        self.split_panes(self.regions(area)[1])
+    }
+
+    fn split_panes(&self, body: Rect) -> (Rect, Rect) {
         let width = ((u32::from(body.width) * u32::from(self.list_percent) + 50) / 100) as u16;
         (
             Rect::new(body.x, body.y, width, body.height),
@@ -84,8 +87,8 @@ impl App {
 
     pub(super) fn render(&mut self, frame: &mut Frame<'_>, list_state: &mut ListState) {
         let area = frame.area();
-        let [header, _, footer] = self.regions(area);
-        let (list, preview) = self.panes(area);
+        let [header, body, footer] = self.regions(area);
+        let (list, preview) = self.split_panes(body);
         let scope = if self.catalog.interactive_only() {
             text::INTERACTIVE.get(self.language)
         } else {
