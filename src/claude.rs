@@ -7,7 +7,10 @@ use anyhow::Result;
 
 use crate::{
     i18n::{text::read_path, LocalizedContext},
-    source::{add_search_text, content_text, entries, jsonl, push_recent, text, timestamp, Times},
+    source::{
+        add_search_text, content_text, entries, jsonl, push_recent, render_value, text, timestamp,
+        Times,
+    },
     Agent, Conversation, Message, Role,
 };
 
@@ -136,6 +139,25 @@ fn read_session(
                 } else {
                     Role::Assistant
                 };
+                if index_text {
+                    if let Some(blocks) = row["message"]["content"].as_array() {
+                        for block in blocks {
+                            let extra = match block["type"].as_str().unwrap_or_default() {
+                                "thinking" => render_value(&block["thinking"]),
+                                kind if kind.ends_with("tool_use") => format!(
+                                    "{} {}",
+                                    render_value(&block["name"]),
+                                    render_value(&block["input"])
+                                ),
+                                kind if kind.ends_with("tool_result") => {
+                                    render_value(&block["content"])
+                                }
+                                _ => continue,
+                            };
+                            add_search_text(&mut search_text, &extra);
+                        }
+                    }
+                }
                 let content = content_text(&row["message"]["content"], &["text"]);
                 let content = match role {
                     Role::User => content.as_deref().and_then(user_text).map(str::to_owned),

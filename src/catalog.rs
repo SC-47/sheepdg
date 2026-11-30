@@ -19,7 +19,7 @@ pub struct Catalog {
     state: State,
     conversations: Vec<Conversation>,
     live: BTreeMap<SessionKey, HcTerminal>,
-    search_text: Option<BTreeMap<SessionKey, String>>,
+    search_text: Option<crate::search::Index>,
 }
 
 #[derive(Clone)]
@@ -82,6 +82,14 @@ impl Catalog {
     }
 
     pub fn load_with_text(paths: &Paths, hc: &impl Herdr, index_text: bool) -> Result<Self> {
+        let mut catalog = Self::load_history(paths, index_text)?;
+        let mut terminals = hc.live_terminals()?;
+        crate::codex::link_live_threads(&paths.codex_home, hc, &mut terminals)?;
+        catalog.live = Self::live_by_key(terminals);
+        Ok(catalog)
+    }
+
+    pub(crate) fn load_history(paths: &Paths, index_text: bool) -> Result<Self> {
         let config = Config::load(paths)?;
         let state = Store::new(paths).load()?;
         let mut rows = read_claude_with_text(&paths.claude_home, index_text)?;
@@ -92,17 +100,19 @@ impl Catalog {
             .into_iter()
             .map(|(conversation, text)| {
                 if let Some(index) = &mut search_text {
-                    if !conversation.folder.starts_with(&incognito) {
-                        index.insert(conversation.key(), text);
+                    let key = conversation.key();
+                    if !conversation.folder.starts_with(&incognito)
+                        && !state.hidden_folders.contains(&conversation.folder)
+                        && state.deleted_at(&key).is_none()
+                    {
+                        index.insert(key, text);
                     }
                 }
                 conversation
             })
             .collect();
-        let mut terminals = hc.live_terminals()?;
-        crate::codex::link_live_threads(&paths.codex_home, hc, &mut terminals)?;
-        let mut catalog = Self::new(paths, config, state, conversations, terminals);
-        catalog.search_text = search_text;
+        let mut catalog = Self::new(paths, config, state, conversations, Vec::new());
+        catalog.search_text = search_text.map(crate::search::Index::new);
         Ok(catalog)
     }
 
@@ -110,11 +120,10 @@ impl Catalog {
         self.search_text.is_some()
     }
 
-    pub(crate) fn contains_text(&self, conversation: &Conversation, query: &str) -> bool {
+    pub(crate) fn search(&self, matcher: &regex::Regex) -> BTreeMap<SessionKey, String> {
         self.search_text
             .as_ref()
-            .and_then(|text| text.get(&conversation.key()))
-            .is_some_and(|text| text.contains(query))
+            .map_or_else(BTreeMap::new, |index| index.find(matcher))
     }
 
     pub fn new(
@@ -124,6 +133,17 @@ impl Catalog {
         conversations: Vec<Conversation>,
         terminals: Vec<HcTerminal>,
     ) -> Self {
+        Self {
+            incognito: paths.incognito_folder(),
+            interactive_only: config.interactive_only,
+            state,
+            conversations,
+            live: Self::live_by_key(terminals),
+            search_text: None,
+        }
+    }
+
+    fn live_by_key(terminals: Vec<HcTerminal>) -> BTreeMap<SessionKey, HcTerminal> {
         let mut live = BTreeMap::<SessionKey, HcTerminal>::new();
         for terminal in terminals {
             if let Some(key) = terminal.session_key() {
@@ -135,14 +155,34 @@ impl Catalog {
                 }
             }
         }
-        Self {
-            incognito: paths.incognito_folder(),
-            interactive_only: config.interactive_only,
-            state,
-            conversations,
-            live,
-            search_text: None,
+        live
+    }
+
+    fn visible_folder(&self, folder: &Path) -> bool {
+        !folder.starts_with(&self.incognito) && !self.state.hidden_folders.contains(folder)
+    }
+
+    fn listed<'a>(&'a self, conversation: &'a Conversation) -> Option<ListedConversation<'a>> {
+        let key = conversation.key();
+        if !self.visible_folder(&conversation.folder) || self.state.deleted_at(&key).is_some() {
+            return None;
         }
+        Some(ListedConversation {
+            conversation,
+            title: conversation.title(self.state.rename_for(&key)),
+            terminal: self.live.get(&key),
+        })
+    }
+
+    pub(crate) fn history(&self) -> impl Iterator<Item = ListedConversation<'_>> {
+        self.conversations.iter().filter_map(|row| self.listed(row))
+    }
+
+    pub(crate) fn conversation(&self, key: &SessionKey) -> Option<ListedConversation<'_>> {
+        self.conversations
+            .iter()
+            .find(|row| row.agent == key.agent && row.id == key.id)
+            .and_then(|row| self.listed(row))
     }
 
     pub(crate) fn list_width_percent(&self) -> u16 {
@@ -209,35 +249,22 @@ impl Catalog {
         include: impl Fn(&Path, Option<&ListedConversation<'_>>) -> bool,
     ) -> Vec<FolderGroup<'_>> {
         let mut groups = BTreeMap::<&Path, Vec<ListedConversation<'_>>>::new();
-        let visible = |folder: &Path| {
-            !folder.starts_with(&self.incognito) && !self.state.hidden_folders.contains(folder)
-        };
         for folder in self
             .state
             .pinned_folders
             .iter()
             .chain(&self.state.recent_folders)
         {
-            if visible(folder) && include(folder, None) {
+            if self.visible_folder(folder) && include(folder, None) {
                 groups.entry(folder).or_default();
             }
         }
-        for conversation in &self.conversations {
-            if (self.interactive_only && !conversation.interactive)
-                || !visible(&conversation.folder)
+        for entry in self.history() {
+            let conversation = entry.conversation;
+            if (!self.interactive_only || conversation.interactive)
+                && include(&conversation.folder, Some(&entry))
             {
-                continue;
-            }
-            let key = conversation.key();
-            if self.state.deleted_at(&key).is_none() {
-                let entry = ListedConversation {
-                    conversation,
-                    title: conversation.title(self.state.rename_for(&key)),
-                    terminal: self.live.get(&key),
-                };
-                if include(&conversation.folder, Some(&entry)) {
-                    groups.entry(&conversation.folder).or_default().push(entry);
-                }
+                groups.entry(&conversation.folder).or_default().push(entry);
             }
         }
 

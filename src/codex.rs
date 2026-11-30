@@ -10,8 +10,8 @@ use serde_json::Value;
 use crate::{
     i18n::{text::read_path, LocalizedContext},
     source::{
-        add_search_text, content_text, entries, jsonl, push_recent, text, timestamp, Times,
-        PREVIEW_LIMIT,
+        add_search_text, content_text, entries, jsonl, push_recent, render_value, text, timestamp,
+        Times, PREVIEW_LIMIT,
     },
     Agent, Conversation, HcTerminal, Herdr, Message, Role, SessionKey,
 };
@@ -135,6 +135,7 @@ pub(crate) fn read_codex_with_text(
             let start = preview.len().saturating_sub(PREVIEW_LIMIT);
             let mut search_text = rollout.user.search_text;
             search_text.push_str(&rollout.assistant.search_text);
+            search_text.push_str(&rollout.tool_and_reasoning);
             Some((
                 Conversation {
                     agent: Agent::Codex,
@@ -326,6 +327,7 @@ struct Rollout {
     times: Times,
     user: RoleMessages,
     assistant: RoleMessages,
+    tool_and_reasoning: String,
 }
 
 #[derive(Default)]
@@ -391,6 +393,9 @@ fn read_rollout(path: &Path, index_text: bool) -> Result<Rollout> {
                 rollout.times.record(at);
             }
         }
+        if index_text {
+            index_tool_and_reasoning(&row, payload, &mut rollout.tool_and_reasoning);
+        }
         if let Some((role, priority, text)) = rollout_message(&row, payload) {
             let messages = match role {
                 Role::User => &mut rollout.user,
@@ -400,6 +405,35 @@ fn read_rollout(path: &Path, index_text: bool) -> Result<Rollout> {
         }
     })?;
     Ok(rollout)
+}
+
+fn index_tool_and_reasoning(row: &Value, payload: &Value, search: &mut String) {
+    let fields: &[&str] = match (row["type"].as_str(), payload["type"].as_str()) {
+        (
+            Some("response_item"),
+            Some("function_call" | "custom_tool_call" | "local_shell_call" | "web_search_call"),
+        ) => &["name", "arguments", "input", "action"],
+        (Some("response_item"), Some("function_call_output" | "custom_tool_call_output")) => {
+            &["output"]
+        }
+        (Some("response_item"), Some("reasoning")) => &["summary", "content"],
+        (Some("event_msg"), Some("agent_reasoning" | "agent_reasoning_raw_content")) => &["text"],
+        (Some("event_msg"), Some("exec_command_end" | "mcp_tool_call_end")) => {
+            &["command", "aggregated_output", "stdout", "stderr", "result"]
+        }
+        _ => return,
+    };
+    for field in fields {
+        let value = &payload[field];
+        let decoded = if *field == "arguments" {
+            value
+                .as_str()
+                .and_then(|raw| serde_json::from_str(raw).ok())
+        } else {
+            None
+        };
+        add_search_text(search, &render_value(decoded.as_ref().unwrap_or(value)));
+    }
 }
 
 fn rollout_message(row: &Value, payload: &Value) -> Option<(Role, u8, String)> {

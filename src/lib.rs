@@ -2,7 +2,9 @@
 
 mod claude;
 mod codex;
+mod description;
 mod model;
+mod search;
 mod source;
 
 pub use claude::read_claude;

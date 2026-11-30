@@ -434,3 +434,121 @@ impl sheepdg::stream::TerminalStream for Observer {
         }))
     }
 }
+
+#[test]
+fn full_text_groups_tool_and_thinking_matches_and_previews_the_hit() {
+    use sheepdg::{Herdr, OpenedTerminal, StartTerminal};
+    use std::fs;
+
+    struct NoHerdr;
+    impl Herdr for NoHerdr {
+        fn live_terminals(&self) -> anyhow::Result<Vec<HcTerminal>> {
+            Ok(vec![])
+        }
+        fn start(&self, _: StartTerminal<'_>) -> anyhow::Result<OpenedTerminal> {
+            unreachable!()
+        }
+    }
+
+    let home = tempfile::tempdir_in(".").unwrap();
+    let home = home.path().canonicalize().unwrap();
+    let paths = Paths::new(home.clone(), &home, &home);
+    let project = paths.claude_home.join("projects/fixture");
+    let sessions = paths.codex_home.join("sessions");
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(&sessions).unwrap();
+    fs::write(project.join("claude.jsonl"), r#"
+{"type":"user","entrypoint":"cli","cwd":"/fixture","message":{"content":"Investigate the database"}}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"Consider POOL Timeout behavior"},{"type":"tool_use","name":"Bash","input":{"command":"echo pool timeout"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":"Saw an exact pool timeout"}]}]}}
+"#).unwrap();
+    fs::write(sessions.join("rollout.jsonl"), r#"
+{"type":"session_meta","payload":{"id":"codex","cwd":"/fixture","source":"cli"}}
+{"type":"event_msg","payload":{"type":"user_message","message":"Investigate requests"}}
+{"type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"Reasoning on pool timeout"}]}}
+{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"detect pool timeout\"}"}}
+{"type":"response_item","payload":{"type":"function_call_output","output":"confirmed pool timeout in Codex"}}
+"#).unwrap();
+    let mut app = App::new(
+        Catalog::load_with_text(&paths, &NoHerdr, true).unwrap(),
+        home,
+    );
+    press(&mut app, [KeyCode::Char('f'), KeyCode::Char('/')]);
+    app.paste("pool time");
+    press(&mut app, [KeyCode::Enter, KeyCode::Down]);
+    assert_eq!(app.rows().len(), 3);
+    insta::assert_snapshot!("full_text_hit", screen(&mut app, 100, 16));
+    press(&mut app, [KeyCode::Down]);
+    assert!(screen(&mut app, 100, 16).contains("Reasoning on pool timeout"));
+    for (query, expected) in [
+        ("saw an exact", "Saw an exact pool timeout"),
+        ("echo pool", "echo pool timeout"),
+        ("confirmed pool", "confirmed pool timeout"),
+        ("detect pool", "detect pool timeout"),
+    ] {
+        press(&mut app, [KeyCode::Esc, KeyCode::Char('/')]);
+        app.paste(query);
+        press(&mut app, [KeyCode::Enter]);
+        assert_eq!(app.rows().len(), 2, "{query}");
+        if matches!(app.selected(), Some(Row::Folder(_))) {
+            press(&mut app, [KeyCode::Down]);
+        }
+        assert!(screen(&mut app, 100, 16).contains(expected), "{query}");
+    }
+    press(&mut app, [KeyCode::Esc, KeyCode::Char('/')]);
+    app.paste("timeout pool");
+    assert!(app.rows().is_empty());
+}
+
+#[test]
+fn regex_toggle_matches_text_and_reports_invalid_patterns() {
+    use crossterm::event::{KeyEvent, KeyModifiers};
+
+    let mut app = app(2, false, false);
+    let ctrl_r = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
+    press(&mut app, [KeyCode::Char('/')]);
+    app.paste("^chat [12]$");
+    assert!(app.rows().is_empty());
+    assert_eq!(app.key_event(ctrl_r), None);
+    assert_eq!(app.rows().len(), 3);
+    insta::assert_snapshot!("regex_search", screen(&mut app, 100, 16));
+
+    press(&mut app, [KeyCode::Esc, KeyCode::Char('/')]);
+    app.paste("[");
+    assert!(screen(&mut app, 100, 16).contains("Invalid regular expression"));
+    assert!(app.rows().is_empty());
+    assert_eq!(app.key_event(ctrl_r), None);
+    assert!(!screen(&mut app, 100, 16).contains("Invalid regular expression"));
+
+    press(&mut app, [KeyCode::Esc]);
+    assert_eq!(app.key(KeyCode::Char('f')), Some(Action::Index));
+    press(&mut app, [KeyCode::Char('/')]);
+    app.paste(r"draft\s+is.*ready\.");
+    assert_eq!(app.key_event(ctrl_r), None);
+    press(&mut app, [KeyCode::Enter, KeyCode::Down]);
+    assert_eq!(app.rows().len(), 3);
+    assert!(screen(&mut app, 100, 16).contains("The draft is ready."));
+}
+
+#[test]
+fn traditional_chinese_description_prompt() {
+    use crossterm::event::{KeyEvent, KeyModifiers};
+
+    let mut app = app_with_state(
+        1,
+        false,
+        false,
+        State::default(),
+        Language::TraditionalChinese,
+    );
+    assert_eq!(
+        app.key_event(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL)),
+        None
+    );
+    app.paste("哪次整理了草稿");
+    insta::assert_snapshot!("traditional_chinese_description", screen(&mut app, 80, 16));
+    assert_eq!(
+        app.key(KeyCode::Enter),
+        Some(Action::Describe("哪次整理了草稿".into()))
+    );
+}

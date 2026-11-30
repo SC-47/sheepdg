@@ -84,7 +84,9 @@ sheepdg shows two panes. The conversation list is on the left. The right pane pr
 | `p` | Open the selected conversation's full-width preview. |
 | `[` and `]` | Scroll the preview up and down. The full-width preview also accepts ↑/↓ and `k`/`j`. |
 | `/` | Search titles and folder paths. Type or paste a query. Backspace removes its last character. Enter keeps the filter and returns to navigation. Esc clears it. |
-| `f` | Toggle full-text search from the main list. It also searches conversation messages. |
+| `f` | Toggle full-text search from the main list. It also searches user and assistant messages, tool calls and results, and thinking blocks for an exact phrase, ignoring case. The preview shows a matching excerpt. |
+| Ctrl+R | Toggle case-insensitive regular expressions for the current search scope. |
+| Ctrl+G | Search by describing a conversation. Enter starts the search. Esc cancels it or returns to the list. |
 | `a` | Toggle between interactive conversations and all conversations. |
 | `r` | Reload the list, including in Trash and Hidden Folders. |
 | `m` | Open Manage. |
@@ -94,6 +96,8 @@ sheepdg shows two panes. The conversation list is on the left. The right pane pr
 | `q` | Quit outside text entry. |
 
 In Rename and Add Folder, type or paste text. Use ←/→ or Home/End to move the cursor, and Backspace/Delete to edit. Enter saves and Esc cancels. An empty rename restores the original title.
+
+Full-text and regex matching run locally without requiring ripgrep. Description search uses `claude -p` to suggest several phrases, searches Claude Code and Codex history locally, and sends the shortlisted titles and excerpts to Claude for ranking. It shows up to five conversations, with a reason in each preview. Hidden folders, Trash, and incognito are excluded.
 
 ### Numbered menus
 
@@ -158,7 +162,7 @@ Cleanup skips permanent deletion while sheepdg still sees a matching live termin
 Run these commands from the repository root after updating dependencies.
 
 ```sh
-cargo install cargo-about --version 0.9.3 --locked
+cargo install cargo-about --version 0.9.3 --locked --features cli
 cargo about generate --locked --fail about.hbs --output-file THIRD-PARTY-LICENSES
 ```
 

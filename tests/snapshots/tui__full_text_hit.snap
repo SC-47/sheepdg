@@ -1,0 +1,20 @@
+---
+source: tests/tui.rs
+expression: "screen(&mut app, 100, 16)"
+---
+sheepdg  ·  Interactive only
+Search (Full text) › pool time
+┌ Folders and conversations ─────────────┐┌ Preview ───────────────────────────────────────────────┐
+│  /fixture                              ││Search match                                            │
+│›   [Claude] Investigate the database   ││Consider POOL Timeout behavior                          │
+│    [Codex] Investigate requests        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+└────────────────────────────────────────┘└────────────────────────────────────────────────────────┘
+↑↓ Move  Enter Open  Space Menu  n New  / Search  f Scope  a Filter  r Refresh
+F12 Back to list  < > Resize  p Preview  m Manage  q Quit

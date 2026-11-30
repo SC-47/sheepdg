@@ -96,16 +96,33 @@ impl App {
         } else {
             text::TITLE_FOLDER.get(self.language)
         };
-        let query = if self.editing || !self.query.is_empty() {
+        let mut query = if self.editing || !self.query.is_empty() {
             text::search(search, &self.query, if self.editing { "▏" } else { "" })
                 .get(self.language)
         } else {
             text::search_scope(search).get(self.language)
         };
+        if self.regex || self.editing {
+            query.push_str(if self.regex {
+                text::REGEX_ON.get(self.language)
+            } else {
+                text::REGEX_OFF.get(self.language)
+            });
+        }
+        let mut heading = format!("sheepdg  ·  {scope}");
+        if self.regex && !self.query.trim().is_empty() && self.matcher.is_none() {
+            heading.push_str("  ·  ");
+            heading.push_str(text::INVALID_REGEX.get(self.language));
+        }
+        let description_active =
+            self.description.is_some() && matches!(self.view, View::Conversations);
+        if let Some(line) = self.description_line().filter(|_| description_active) {
+            query = line;
+        }
         frame.render_widget(
             Paragraph::new(vec![
-                Line::from(format!("sheepdg  ·  {scope}")).bold(),
-                Line::from(query).style(if self.editing {
+                Line::from(heading).bold(),
+                Line::from(query).style(if self.editing || description_active {
                     Style::new().fg(Color::Yellow)
                 } else {
                     Style::default()
@@ -127,7 +144,9 @@ impl App {
                 list_state,
                 text::CONVERSATIONS.get(self.language),
                 items,
-                if self.query.trim().is_empty() {
+                if matches!(self.description, Some(super::Description::Results { .. })) {
+                    text::NO_MATCHES.get(self.language)
+                } else if self.query.trim().is_empty() {
                     text::NO_CONVERSATIONS.get(self.language)
                 } else {
                     text::NO_MATCHES.get(self.language)
@@ -148,6 +167,10 @@ impl App {
             text::TERMINAL_HINT.get(self.language)
         } else if self.focus == Focus::Preview {
             text::PREVIEW_HINT.get(self.language)
+        } else if matches!(self.description, Some(super::Description::Input(_))) {
+            text::DESCRIPTION_INPUT_HINT.get(self.language)
+        } else if self.description_working() && self.menu.is_none() {
+            text::DESCRIPTION_WORKING_HINT.get(self.language)
         } else if self.editing {
             text::SEARCH_HINT.get(self.language)
         } else if matches!(self.menu, Some(Menu::Input(..))) {
@@ -256,8 +279,26 @@ impl App {
     }
 
     fn render_preview(&self, frame: &mut Frame<'_>, preview: Rect, row: Option<&Row<'_>>) -> usize {
-        let text = match row {
-            Some(Row::Conversation { entry }) if !entry.conversation.preview.is_empty() => {
+        let reason = match row {
+            Some(Row::Conversation { entry }) => self.description_reason(&entry.conversation.key()),
+            _ => None,
+        };
+        let hit = match row {
+            Some(Row::Conversation { entry }) => self.matched_snippet(entry),
+            _ => None,
+        };
+        let text = match (reason, hit, row) {
+            (Some(reason), _, _) => vec![
+                Line::from(text::DESCRIPTION_REASON.get(self.language)).bold(),
+                Line::from(reason),
+            ],
+            (None, Some(hit), _) => vec![
+                Line::from(text::SEARCH_MATCH.get(self.language)).bold(),
+                Line::from(hit),
+            ],
+            (None, None, Some(Row::Conversation { entry }))
+                if !entry.conversation.preview.is_empty() =>
+            {
                 let mut lines = Vec::new();
                 for message in &entry.conversation.preview {
                     let role = match message.role {
@@ -271,7 +312,9 @@ impl App {
                 lines.pop();
                 lines
             }
-            Some(Row::Conversation { .. }) => vec![Line::from(text::NO_PREVIEW.get(self.language))],
+            (None, None, Some(Row::Conversation { .. })) => {
+                vec![Line::from(text::NO_PREVIEW.get(self.language))]
+            }
             _ => vec![Line::from(text::SELECT_CONVERSATION.get(self.language))],
         };
         let paragraph = Paragraph::new(text)
