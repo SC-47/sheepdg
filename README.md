@@ -184,7 +184,9 @@ The script builds sheepdg and runs the tapes in `docs/tapes/` with invented conv
 - [Ratatui](https://github.com/ratatui/ratatui) renders the terminal interface, and [Crossterm](https://github.com/crossterm-rs/crossterm) handles terminal input and control.
 - [rusqlite](https://github.com/rusqlite/rusqlite) and [SQLite](https://sqlite.org/) let sheepdg read Codex thread metadata.
 - [vt100](https://github.com/doy/vt100-rust) tracks the live terminal screen, and [vte](https://github.com/alacritty/vte) parses terminal control sequences for input forwarding.
+- [regex](https://github.com/rust-lang/regex) powers regular-expression search.
 - [cargo-dist](https://github.com/axodotdev/cargo-dist) builds release archives and installers.
+- [cargo-about](https://github.com/EmbarkStudios/cargo-about) generates the third-party license notices.
 - [VHS](https://github.com/charmbracelet/vhs) captures the documentation screenshots.
 
 sheepdg is an independent project with no affiliation with Herdr, Anthropic, or OpenAI. All trademarks belong to their respective owners.
