@@ -2,6 +2,8 @@
 name = "sheepdg"
 version = "0.1.0"
 edition = "2021"
+description = "A terminal interface for managing Claude Code and Codex conversations in Herdr"
+repository = "https://github.com/SC-47/sheepdg"
 
 [dependencies]
 anyhow = "1"
@@ -25,3 +27,8 @@ vte = "0.11"
 insta = "1"
 portable-pty = "0.9"
 unicode-width = "=0.2.0"
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"
