@@ -219,7 +219,7 @@ fn claude_skips_local_commands_and_removes_reminders_from_preview() {
 
 #[test]
 fn codex_uses_the_newest_state_file_and_sees_committed_wal_rows() {
-    use std::fs::{File, FileTimes};
+    use std::fs::{FileTimes, OpenOptions};
     use std::time::{Duration, SystemTime};
 
     let root = tempdir_in(".").unwrap();
@@ -233,7 +233,9 @@ fn codex_uses_the_newest_state_file_and_sees_committed_wal_rows() {
         .unwrap();
     drop(stale);
     let mtime = SystemTime::now() - Duration::from_secs(3600);
-    File::open(older)
+    OpenOptions::new()
+        .write(true)
+        .open(older)
         .unwrap()
         .set_times(FileTimes::new().set_modified(mtime))
         .unwrap();
