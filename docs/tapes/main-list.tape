@@ -11,7 +11,8 @@ Set TypingSpeed 30ms
 Type "./.sheepdg-vhs-launch"
 Enter
 Sleep 750ms
-Down
+# Select the running steplore conversation below the pinned chat folder.
+Down 4
 Sleep 500ms
 Screenshot main-list.png
 Sleep 500ms
