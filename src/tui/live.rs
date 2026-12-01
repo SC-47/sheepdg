@@ -427,7 +427,7 @@ impl LivePane {
         }
     }
 
-    fn link_at(&self, event: MouseEvent, inner: Rect) -> Option<((u16, u16), &str)> {
+    fn link_at(&self, event: MouseEvent, inner: Rect) -> Option<((u16, u16), String)> {
         let pos = Position::new(event.column, event.row);
         if self.failed() || !event.modifiers.is_empty() || !inner.contains(pos) {
             return None;
@@ -440,7 +440,13 @@ impl LivePane {
         if (cell.is_wide_continuation() && x == 0) || (cell.is_wide() && x + 1 == inner.width) {
             return None;
         }
-        Some((position, cell.hyperlink()?))
+        let target = match cell.hyperlink() {
+            Some(target) => target.to_owned(),
+            None => super::links::plain_url_at(screen, position.0, position.1).or_else(|| {
+                super::links::plain_path_at(screen, position.0, position.1, self.cwd.as_deref())
+            })?,
+        };
+        Some((position, target))
     }
 
     pub(super) fn link_mouse(&mut self, event: MouseEvent, inner: Rect) -> LinkMouse {
@@ -448,7 +454,11 @@ impl LivePane {
             if event.kind == MouseEventKind::Up(MouseButton::Left)
                 && event.column == press.event.column
                 && event.row == press.event.row
-                && self.link_at(event, inner) == Some((press.position, press.target.as_str()))
+                && self
+                    .link_at(event, inner)
+                    .is_some_and(|(position, target)| {
+                        position == press.position && target == press.target
+                    })
             {
                 return LinkMouse::Open(press.target);
             }
@@ -462,7 +472,7 @@ impl LivePane {
                     event,
                     inner,
                     position,
-                    target: target.to_owned(),
+                    target,
                 });
                 return LinkMouse::Pending;
             }
@@ -693,7 +703,7 @@ mod tests {
             .process(b"\x1b[4;7H\x1b]8;;file://docs/a.png\x07link\x1b]8;;\x07\x1b[4;10H");
         assert_eq!(
             pane.link_at(click, inner),
-            Some(((3, 6), "file://docs/a.png"))
+            Some(((3, 6), "file://docs/a.png".to_owned()))
         );
         click.modifiers = KeyModifiers::SHIFT;
         assert_eq!(pane.link_at(click, inner), None);
