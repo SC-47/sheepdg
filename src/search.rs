@@ -3,12 +3,13 @@ use std::{
     fs::File,
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
     ops::Range,
+    path::{Path, PathBuf},
     sync::Mutex,
 };
 
 use regex::{Regex, RegexBuilder};
 
-use crate::SessionKey;
+use crate::{SessionKey, State};
 
 pub(crate) struct Index {
     file: Mutex<File>,
@@ -47,25 +48,55 @@ impl Matcher {
     }
 }
 
-impl Index {
-    pub(crate) fn new(documents: BTreeMap<SessionKey, String>) -> io::Result<Self> {
-        // The snapshot lives only as long as this catalog. tempfile creates
-        // a private file that is removed automatically, including on exit.
-        let mut file = tempfile::tempfile()?;
-        let mut ranges = Vec::with_capacity(documents.len());
-        let mut start = 0;
-        for (key, text) in documents {
-            file.write_all(text.as_bytes())?;
-            let end = start + text.len() as u64;
-            ranges.push((key, start..end));
-            start = end;
-        }
+pub(crate) struct IndexBuilder<'a> {
+    file: File,
+    documents: BTreeMap<SessionKey, Range<u64>>,
+    incognito: PathBuf,
+    state: &'a State,
+}
+
+impl<'a> IndexBuilder<'a> {
+    pub(crate) fn new(incognito: PathBuf, state: &'a State) -> io::Result<Self> {
         Ok(Self {
-            file: Mutex::new(file),
-            documents: ranges,
+            file: tempfile::tempfile()?,
+            documents: BTreeMap::new(),
+            incognito,
+            state,
         })
     }
 
+    pub(crate) fn record(
+        &mut self,
+        key: SessionKey,
+        folder: Option<&Path>,
+        parts: &[&str],
+    ) -> io::Result<()> {
+        if folder.is_none_or(|path| {
+            path.starts_with(&self.incognito) || self.state.hidden_folders.contains(path)
+        }) || self.state.deleted_at(&key).is_some()
+        {
+            // A newer copy of a session may move out of the visible catalog.
+            self.documents.remove(&key);
+            return Ok(());
+        }
+        let start = self.file.stream_position()?;
+        for part in parts {
+            self.file.write_all(part.as_bytes())?;
+        }
+        let end = self.file.stream_position()?;
+        self.documents.insert(key, start..end);
+        Ok(())
+    }
+
+    pub(crate) fn finish(self) -> Index {
+        Index {
+            file: Mutex::new(self.file),
+            documents: self.documents.into_iter().collect(),
+        }
+    }
+}
+
+impl Index {
     pub(crate) fn find(&self, matcher: &Matcher) -> io::Result<BTreeMap<SessionKey, String>> {
         let mut file = self.file.lock().unwrap();
         let mut reader = BufReader::new(&mut *file);
@@ -131,6 +162,36 @@ mod tests {
     use super::*;
     use crate::Agent;
 
+    fn index(documents: BTreeMap<SessionKey, String>) -> io::Result<Index> {
+        let state = State::default();
+        let mut builder = IndexBuilder::new("/private".into(), &state)?;
+        for (key, text) in documents {
+            builder.record(key, Some(Path::new("/work")), &[&text])?;
+        }
+        Ok(builder.finish())
+    }
+
+    #[test]
+    fn newer_hidden_copy_removes_the_previous_search_document() {
+        let state = State::default();
+        let mut builder = IndexBuilder::new("/private".into(), &state).unwrap();
+        let key = SessionKey {
+            agent: Agent::Codex,
+            id: "duplicate".into(),
+        };
+        builder
+            .record(key.clone(), Some(Path::new("/work")), &["older"])
+            .unwrap();
+        builder
+            .record(key, Some(Path::new("/private/project")), &["newer"])
+            .unwrap();
+        let snapshot = builder.finish();
+        assert!(snapshot
+            .find(&matcher(".", true).unwrap())
+            .unwrap()
+            .is_empty());
+    }
+
     #[test]
     fn search_returns_first_matching_line_per_conversation() {
         let claude = SessionKey {
@@ -141,7 +202,7 @@ mod tests {
             agent: Agent::Codex,
             id: "fixture".into(),
         };
-        let index = Index::new(BTreeMap::from([
+        let index = index(BTreeMap::from([
             (
                 claude.clone(),
                 "Échec Exact!\nÉchec Exact?\nÉCHEC EXACT?\n".into(),
@@ -178,7 +239,7 @@ mod tests {
             id: "fixture".into(),
         };
         let line = format!("{}ÉCHEC\tsuite", "界".repeat(40));
-        let index = Index::new(BTreeMap::from([(
+        let index = index(BTreeMap::from([(
             key.clone(),
             format!(
                 "{}\r\n{line}\r\néchec again\nlast\r",

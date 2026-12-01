@@ -23,16 +23,13 @@ struct History {
 }
 
 pub fn read_claude(home: &Path) -> Result<Vec<Conversation>> {
-    Ok(read_claude_with_text(home, false)?
-        .into_iter()
-        .map(|(conversation, _)| conversation)
-        .collect())
+    read_claude_with_text(home, None)
 }
 
 pub(crate) fn read_claude_with_text(
     home: &Path,
-    index_text: bool,
-) -> Result<Vec<(Conversation, String)>> {
+    mut index: Option<&mut crate::search::IndexBuilder<'_>>,
+) -> Result<Vec<Conversation>> {
     let mut history = BTreeMap::<String, History>::new();
     let history_path = home.join("history.jsonl");
     jsonl(&history_path, |row| {
@@ -60,7 +57,7 @@ pub(crate) fn read_claude_with_text(
     })
     .localized_context(|| read_path(history_path.display()))?;
 
-    let mut sessions = BTreeMap::<String, (Conversation, String)>::new();
+    let mut sessions = BTreeMap::<String, Conversation>::new();
     for project in entries(&home.join("projects"))? {
         if !project.file_type()?.is_dir() {
             continue;
@@ -72,15 +69,22 @@ pub(crate) fn read_claude_with_text(
                 .is_some_and(|extension| extension == "jsonl")
                 && file.file_type()?.is_file()
             {
-                if let Some((session, search_text)) = read_session(&path, &history, index_text)
+                if let Some((session, search_text)) = read_session(&path, &history, index.is_some())
                     .localized_context(|| read_path(path.display()))?
                 {
                     let id = session.id.clone();
                     if sessions
                         .get(&id)
-                        .is_none_or(|(old, _)| session.updated_at_ms > old.updated_at_ms)
+                        .is_none_or(|old| session.updated_at_ms > old.updated_at_ms)
                     {
-                        sessions.insert(id, (session, search_text));
+                        if let Some(builder) = &mut index {
+                            builder.record(
+                                session.key(),
+                                Some(&session.folder),
+                                &[&search_text],
+                            )?;
+                        }
+                        sessions.insert(id, session);
                     }
                 }
             }

@@ -36,16 +36,13 @@ struct IndexEntry {
 }
 
 pub fn read_codex(home: &Path) -> Result<Vec<Conversation>> {
-    Ok(read_codex_with_text(home, false)?
-        .into_iter()
-        .map(|(conversation, _)| conversation)
-        .collect())
+    read_codex_with_text(home, None)
 }
 
 pub(crate) fn read_codex_with_text(
     home: &Path,
-    index_text: bool,
-) -> Result<Vec<(Conversation, String)>> {
+    mut search: Option<&mut crate::search::IndexBuilder<'_>>,
+) -> Result<Vec<Conversation>> {
     let mut threads = match newest_db(home)? {
         Some(path) => read_threads(&path).localized_context(|| read_path(path.display()))?,
         None => BTreeMap::new(),
@@ -76,13 +73,24 @@ pub(crate) fn read_codex_with_text(
 
     let mut rollouts = BTreeMap::<String, Rollout>::new();
     for path in files {
-        let mut rollout =
-            read_rollout(&path, index_text).localized_context(|| read_path(path.display()))?;
+        let (mut rollout, search_text) = read_rollout(&path, search.is_some())
+            .localized_context(|| read_path(path.display()))?;
         if let Some(id) = rollout.id.take() {
             if rollouts
                 .get(&id)
                 .is_none_or(|old| rollout.times.last > old.times.last)
             {
+                if let Some(builder) = &mut search {
+                    let folder = threads
+                        .get(&id)
+                        .and_then(|thread| thread.folder.as_deref())
+                        .or(rollout.folder.as_deref());
+                    let key = SessionKey {
+                        agent: Agent::Codex,
+                        id: id.clone(),
+                    };
+                    builder.record(key, folder, &search_text.each_ref().map(String::as_str))?;
+                }
                 rollouts.insert(id, rollout);
             }
         }
@@ -100,7 +108,7 @@ pub(crate) fn read_codex_with_text(
             } = index.remove(&id).unwrap_or_default();
             let rollout = rollouts.remove(&id).unwrap_or_default();
             let folder = thread.folder.or(rollout.folder)?;
-            let first_message = thread.first_message.or(rollout.user.first);
+            let first_message = thread.first_message.or(rollout.first_message);
             let agent_title = thread.name.or(indexed_title).or_else(|| {
                 thread
                     .title
@@ -126,36 +134,18 @@ pub(crate) fn read_codex_with_text(
                 None => originator.as_deref() == Some("codex_cli_rs"),
                 _ => false,
             };
-            let mut preview: Vec<_> = rollout
-                .user
-                .recent
-                .into_iter()
-                .chain(rollout.assistant.recent)
-                .collect();
-            preview.sort_by_key(|(sequence, _)| *sequence);
-            let start = preview.len().saturating_sub(PREVIEW_LIMIT);
-            let mut search_text = rollout.user.search_text;
-            search_text.push_str(&rollout.assistant.search_text);
-            search_text.push_str(&rollout.tool_and_reasoning);
-            Some((
-                Conversation {
-                    agent: Agent::Codex,
-                    id,
-                    folder,
-                    native_title: None,
-                    agent_title,
-                    first_message,
-                    created_at_ms,
-                    updated_at_ms,
-                    interactive,
-                    preview: preview
-                        .into_iter()
-                        .skip(start)
-                        .map(|(_, message)| message)
-                        .collect(),
-                },
-                search_text,
-            ))
+            Some(Conversation {
+                agent: Agent::Codex,
+                id,
+                folder,
+                native_title: None,
+                agent_title,
+                first_message,
+                created_at_ms,
+                updated_at_ms,
+                interactive,
+                preview: rollout.preview,
+            })
         })
         .collect())
 }
@@ -329,9 +319,8 @@ struct Rollout {
     source: Option<String>,
     originator: Option<String>,
     times: Times,
-    user: RoleMessages,
-    assistant: RoleMessages,
-    tool_and_reasoning: String,
+    first_message: Option<String>,
+    preview: Vec<Message>,
 }
 
 #[derive(Default)]
@@ -379,7 +368,10 @@ impl RoleMessages {
     }
 }
 
-fn read_rollout(path: &Path, index_text: bool) -> Result<Rollout> {
+fn read_rollout(path: &Path, index_text: bool) -> Result<(Rollout, [String; 3])> {
+    let mut user = RoleMessages::default();
+    let mut assistant = RoleMessages::default();
+    let mut tool_and_reasoning = String::new();
     let mut rollout = Rollout::default();
     let mut sequence = 0;
     jsonl(path, |row| {
@@ -398,17 +390,29 @@ fn read_rollout(path: &Path, index_text: bool) -> Result<Rollout> {
             }
         }
         if index_text {
-            index_tool_and_reasoning(&row, payload, &mut rollout.tool_and_reasoning);
+            index_tool_and_reasoning(&row, payload, &mut tool_and_reasoning);
         }
         if let Some((role, priority, text)) = rollout_message(&row, payload) {
             let messages = match role {
-                Role::User => &mut rollout.user,
-                Role::Assistant => &mut rollout.assistant,
+                Role::User => &mut user,
+                Role::Assistant => &mut assistant,
             };
             messages.record(priority, sequence, role, text, index_text);
         }
     })?;
-    Ok(rollout)
+    rollout.first_message = user.first;
+    let mut recent: Vec<_> = user.recent.into_iter().chain(assistant.recent).collect();
+    recent.sort_by_key(|(sequence, _)| *sequence);
+    let start = recent.len().saturating_sub(PREVIEW_LIMIT);
+    rollout.preview = recent
+        .into_iter()
+        .skip(start)
+        .map(|(_, message)| message)
+        .collect();
+    Ok((
+        rollout,
+        [user.search_text, assistant.search_text, tool_and_reasoning],
+    ))
 }
 
 fn index_tool_and_reasoning(row: &Value, payload: &Value, search: &mut String) {

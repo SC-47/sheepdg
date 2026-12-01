@@ -123,27 +123,14 @@ impl Catalog {
     pub(crate) fn load_history(paths: &Paths, index_text: bool) -> Result<Self> {
         let config = Config::load(paths)?;
         let state = Store::new(paths).load()?;
-        let mut rows = read_claude_with_text(&paths.claude_home, index_text)?;
-        rows.extend(read_codex_with_text(&paths.codex_home, index_text)?);
-        let mut search_text = index_text.then(BTreeMap::new);
-        let incognito = paths.incognito_folder();
-        let conversations = rows
-            .into_iter()
-            .map(|(conversation, text)| {
-                if let Some(index) = &mut search_text {
-                    let key = conversation.key();
-                    if !conversation.folder.starts_with(&incognito)
-                        && !state.hidden_folders.contains(&conversation.folder)
-                        && state.deleted_at(&key).is_none()
-                    {
-                        index.insert(key, text);
-                    }
-                }
-                conversation
-            })
-            .collect();
+        let mut index = index_text
+            .then(|| crate::search::IndexBuilder::new(paths.incognito_folder(), &state))
+            .transpose()?;
+        let mut conversations = read_claude_with_text(&paths.claude_home, index.as_mut())?;
+        conversations.extend(read_codex_with_text(&paths.codex_home, index.as_mut())?);
+        let search_text = index.map(|builder| builder.finish());
         let mut catalog = Self::new(paths, config, state, conversations, Vec::new());
-        catalog.search_text = search_text.map(crate::search::Index::new).transpose()?;
+        catalog.search_text = search_text;
         release_scan_pages();
         Ok(catalog)
     }
