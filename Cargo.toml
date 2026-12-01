@@ -19,7 +19,7 @@ serde_json = "1"
 tempfile = "3"
 toml = "1"
 
-vt100 = "0.15"
+vt100 = { version = "0.15.2", path = "vendor/vt100" }
 vte = "0.11"
 
 [dev-dependencies]
