@@ -2,7 +2,7 @@
 
 # sheepdg
 
-sheepdg 是 herdr 的牧羊犬，用來管理 Claude Code 和 Codex 的對話。它將兩種對話依資料夾分組，介面支援英文與繁體中文。執行中的對話排在前面，並標上 ●。每個資料夾最多先顯示五筆對話，其餘收在「更多…」。
+sheepdg 是一個終端機介面，用來瀏覽和管理 Claude Code 與 Codex 的對話，每段對話都在 [herdr](https://herdr.dev) 終端機中執行。它將兩種對話依資料夾分組，介面支援英文與繁體中文。執行中的對話排在前面，並標上 ●。每個資料夾最多先顯示五筆對話，其餘收在「更多…」。
 
 ![電腦模式的對話清單、執行中的對話和訊息預覽](docs/screenshots/zh-TW/main-list.png)
 
