@@ -3,7 +3,9 @@
 
 Build with cargo build --release && cargo build --example fixture-peer.
 Run scripts/measure-memory.py from the worktree. Use --full-text to also
-build and query the index. Only bubblewrap, Python 3 and procfs are needed.
+build and query the index. Use --idle-polls to sample again after a chosen
+number of background checks with no further UI or history changes.
+Only bubblewrap, Python 3 and procfs are needed.
 """
 import argparse
 import collections
@@ -91,12 +93,13 @@ def seed_history(home, count):
         path.write_text("".join(json.dumps(row) + "\n" for row in rows))
 
 
-def measure(root, binary, peer, full_text, cycles, sessions):
+def measure(root, binary, peer, full_text, cycles, sessions, idle_polls):
     # Same ls/get protocol and framed connect peer as tests/launch.rs.
     hc = root / "hc"
     hc.write_text("""#!/bin/sh
 case "$1" in
-  ls) echo '{"terminals":[{"address":"t1","state":"live"}]}' ;;
+  ls) if [ "$2" = "--json" ]; then printf . >> "$HOME/polls"; fi
+      echo '{"terminals":[{"address":"t1","state":"live"}]}' ;;
   get) /bin/cat "$HOME/terminal.json" ;;
   connect) exec "$FIXTURE_PEER" connect ;;
   *) exit 2 ;;
@@ -105,6 +108,8 @@ esac
     hc.chmod(0o700)
     home = root / "home"
     seed_history(home, sessions)
+    polls = home / "polls"
+    polls.touch()
     terminal = dict(address="t1", state="live", agent="bash",
                     cwd=str(home / "Projects/chat"), name="memory-fixture")
     details = home / "terminal.json"
@@ -160,7 +165,16 @@ esac
                     os.write(master, b"/needle\rggj")
                     expect(master, b"archived")
                     sample(pid, f"full-text-{cycle}")
-                    os.write(master, b"/" + b"\x7f" * len("needle") + b"\rfgg")
+                    if cycle < cycles:
+                        os.write(master, b"/" + b"\x7f" * len("needle") + b"\rfgg")
+            if idle_polls:
+                target = polls.stat().st_size + idle_polls
+                deadline = time.monotonic() + 3 * idle_polls + 15
+                while polls.stat().st_size < target:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("background polls stopped")
+                    time.sleep(0.1)
+                sample(pid, "idle")
             os.write(master, b"q")
             expect(master, b"\x1b[?1049l")
         except EOFError as error:
@@ -184,11 +198,14 @@ if __name__ == "__main__":
     parser.add_argument("--full-text", action="store_true")
     parser.add_argument("--cycles", type=int, default=1, help="repeat the exercise in one process")
     parser.add_argument("--sessions", type=int, default=128, help="synthetic history size")
+    parser.add_argument("--idle-polls", type=int, default=0, help="wait for unchanged background polls")
     args = parser.parse_args()
+    if args.idle_polls < 0:
+        parser.error("--idle-polls must be nonnegative")
     if args.sessions < 1:
         parser.error("--sessions must be positive")
     if args.cycles < 1:
         parser.error("--cycles must be positive")
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="sheepdg-rss-") as tmp:
         measure(Path(tmp), args.binary.resolve(),
-                Path("target/debug/examples/fixture-peer").resolve(), args.full_text, args.cycles, args.sessions)
+                Path("target/debug/examples/fixture-peer").resolve(), args.full_text, args.cycles, args.sessions, args.idle_polls)
