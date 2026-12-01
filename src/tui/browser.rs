@@ -12,13 +12,13 @@ use super::{keys::Shortcut, Action, App, InputKind, Menu, TextInput};
 pub(super) struct FolderBrowser {
     pub(super) directory: PathBuf,
     pub(super) unreadable: bool,
-    pub(super) filtering: bool,
-    pub(super) query: TextInput,
+    pub(super) search_prompt: Option<TextInput>,
     pub(super) list: ListState,
     pub(super) page_height: usize,
     directories: Vec<OsString>,
     visible: Vec<usize>,
     show_hidden: bool,
+    search_pattern: String,
 }
 
 impl FolderBrowser {
@@ -26,13 +26,13 @@ impl FolderBrowser {
         let mut browser = Self {
             directory: PathBuf::new(),
             unreadable: false,
-            filtering: false,
-            query: TextInput::new(String::new()),
+            search_prompt: None,
             list: ListState::default(),
             page_height: 1,
             directories: Vec::new(),
             visible: Vec::new(),
             show_hidden: false,
+            search_pattern: String::new(),
         };
         browser.open(directory);
         browser
@@ -54,25 +54,15 @@ impl FolderBrowser {
             .map(|entry| entry.file_name())
             .collect();
         self.directories.sort_unstable();
-        self.clear_filter();
-    }
-
-    fn clear_filter(&mut self) {
-        self.filtering = false;
-        self.query = TextInput::new(String::new());
         self.update_visible();
     }
 
     fn update_visible(&mut self) {
-        let query = self.query.value.to_lowercase();
         self.visible = self
             .directories
             .iter()
             .enumerate()
-            .filter(|(_, name)| {
-                (self.show_hidden || !name.as_encoded_bytes().starts_with(b"."))
-                    && (query.is_empty() || name.to_string_lossy().to_lowercase().contains(&query))
-            })
+            .filter(|(_, name)| self.show_hidden || !name.as_encoded_bytes().starts_with(b"."))
             .map(|(index, _)| index)
             .collect();
         self.list = ListState::default().with_selected((!self.visible.is_empty()).then_some(0));
@@ -109,24 +99,51 @@ impl FolderBrowser {
     }
 
     pub(super) fn paste(&mut self, text: &str) {
-        if self.filtering {
-            self.query.insert(text);
-            self.update_visible();
+        if let Some(prompt) = &mut self.search_prompt {
+            prompt.insert(text);
         }
     }
 
-    fn filter_key(&mut self, event: KeyEvent, shortcut: Option<Shortcut>) {
+    fn jump_to_match(&mut self, reverse: bool) {
+        let Some(current) = self.list.selected() else {
+            return;
+        };
+        if self.search_pattern.is_empty() {
+            return;
+        }
+        let count = self.visible.len();
+        for step in 1..=count {
+            let offset = if reverse { count - step } else { step };
+            let index = (current + offset) % count;
+            let name = &self.directories[self.visible[index]];
+            if name
+                .to_string_lossy()
+                .to_lowercase()
+                .contains(&self.search_pattern)
+            {
+                self.list.select(Some(index));
+                break;
+            }
+        }
+    }
+
+    fn search_key(&mut self, event: KeyEvent, shortcut: Option<Shortcut>) {
         match shortcut {
-            Some(Shortcut::Enter) => self.filtering = false,
-            Some(Shortcut::Escape) => self.clear_filter(),
+            Some(Shortcut::Enter) => {
+                if let Some(prompt) = self.search_prompt.take() {
+                    if !prompt.value.is_empty() {
+                        self.search_pattern = prompt.value.to_lowercase();
+                    }
+                    self.jump_to_match(false);
+                }
+            }
+            Some(Shortcut::Escape) => self.search_prompt = None,
             _ if !event
                 .modifiers
                 .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
             {
-                let previous = self.query.value.clone();
-                self.query.key(event.code, shortcut);
-                if self.query.value != previous {
-                    self.update_visible();
+                if let Some(prompt) = &mut self.search_prompt {
+                    prompt.key(event.code, shortcut);
                 }
             }
             _ => {}
@@ -139,23 +156,27 @@ impl App {
         &mut self,
         event: KeyEvent,
         shortcut: Option<Shortcut>,
+        pending_g: bool,
     ) -> Option<Action> {
         let Some(Menu::BrowseFolders(browser)) = &mut self.menu else {
             return None;
         };
-        if browser.filtering {
-            browser.filter_key(event, shortcut);
+        if browser.search_prompt.is_some() {
+            browser.search_key(event, shortcut);
             return None;
         }
         let plain = !event
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         match (shortcut, event.code, plain) {
-            (Some(Shortcut::Escape), _, _) if !browser.query.value.is_empty() => {
-                browser.clear_filter()
-            }
             (Some(Shortcut::Escape), _, _) => self.menu = None,
-            (Some(Shortcut::Search), _, _) => browser.filtering = true,
+            (Some(Shortcut::Search), _, _) => {
+                browser.search_prompt = Some(TextInput::new(String::new()));
+            }
+            (Some(Shortcut::Next | Shortcut::Previous), _, _) => {
+                browser.jump_to_match(shortcut == Some(Shortcut::Previous));
+            }
+            (Some(Shortcut::First), _, _) if !pending_g => self.pending_g = true,
             (Some(Shortcut::Enter | Shortcut::CursorRight), _, _)
             | (_, KeyCode::Char('l'), true) => {
                 if let Some(path) = browser.selected_path() {

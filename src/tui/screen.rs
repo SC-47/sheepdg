@@ -447,19 +447,21 @@ impl App {
         language: crate::i18n::Language,
         home: &Path,
     ) {
-        let keys = if browser.filtering {
-            text::BROWSER_FILTER_KEYS
+        let search_height = u16::from(browser.search_prompt.is_some());
+        let keys = if browser.search_prompt.is_some() {
+            text::BROWSER_SEARCH_KEYS
         } else {
             text::BROWSER_HINT
         };
         let hints = Paragraph::new(key_hints(keys.get(language))).wrap(Wrap { trim: true });
         let hint_height = hints
             .line_count(area.width)
-            .min(usize::from(area.height.saturating_sub(4)));
-        let [header, body, footer] = Layout::vertical([
+            .min(usize::from(area.height.saturating_sub(4 + search_height)));
+        let [header, body, footer, prompt_area] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(0),
             Constraint::Length(hint_height as u16),
+            Constraint::Length(search_height),
         ])
         .areas(area);
         frame.render_widget(
@@ -470,27 +472,11 @@ impl App {
 
         let path = Self::folder_name(&browser.directory, home).replace(char::is_control, "�");
         let block = Block::bordered().title(format!(" {path} "));
-        let mut list_area = block.inner(body);
+        let list_area = block.inner(body);
         frame.render_widget(block, body);
-        if (browser.filtering || !browser.query.value.is_empty()) && list_area.height > 0 {
-            let label = format!("{} /", text::BROWSER_FILTER.get(language));
-            let query = if browser.filtering {
-                let width = list_area
-                    .width
-                    .saturating_sub(Line::from(&*label).width() as u16);
-                browser.query.display(width)
-            } else {
-                browser.query.value.clone()
-            };
-            frame.render_widget(
-                Line::from(format!("{label}{query}")).yellow(),
-                Rect {
-                    height: 1,
-                    ..list_area
-                },
-            );
-            list_area.y += 1;
-            list_area.height -= 1;
+        if let Some(prompt) = &browser.search_prompt {
+            let query = prompt.display(prompt_area.width.saturating_sub(1));
+            frame.render_widget(Line::from(format!("/{query}")).yellow(), prompt_area);
         }
 
         browser.page_height = usize::from(list_area.height);
@@ -498,10 +484,8 @@ impl App {
         if entries.len() == 0 {
             let message = if browser.unreadable {
                 text::BROWSER_UNREADABLE
-            } else if browser.query.value.is_empty() {
-                text::BROWSER_EMPTY
             } else {
-                text::BROWSER_NO_MATCH
+                text::BROWSER_EMPTY
             };
             frame.render_widget(Line::from(message.get(language)).yellow(), list_area);
         } else {

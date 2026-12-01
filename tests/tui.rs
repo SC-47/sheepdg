@@ -163,6 +163,9 @@ fn folder_browser_english() {
 fn folder_browser_traditional_chinese() {
     let (mut app, _fixture) = folder_browser_fixture(Language::TraditionalChinese, true);
     press(&mut app, "./GIT".chars().map(KeyCode::Char));
+    let prompt = screen(&mut app, 100, 16);
+    assert!(prompt.contains("Enter 跳至符合項目　Esc 取消"));
+    assert_eq!(prompt.lines().last(), Some("/GIT▏"));
     press(&mut app, [KeyCode::Enter]);
     insta::assert_snapshot!(screen(&mut app, 100, 16));
 }
@@ -195,7 +198,8 @@ fn folder_browser_search_moves_from_the_cursor_and_wraps_without_filtering() {
     press(&mut app, "nNj/".chars().map(KeyCode::Char));
     app.paste("TA");
     let rendered = screen(&mut app, 100, 16);
-    assert_eq!(rendered.lines().last(), Some("/TA"));
+    assert!(rendered.contains("Enter Jump to match  Esc Cancel"));
+    assert_eq!(rendered.lines().last(), Some("/TA▏"));
     assert!(rendered.contains("› beta"));
     assert!(rendered.contains("Alpha"));
     press(&mut app, [KeyCode::Enter]);
@@ -212,6 +216,9 @@ fn folder_browser_search_moves_from_the_cursor_and_wraps_without_filtering() {
     press(&mut app, [KeyCode::Char('N')]);
     assert!(screen(&mut app, 100, 16).contains("› beta"));
 
+    press(&mut app, [KeyCode::Char('/'), KeyCode::Enter]);
+    assert!(screen(&mut app, 100, 16).contains("› zeta"));
+    press(&mut app, [KeyCode::Char('n')]);
     press(&mut app, "/gamma".chars().map(KeyCode::Char));
     press(&mut app, [KeyCode::Esc]);
     assert!(screen(&mut app, 100, 16).contains("› beta"));

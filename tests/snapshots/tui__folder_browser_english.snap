@@ -15,6 +15,6 @@ Add folder
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
-A Add current folder  Space/a Add selected  p/: Type path  Esc Clear/close
-j/k/↑/↓ Move  l/→/Enter Open  h/←/Backspace Parent  g/G Top/bottom
-/ Filter  . Toggle hidden  ~ Home  Ctrl+d/Ctrl+u Half page
+A Add current folder  Space/a Add selected  p/: Type path  Esc Close
+j/k/↑/↓ Move  l/→/Enter Open  h/←/Backspace Parent  gg/G Top/bottom
+/ Search  n/N Next/previous  . Toggle hidden  ~ Home  Ctrl+d/Ctrl+u Half page

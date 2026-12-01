@@ -258,11 +258,9 @@ pub mod text {
         OPEN_TRASH_OPTION => "3  Trash", "3  垃圾桶";
         ADD_FOLDER => " Add folder ", " 新增資料夾 ";
         ADD_FOLDER_HINT => "Enter the path to an existing folder", "輸入現有資料夾的路徑";
-        BROWSER_HINT => "A Add current folder  Space/a Add selected  p/: Type path  Esc Clear/close\nj/k/↑/↓ Move  l/→/Enter Open  h/←/Backspace Parent  g/G Top/bottom\n/ Filter  . Toggle hidden  ~ Home  Ctrl+d/Ctrl+u Half page", "A 新增目前資料夾　Space/a 新增所選　p/: 輸入路徑　Esc 清除／關閉\nj/k/↑/↓ 移動　l/→/Enter 進入　h/←/Backspace 上層　g/G 頂端／底端\n/ 篩選　. 切換隱藏項目　~ 家目錄　Ctrl+d/Ctrl+u 翻半頁";
-        BROWSER_FILTER_KEYS => "Enter Apply filter  Esc Clear filter", "Enter 套用篩選　Esc 清除篩選";
-        BROWSER_FILTER => "Filter", "篩選";
+        BROWSER_HINT => "A Add current folder  Space/a Add selected  p/: Type path  Esc Close\nj/k/↑/↓ Move  l/→/Enter Open  h/←/Backspace Parent  gg/G Top/bottom\n/ Search  n/N Next/previous  . Toggle hidden  ~ Home  Ctrl+d/Ctrl+u Half page", "A 新增目前資料夾　Space/a 新增所選　p/: 輸入路徑　Esc 關閉\nj/k/↑/↓ 移動　l/→/Enter 進入　h/←/Backspace 上層　gg/G 頂端／底端\n/ 搜尋　n/N 下一筆／上一筆　. 切換隱藏項目　~ 家目錄　Ctrl+d/Ctrl+u 翻半頁";
+        BROWSER_SEARCH_KEYS => "Enter Jump to match  Esc Cancel", "Enter 跳至符合項目　Esc 取消";
         BROWSER_EMPTY => "No subdirectories", "沒有子資料夾";
-        BROWSER_NO_MATCH => "No matching subdirectories", "找不到符合條件的子資料夾";
         BROWSER_UNREADABLE => "Unable to read this folder", "無法讀取此資料夾";
         RENAME => " Rename ", " 改名 ";
         RENAME_HINT => "Clear to restore original title", "清空可恢復原本的標題";

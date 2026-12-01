@@ -124,8 +124,10 @@ The folder browser starts in the selected row's folder, or in your home director
 | `j`/`k` or ↑/↓ | Move the highlight. |
 | `l`, →, or Enter | Open the highlighted folder. |
 | `h`, ←, or Backspace | Go to the parent folder. |
-| `g`/`G`, Ctrl-D/Ctrl-U | Jump to the top/bottom or move down/up by half a page. |
-| `/`, Enter, Esc | Type a case-insensitive filter and press Enter to apply it. Esc clears the filter, or closes the browser when no filter is active. |
+| `gg` / `G`, Ctrl-D/Ctrl-U | Jump to the top/bottom or move down/up by half a page. Any other key cancels a pending `g`. |
+| `/`, Enter | Open a search prompt at the bottom. Type part of a folder name and press Enter to jump forward to the first case-insensitive match, wrapping at the end. All entries stay visible. |
+| `n` / `N` | Jump to the next/previous match, wrapping in either direction. The pattern is kept when you change folders. |
+| Esc | Cancel the search prompt or close the browser. |
 | `.`, `~` | Toggle dot directories or jump home. |
 | Space or `a`, `A` | Add the highlighted folder with Space or `a`. Add the current folder with `A`. |
 | `p` or `:` | Edit a path prefilled with the current folder and a trailing separator. |

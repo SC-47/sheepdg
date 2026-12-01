@@ -527,7 +527,7 @@ impl App {
             return None;
         }
         if matches!(self.menu, Some(Menu::BrowseFolders(_))) {
-            return self.browser_key(event, shortcut);
+            return self.browser_key(event, shortcut, pending_g);
         }
         if shortcut == Some(Shortcut::Focus) {
             self.focus = Focus::List;
