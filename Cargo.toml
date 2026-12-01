@@ -8,7 +8,7 @@ license = "MIT"
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std", "serde", "clock"] }
-crossterm = "0.28"
+crossterm = "0.29"
 deunicode = "1"
 getrandom = "0.4"
 percent-encoding = "2"
