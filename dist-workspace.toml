@@ -22,3 +22,7 @@ install-updater = false
 plan-jobs = ["./verify-ci"]
 # dist 0.34 writes that job as `uses: $/...`; release.yml fixes it to `./`
 allow-dirty = ["ci"]
+
+[dist.github-custom-runners]
+# macos-15 queues for long stretches; macos-latest is Apple Silicon and schedules separately
+aarch64-apple-darwin = "macos-latest"
