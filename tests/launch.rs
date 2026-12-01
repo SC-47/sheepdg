@@ -265,7 +265,7 @@ printf '%s\n' "$*" >> "$HOME/codex.log"
             writer,
             output,
             pending: Vec::new(),
-            parser: vt100::Parser::new(24, 100, 0),
+            parser: vt100::Parser::new(vt100::Parser::DEFAULT_ROWS, 100.try_into().unwrap(), 0),
         };
         tui.expect_screen(title);
         tui

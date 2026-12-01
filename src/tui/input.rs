@@ -50,9 +50,7 @@ impl vte::Perform for Flags {
 
 impl Keyboard {
     pub fn process(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.parser.advance(&mut self.flags, *byte);
-        }
+        self.parser.advance(&mut self.flags, bytes);
     }
 
     pub fn encode(&self, key: KeyEvent, screen: &Screen) -> Vec<u8> {
@@ -221,7 +219,7 @@ mod tests {
 
     #[test]
     fn terminal_negotiates_cursor_paste_and_keyboard_modes() {
-        let mut terminal = vt100::Parser::new(10, 20, 0);
+        let mut terminal = vt100::Parser::default();
         let mut keyboard = Keyboard::default();
         terminal.process(b"\x1b[?1h\x1b[?2004h");
         let screen = terminal.screen();

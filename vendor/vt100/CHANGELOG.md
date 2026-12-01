@@ -1,5 +1,166 @@
 # Changelog
 
+## [0.18.1] - 2026-10-19
+
+### Fixed
+
+* actually release the intended changes that were supposed to be in 0.18.0
+
+## [0.18.0] - 2026-10-18
+
+### Added
+
+* `Screen::contents_formatted_basic`, which is like
+  `Screen::contents_formatted`, but restricts escape sequences to SGR escapes
+  only, and control characters to `'\n'`.
+* `Screen::write_contents_formatted_basic`, like
+  `Screen::contents_formatted_basic` but writes to any type implementing
+  `std::fmt::Write` instead of returning a `String`.
+* `Callbacks::on_scroll`, called when a row scrolls off the top of the
+  scrollback. This enables capturing terminal output in a streaming fashion.
+  Currently this can only be used to obtain the row contents in the "basic
+  formatted" style (the same returned by `Screen::contents_formatted_basic`).
+* `Parser::DEFAULT_ROWS` and `Parser::DEFAULT_COLS`, set to 24 and 80 (the
+  same already used by `Parser::default`). These have type `NonZeroU16`.
+* `Parser::set_size`, which is like `Screen::set_size` but calls the
+  `on_scroll` callback when a row is pushed off the top of scrollback (which
+  is now possible due to the other `set_size` changes).
+* `Parser::screen_and_callbacks_mut`, which returns mutable references to
+  both the screen and callbacks object at once. This was not possible with
+  the existing methods.
+* `capture::basic_formatted_to_plain`, which converts a basic formatted
+  capture (as returned by `Screen::contents_formatted_basic`) into a plain
+  text one without allocating.
+* `capture::basic_formatted_rows`, which splits a basic formatted capture
+  into individual rows without allocating.
+* `capture::basic_formatted_to_plain_indexed`, which is like
+  `capture::basic_formatted_to_plain`, but also includes the original index
+  of each plain text substring.
+
+### Changed
+
+* Bumped MSRV to 1.85 and edition to 2024
+* `Parser::new` and `Screen::set_size` now take `NonZeroU16`s instead of
+  `u16`s. Passing 0 for `rows` or `cols` was not supported and resulted in
+  panics. Additionally, `Screen::size` now returns `NonZeroU16`s.
+* The following methods of Screen now return/yield strings rather than byte vectors:
+
+  * attributes_formatted
+  * contents_diff
+  * contents_formatted
+  * cursor_state_formatted
+  * input_mode_diff
+  * input_mode_formatted
+  * rows_diff
+  * rows_formatted
+  * state_diff
+  * state_formatted
+
+  The byte vectors were already always UTF-8.
+* `Screen::set_size` resets the scroll region and scrollback offset when the
+  size changes, matching the behavior of xterm.
+* `Screen::set_size` has different behavior when the screen height changes.
+  Previously, it would discard rows from or add rows to the bottom as needed,
+  but this does not match most terminal emulators.
+
+  Now, when the height is decreased, `set_size` discards rows from the bottom
+  only until the cursor is at the bottom. Then, it pushes excess rows from
+  the top of the screen into scrollback.
+
+  When the height is increased, `set_size` pulls rows from scrollback into
+  the top of the screen. If scrollback is exhausted and the new height hasn't
+  been reached yet, blank rows are added to the bottom.
+
+### Fixed
+
+* Fixed no_std support which was inadvertently broken in 0.17.0
+* Changed handling of IL and DL sequences when the cursor is outside the
+  scroll region. These operations are now no-ops in that case, which is the
+  spec-compliant behavior.
+* Fixed issue where one-row scroll regions could cause unrelated rows to be
+  marked as wrapped or not wrapped.
+* Improved the performance of various operations, especially escape sequences
+  that insert/delete multiple rows or characters.
+* `Screen::set_size` only clears each row's `wrapped` when the screen width
+  changes. Previously, it would unconditionally clear that flag.
+
+## [0.17.0] - 2026-10-18
+
+### Added
+
+* Support for DECSCUSR (set cursor style) (#21, reuben olinsky)
+* Support for HPA (horizontal position absolute) and REP (repeat last printed
+  character) (#23, KacperLa)
+* no_std and embedded-io support (#25, Chris Pacejo)
+* `Screen::scrollback_len` (#27, Erick Tryzelaar)
+* Support for HVP (horizontal and vertical position) (#34, rezigned)
+* Support for clearing scrollback with `Screen::clear_scrollback` and
+  `CSI 3 J` (#31, Alexey Zhokhov)
+* Support for VS16 emoji-presentation sequences (#32, Junyi Hou)
+
+### Fixed
+
+* Various bugs with oddly-sized terminals (#29, Evan Almloff) (#30, Junyi
+  Hou) (#41, taylor.fish)
+* Scrollback now accumulates when a scroll region is active as long as the
+  top of the scroll region is the top of the terminal (#33, L-jasmine)
+
+## [0.16.2] - 2025-07-11
+
+### Fixed
+
+* Fixed potential cursor out of bounds when using decrc after resizing. (#13)
+
+## [0.16.1] - 2025-07-10
+
+### Changed
+
+* Reverted to the 2021 edition for now.
+
+## [0.16.0] - 2025-07-08
+
+### Added
+
+* `Parser::process_cb`, which works the same as `Parser::process` except that
+  it calls callbacks during parsing when it finds a terminal escape which is
+  potentially useful but not something that affects the screen itself.
+* Support for xterm window resize request escape codes, via the new callback
+  mechanism.
+* Support for dim formatting. (Daniel Faust, #9)
+* Support for CNL/CPL escape codes. (Danny Weinberg, #10)
+* Support for OSC 52 (clipboard manipulation).
+
+### Removed
+
+* These methods on `Screen` have been removed in favor of the new callback
+  API described above:
+  * `title_formatted`
+  * `title_diff`
+  * `title`
+  * `icon_name`
+  * `bells_diff`
+  * `audible_bell_count`
+  * `visual_bell_count`
+  * `errors`
+* Additionally, unhandled escape sequences no longer log to STDERR; they
+  instead call various callback methods which can be defined to log if
+  desired.
+* `Cell` no longer implements `Default`.
+* `Screen` no longer implements `vte::Perform`.
+
+### Changed
+
+* `Parser::set_size` and `Parser::set_scrollback` have been moved to methods
+  on `Screen`, and `Parser::screen_mut` was added to get a mutable reference
+  to the screen.
+* `Cell::contents` now returns `&str` instead of `String`, eliminating an
+  allocation in many cases. (Chris Olszewski, #14)
+
+### Fixed
+
+* Fixed some issues with calculating scrollback offsets correctly in
+  `Grid::visible_rows`. (rezigned, #11)
+
 ## [0.15.2] - 2023-02-05
 
 ### Changed

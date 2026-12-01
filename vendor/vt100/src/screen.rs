@@ -1,4 +1,5 @@
 use crate::term::BufWrite as _;
+use alloc::{string::String, sync::Arc};
 use unicode_width::UnicodeWidthChar as _;
 
 const MODE_APPLICATION_KEYPAD: u8 = 0b0000_0001;
@@ -8,9 +9,10 @@ const MODE_ALTERNATE_SCREEN: u8 = 0b0000_1000;
 const MODE_BRACKETED_PASTE: u8 = 0b0001_0000;
 
 /// The xterm mouse handling mode currently in use.
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Default)]
 pub enum MouseProtocolMode {
     /// Mouse handling is disabled.
+    #[default]
     None,
 
     /// Mouse button events should be reported on button press. Also known as
@@ -34,16 +36,11 @@ pub enum MouseProtocolMode {
     // DecLocator,
 }
 
-impl Default for MouseProtocolMode {
-    fn default() -> Self {
-        Self::None
-    }
-}
-
-/// The encoding to use for the enabled `MouseProtocolMode`.
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+/// The encoding to use for the enabled [`MouseProtocolMode`].
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Default)]
 pub enum MouseProtocolEncoding {
     /// Default single-printable-byte encoding.
+    #[default]
     Default,
 
     /// UTF-8-based encoding.
@@ -54,10 +51,30 @@ pub enum MouseProtocolEncoding {
     // Urxvt,
 }
 
-impl Default for MouseProtocolEncoding {
-    fn default() -> Self {
-        Self::Default
-    }
+/// The cursor's visual style.
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Default)]
+pub enum CursorStyle {
+    /// The cursor should match the terminal's default.
+    #[default]
+    Default,
+
+    /// The cursor should be a blinking block.
+    BlinkBlock,
+
+    /// The cursor should be a steady block.
+    SteadyBlock,
+
+    /// The cursor should be a blinking underline.
+    BlinkUnderline,
+
+    /// The cursor should be a steady underline.
+    SteadyUnderline,
+
+    /// The cursor should be a blinking vertical bar.
+    BlinkVerticalBar,
+
+    /// The cursor should be a steady vertical bar.
+    SteadyVerticalBar,
 }
 
 /// Represents the overall terminal state.
@@ -68,63 +85,46 @@ pub struct Screen {
 
     attrs: crate::attrs::Attrs,
     saved_attrs: crate::attrs::Attrs,
-    hyperlink: Option<std::sync::Arc<str>>,
-
-    title: String,
-    icon_name: String,
+    pub(crate) hyperlink: Option<Arc<str>>,
 
     modes: u8,
     mouse_protocol_mode: MouseProtocolMode,
     mouse_protocol_encoding: MouseProtocolEncoding,
+    cursor_style: CursorStyle,
 
-    audible_bell_count: usize,
-    visual_bell_count: usize,
-
-    errors: usize,
+    last_char: Option<char>,
 }
 
 impl Screen {
     pub(crate) fn new(
         size: crate::grid::Size,
-        scrollback_len: usize,
+        scrollback_capacity: usize,
     ) -> Self {
-        let mut grid = crate::grid::Grid::new(size, scrollback_len);
+        let mut grid = crate::grid::Grid::new(
+            size,
+            crate::grid::Scrollback::Enabled {
+                capacity: scrollback_capacity,
+            },
+        );
         grid.allocate_rows();
         Self {
             grid,
-            alternate_grid: crate::grid::Grid::new(size, 0),
+            alternate_grid: crate::grid::Grid::new(
+                size,
+                crate::grid::Scrollback::Disabled,
+            ),
 
             attrs: crate::attrs::Attrs::default(),
             saved_attrs: crate::attrs::Attrs::default(),
             hyperlink: None,
 
-            title: String::default(),
-            icon_name: String::default(),
-
             modes: 0,
             mouse_protocol_mode: MouseProtocolMode::default(),
             mouse_protocol_encoding: MouseProtocolEncoding::default(),
+            cursor_style: CursorStyle::default(),
 
-            audible_bell_count: 0,
-            visual_bell_count: 0,
-
-            errors: 0,
+            last_char: None,
         }
-    }
-
-    pub(crate) fn set_size(&mut self, rows: u16, cols: u16) {
-        self.grid.set_size(crate::grid::Size { rows, cols });
-        self.alternate_grid
-            .set_size(crate::grid::Size { rows, cols });
-    }
-
-    /// Returns the current size of the terminal.
-    ///
-    /// The return value will be (rows, cols).
-    #[must_use]
-    pub fn size(&self) -> (u16, u16) {
-        let size = self.grid().size();
-        (size.rows, size.cols)
     }
 
     pub(crate) fn restore_hyperlinks(&mut self, previous: &Self) {
@@ -139,6 +139,69 @@ impl Screen {
         }
     }
 
+    /// Resizes the screen **without calling** the [`on_scroll`] callback.
+    ///
+    /// This method behaves the same as [`Parser::set_size`] but does not call
+    /// the [`on_scroll`] callback. If you want that, use [`Parser::set_size`].
+    ///
+    /// [`on_scroll`]: crate::Callbacks::on_scroll
+    /// [`Parser::set_size`]: crate::Parser::set_size
+    pub fn set_size(
+        &mut self,
+        rows: core::num::NonZeroU16,
+        cols: core::num::NonZeroU16,
+    ) {
+        self.grid.set_size(crate::grid::Size { rows, cols }, |_| {});
+        self.alternate_grid
+            .set_size(crate::grid::Size { rows, cols }, |_| {});
+    }
+
+    /// Returns the current size of the terminal.
+    ///
+    /// The return value will be (rows, cols).
+    #[must_use]
+    pub fn size(&self) -> (core::num::NonZeroU16, core::num::NonZeroU16) {
+        let size = self.grid().size();
+        (size.rows, size.cols)
+    }
+
+    /// Returns the number of lines in the scrollback.
+    #[must_use]
+    pub fn scrollback_len(&self) -> usize {
+        self.grid().scrollback_len()
+    }
+
+    /// Returns the maximum capacity of the scrollback.
+    #[must_use]
+    pub fn scrollback_capacity(&self) -> usize {
+        self.grid().scrollback_capacity()
+    }
+
+    /// Scrolls to the given position in the scrollback.
+    ///
+    /// This position indicates the offset from the top of the screen, and
+    /// should be `0` to put the normal screen in view.
+    ///
+    /// This affects the return values of methods called on the screen: for
+    /// instance, `screen.cell(0, 0)` will return the top left corner of the
+    /// screen after taking the scrollback offset into account.
+    ///
+    /// The value given will be clamped to the actual size of the scrollback.
+    pub fn set_scrollback(&mut self, rows: usize) {
+        self.grid_mut().set_scrollback(rows);
+    }
+
+    /// Clears the scrollback history for the active screen and returns the
+    /// scrollback position to the live viewport.
+    ///
+    /// This does not erase the visible screen contents, reset terminal
+    /// modes, or call the `on_row` callback. To model a terminal action that
+    /// clears both the visible display and scrollback history, process both
+    /// `CSI 2 J` and `CSI 3 J`.
+    pub fn clear_scrollback(&mut self) {
+        self.grid_mut().erase_all_scrollback(|_| {});
+    }
+
     /// Returns the current position in the scrollback.
     ///
     /// This position indicates the offset from the top of the screen, and is
@@ -146,10 +209,6 @@ impl Screen {
     #[must_use]
     pub fn scrollback(&self) -> usize {
         self.grid().scrollback()
-    }
-
-    pub(crate) fn set_scrollback(&mut self, rows: usize) {
-        self.grid_mut().set_scrollback(rows);
     }
 
     /// Returns the text contents of the terminal.
@@ -201,8 +260,9 @@ impl Screen {
         end_col: u16,
     ) -> String {
         match start_row.cmp(&end_row) {
-            std::cmp::Ordering::Less => {
+            core::cmp::Ordering::Less => {
                 let (_, cols) = self.size();
+                let cols = cols.get();
                 let mut contents = String::new();
                 for (i, row) in self
                     .grid()
@@ -232,7 +292,7 @@ impl Screen {
                 }
                 contents
             }
-            std::cmp::Ordering::Equal => {
+            core::cmp::Ordering::Equal => {
                 if start_col < end_col {
                     self.rows(start_col, end_col - start_col)
                         .nth(usize::from(start_row))
@@ -241,33 +301,31 @@ impl Screen {
                     String::new()
                 }
             }
-            std::cmp::Ordering::Greater => String::new(),
+            core::cmp::Ordering::Greater => String::new(),
         }
     }
 
     /// Return escape codes sufficient to reproduce the entire contents of the
     /// current terminal state. This is a convenience wrapper around
-    /// `contents_formatted`, `input_mode_formatted`, and `title_formatted`.
+    /// [`contents_formatted`](Self::contents_formatted) and
+    /// [`input_mode_formatted`](Self::input_mode_formatted).
     #[must_use]
-    pub fn state_formatted(&self) -> Vec<u8> {
-        let mut contents = vec![];
+    pub fn state_formatted(&self) -> String {
+        let mut contents = String::new();
         self.write_contents_formatted(&mut contents);
         self.write_input_mode_formatted(&mut contents);
-        self.write_title_formatted(&mut contents);
         contents
     }
 
     /// Return escape codes sufficient to turn the terminal state of the
     /// screen `prev` into the current terminal state. This is a convenience
-    /// wrapper around `contents_diff`, `input_mode_diff`, `title_diff`, and
-    /// `bells_diff`.
+    /// wrapper around [`contents_diff`](Self::contents_diff) and
+    /// [`input_mode_diff`](Self::input_mode_diff).
     #[must_use]
-    pub fn state_diff(&self, prev: &Self) -> Vec<u8> {
-        let mut contents = vec![];
+    pub fn state_diff(&self, prev: &Self) -> String {
+        let mut contents = String::new();
         self.write_contents_diff(&mut contents, prev);
         self.write_input_mode_diff(&mut contents, prev);
-        self.write_title_diff(&mut contents, prev);
-        self.write_bells_diff(&mut contents, prev);
         contents
     }
 
@@ -277,16 +335,69 @@ impl Screen {
     /// codes. The result will be suitable for feeding directly to a raw
     /// terminal parser, and will result in the same visual output.
     #[must_use]
-    pub fn contents_formatted(&self) -> Vec<u8> {
-        let mut contents = vec![];
+    pub fn contents_formatted(&self) -> String {
+        let mut contents = String::new();
         self.write_contents_formatted(&mut contents);
         contents
     }
 
-    fn write_contents_formatted(&self, contents: &mut Vec<u8>) {
+    fn write_contents_formatted(&self, contents: &mut String) {
         crate::term::HideCursor::new(self.hide_cursor()).write_buf(contents);
         let prev_attrs = self.grid().write_contents_formatted(contents);
         self.attrs.write_escape_code_diff(contents, &prev_attrs);
+    }
+
+    /// Returns the formatted visible contents of the terminal in a "basic"
+    /// format.
+    ///
+    /// The contents will contain no escape sequences except SGR sequences,
+    /// and no control characters except `'\n'`.
+    ///
+    /// A newline will be inserted after each row that does not wrap onto the
+    /// next line, except the last. Trailing whitespace will not be trimmed
+    /// from the string; a blank terminal *n* rows tall will result in a string
+    /// with *n* - 1 newlines.
+    ///
+    /// Terminal attributes should be reset before and after displaying the
+    /// returned string; it will not begin or end with a reset sequence.
+    #[must_use]
+    pub fn contents_formatted_basic(&self) -> String {
+        let mut contents = String::new();
+        // Writing to a `String` cannot fail.
+        #[allow(clippy::missing_panics_doc)]
+        self.write_contents_formatted_basic(
+            &mut contents,
+            crate::capture::BasicFormattedCaptureRange::Visible,
+        )
+        .unwrap();
+        contents
+    }
+
+    /// Like [`Self::contents_formatted_basic`] but writes into the provided
+    /// writer.
+    ///
+    /// For the `range` parameter, if you used the callback to write terminal
+    /// data into this writer in a streaming fashion, pass
+    /// [`BasicFormattedCaptureRange::Full`][full] with your existing
+    /// [`BasicFormattedCaptureState`][state]. Otherwise, if you want the same
+    /// result as [`Self::contents_formatted_basic`], pass
+    /// [`BasicFormattedCaptureRange::Visible`][visible].
+    ///
+    /// [`on_scroll`]: crate::Callbacks::on_scroll
+    /// [full]: crate::capture::BasicFormattedCaptureRange::Full
+    /// [state]: crate::capture::BasicFormattedCaptureState
+    /// [visible]: crate::capture::BasicFormattedCaptureRange::Visible
+    ///
+    /// # Errors
+    ///
+    /// If the writer returns an error, this method will forward that error.
+    /// Otherwise, this method will not return any errors of its own.
+    pub fn write_contents_formatted_basic(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+        range: crate::capture::BasicFormattedCaptureRange<'_>,
+    ) -> alloc::fmt::Result {
+        self.grid().write_contents_formatted_basic(writer, range)
     }
 
     /// Returns the formatted visible contents of the terminal by row,
@@ -305,13 +416,13 @@ impl Screen {
         &self,
         start: u16,
         width: u16,
-    ) -> impl Iterator<Item = Vec<u8>> + '_ {
+    ) -> impl Iterator<Item = String> + '_ {
         let mut wrapping = false;
         self.grid().visible_rows().enumerate().map(move |(i, row)| {
             // number of rows in a grid is stored in a u16 (see Size), so
             // visible_rows can never return enough rows to overflow here
             let i = i.try_into().unwrap();
-            let mut contents = vec![];
+            let mut contents = String::new();
             row.write_contents_formatted(
                 &mut contents,
                 start,
@@ -321,16 +432,16 @@ impl Screen {
                 None,
                 None,
             );
-            if start == 0 && width == self.grid.size().cols {
+            if start == 0 && width == self.grid.size().cols() {
                 wrapping = row.wrapped();
             }
             contents
         })
     }
 
-    /// Returns a terminal byte stream sufficient to turn the visible contents
-    /// of the screen described by `prev` into the visible contents of the
-    /// screen described by `self`.
+    /// Returns a string containing escape sequences sufficient to turn the
+    /// visible contents of the screen described by `prev` into the visible
+    /// contents of the screen described by `self`.
     ///
     /// The result of rendering `prev.contents_formatted()` followed by
     /// `self.contents_diff(prev)` should be equivalent to the result of
@@ -339,13 +450,13 @@ impl Screen {
     /// since the diff will likely require less memory and cause less
     /// flickering than redrawing the entire screen contents.
     #[must_use]
-    pub fn contents_diff(&self, prev: &Self) -> Vec<u8> {
-        let mut contents = vec![];
+    pub fn contents_diff(&self, prev: &Self) -> String {
+        let mut contents = String::new();
         self.write_contents_diff(&mut contents, prev);
         contents
     }
 
-    fn write_contents_diff(&self, contents: &mut Vec<u8>, prev: &Self) {
+    fn write_contents_diff(&self, contents: &mut String, prev: &Self) {
         if self.hide_cursor() != prev.hide_cursor() {
             crate::term::HideCursor::new(self.hide_cursor())
                 .write_buf(contents);
@@ -358,10 +469,10 @@ impl Screen {
         self.attrs.write_escape_code_diff(contents, &prev_attrs);
     }
 
-    /// Returns a sequence of terminal byte streams sufficient to turn the
-    /// visible contents of the subset of each row from `prev` (as described
-    /// by `start` and `width`) into the visible contents of the corresponding
-    /// row subset in `self`.
+    /// Returns a sequence of strings containing escape sequences sufficient to
+    /// turn the visible contents of the subset of each row from `prev` (as
+    /// described by `start` and `width`) into the visible contents of the
+    /// corresponding row subset in `self`.
     ///
     /// You are responsible for positioning the cursor before printing each
     /// row, and the final cursor position after displaying each row is
@@ -373,7 +484,7 @@ impl Screen {
         prev: &'a Self,
         start: u16,
         width: u16,
-    ) -> impl Iterator<Item = Vec<u8>> + 'a {
+    ) -> impl Iterator<Item = String> + 'a {
         self.grid()
             .visible_rows()
             .zip(prev.grid().visible_rows())
@@ -382,7 +493,7 @@ impl Screen {
                 // number of rows in a grid is stored in a u16 (see Size), so
                 // visible_rows can never return enough rows to overflow here
                 let i = i.try_into().unwrap();
-                let mut contents = vec![];
+                let mut contents = String::new();
                 row.write_contents_diff(
                     &mut contents,
                     prev_row,
@@ -407,13 +518,13 @@ impl Screen {
     /// * bracketed paste
     /// * xterm mouse support
     #[must_use]
-    pub fn input_mode_formatted(&self) -> Vec<u8> {
-        let mut contents = vec![];
+    pub fn input_mode_formatted(&self) -> String {
+        let mut contents = String::new();
         self.write_input_mode_formatted(&mut contents);
         contents
     }
 
-    fn write_input_mode_formatted(&self, contents: &mut Vec<u8>) {
+    fn write_input_mode_formatted(&self, contents: &mut String) {
         crate::term::ApplicationKeypad::new(
             self.mode(MODE_APPLICATION_KEYPAD),
         )
@@ -434,19 +545,24 @@ impl Screen {
             MouseProtocolEncoding::Default,
         )
         .write_buf(contents);
+        crate::term::CursorStyle::new(
+            self.cursor_style,
+            CursorStyle::Default,
+        )
+        .write_buf(contents);
     }
 
     /// Returns terminal escape sequences sufficient to change the previous
     /// terminal's input modes to the input modes enabled in the current
     /// terminal.
     #[must_use]
-    pub fn input_mode_diff(&self, prev: &Self) -> Vec<u8> {
-        let mut contents = vec![];
+    pub fn input_mode_diff(&self, prev: &Self) -> String {
+        let mut contents = String::new();
         self.write_input_mode_diff(&mut contents, prev);
         contents
     }
 
-    fn write_input_mode_diff(&self, contents: &mut Vec<u8>, prev: &Self) {
+    fn write_input_mode_diff(&self, contents: &mut String, prev: &Self) {
         if self.mode(MODE_APPLICATION_KEYPAD)
             != prev.mode(MODE_APPLICATION_KEYPAD)
         {
@@ -478,59 +594,8 @@ impl Screen {
             prev.mouse_protocol_encoding,
         )
         .write_buf(contents);
-    }
-
-    /// Returns terminal escape sequences sufficient to set the current
-    /// terminal's window title.
-    #[must_use]
-    pub fn title_formatted(&self) -> Vec<u8> {
-        let mut contents = vec![];
-        self.write_title_formatted(&mut contents);
-        contents
-    }
-
-    fn write_title_formatted(&self, contents: &mut Vec<u8>) {
-        crate::term::ChangeTitle::new(&self.icon_name, &self.title, "", "")
+        crate::term::CursorStyle::new(self.cursor_style, prev.cursor_style)
             .write_buf(contents);
-    }
-
-    /// Returns terminal escape sequences sufficient to change the previous
-    /// terminal's window title to the window title set in the current
-    /// terminal.
-    #[must_use]
-    pub fn title_diff(&self, prev: &Self) -> Vec<u8> {
-        let mut contents = vec![];
-        self.write_title_diff(&mut contents, prev);
-        contents
-    }
-
-    fn write_title_diff(&self, contents: &mut Vec<u8>, prev: &Self) {
-        crate::term::ChangeTitle::new(
-            &self.icon_name,
-            &self.title,
-            &prev.icon_name,
-            &prev.title,
-        )
-        .write_buf(contents);
-    }
-
-    /// Returns terminal escape sequences sufficient to cause audible and
-    /// visual bells to occur if they have been received since the terminal
-    /// described by `prev`.
-    #[must_use]
-    pub fn bells_diff(&self, prev: &Self) -> Vec<u8> {
-        let mut contents = vec![];
-        self.write_bells_diff(&mut contents, prev);
-        contents
-    }
-
-    fn write_bells_diff(&self, contents: &mut Vec<u8>, prev: &Self) {
-        if self.audible_bell_count != prev.audible_bell_count {
-            crate::term::AudibleBell::default().write_buf(contents);
-        }
-        if self.visual_bell_count != prev.visual_bell_count {
-            crate::term::VisualBell::default().write_buf(contents);
-        }
     }
 
     /// Returns terminal escape sequences sufficient to set the current
@@ -540,24 +605,26 @@ impl Screen {
     /// * fgcolor
     /// * bgcolor
     /// * bold
+    /// * dim
     /// * italic
     /// * underline
     /// * inverse
     ///
-    /// This is not typically necessary, since `contents_formatted` will leave
+    /// This is not typically necessary, since
+    /// [`contents_formatted`](Self::contents_formatted) will leave
     /// the current active drawing attributes in the correct state, but this
     /// can be useful in the case of drawing additional things on top of a
     /// terminal output, since you will need to restore the terminal state
     /// without the terminal contents necessarily being the same.
     #[must_use]
-    pub fn attributes_formatted(&self) -> Vec<u8> {
-        let mut contents = vec![];
+    pub fn attributes_formatted(&self) -> String {
+        let mut contents = String::new();
         self.write_attributes_formatted(&mut contents);
         contents
     }
 
-    fn write_attributes_formatted(&self, contents: &mut Vec<u8>) {
-        crate::term::ClearAttrs::default().write_buf(contents);
+    fn write_attributes_formatted(&self, contents: &mut String) {
+        crate::term::ClearAttrs.write_buf(contents);
         self.attrs.write_escape_code_diff(
             contents,
             &crate::attrs::Attrs::default(),
@@ -576,26 +643,28 @@ impl Screen {
     /// Returns terminal escape sequences sufficient to set the current
     /// cursor state of the terminal.
     ///
-    /// This is not typically necessary, since `contents_formatted` will leave
+    /// This is not typically necessary, since
+    /// [`contents_formatted`](Self::contents_formatted) will leave
     /// the cursor in the correct state, but this can be useful in the case of
     /// drawing additional things on top of a terminal output, since you will
     /// need to restore the terminal state without the terminal contents
     /// necessarily being the same.
     ///
-    /// Note that the bytes returned by this function may alter the active
+    /// Note that the string returned by this function may alter the active
     /// drawing attributes, because it may require redrawing existing cells in
     /// order to position the cursor correctly (for instance, in the case
     /// where the cursor is past the end of a row). Therefore, you should
     /// ensure to reset the active drawing attributes if necessary after
-    /// processing this data, for instance by using `attributes_formatted`.
+    /// processing this data, for instance by using
+    /// [`attributes_formatted`](Self::attributes_formatted).
     #[must_use]
-    pub fn cursor_state_formatted(&self) -> Vec<u8> {
-        let mut contents = vec![];
+    pub fn cursor_state_formatted(&self) -> String {
+        let mut contents = String::new();
         self.write_cursor_state_formatted(&mut contents);
         contents
     }
 
-    fn write_cursor_state_formatted(&self, contents: &mut Vec<u8>) {
+    fn write_cursor_state_formatted(&self, contents: &mut String) {
         crate::term::HideCursor::new(self.hide_cursor()).write_buf(contents);
         self.grid()
             .write_cursor_position_formatted(contents, None, None);
@@ -608,10 +677,10 @@ impl Screen {
         // straightforward.
     }
 
-    /// Returns the `Cell` object at the given location in the terminal, if it
-    /// exists.
+    /// Returns the [`Cell`](crate::Cell) object at the given location in the
+    /// terminal, if it exists.
     #[must_use]
-    pub fn cell(&self, row: u16, col: u16) -> Option<&crate::cell::Cell> {
+    pub fn cell(&self, row: u16, col: u16) -> Option<&crate::Cell> {
         self.grid().visible_cell(crate::grid::Pos { row, col })
     }
 
@@ -620,55 +689,7 @@ impl Screen {
     pub fn row_wrapped(&self, row: u16) -> bool {
         self.grid()
             .visible_row(row)
-            .map_or(false, crate::row::Row::wrapped)
-    }
-
-    /// Returns the terminal's window title.
-    #[must_use]
-    pub fn title(&self) -> &str {
-        &self.title
-    }
-
-    /// Returns the terminal's icon name.
-    #[must_use]
-    pub fn icon_name(&self) -> &str {
-        &self.icon_name
-    }
-
-    /// Returns a value which changes every time an audible bell is received.
-    ///
-    /// Typically you would store this number after each call to `process`,
-    /// and trigger an audible bell whenever it changes.
-    ///
-    /// You shouldn't rely on the exact value returned here, since the exact
-    /// value will not be maintained by `contents_formatted` or
-    /// `contents_diff`.
-    #[must_use]
-    pub fn audible_bell_count(&self) -> usize {
-        self.audible_bell_count
-    }
-
-    /// Returns a value which changes every time an visual bell is received.
-    ///
-    /// Typically you would store this number after each call to `process`,
-    /// and trigger an visual bell whenever it changes.
-    ///
-    /// You shouldn't rely on the exact value returned here, since the exact
-    /// value will not be maintained by `contents_formatted` or
-    /// `contents_diff`.
-    #[must_use]
-    pub fn visual_bell_count(&self) -> usize {
-        self.visual_bell_count
-    }
-
-    /// Returns the number of parsing errors seen so far.
-    ///
-    /// Currently this only tracks invalid UTF-8 and control characters other
-    /// than `0x07`-`0x0f`. This can give an idea of whether the input stream
-    /// being fed to the parser is reasonable or not.
-    #[must_use]
-    pub fn errors(&self) -> usize {
-        self.errors
+            .is_some_and(crate::row::Row::wrapped)
     }
 
     /// Returns whether the alternate screen is currently in use.
@@ -701,27 +722,33 @@ impl Screen {
         self.mode(MODE_BRACKETED_PASTE)
     }
 
-    /// Returns the currently active `MouseProtocolMode`
+    /// Returns the currently active [`MouseProtocolMode`].
     #[must_use]
     pub fn mouse_protocol_mode(&self) -> MouseProtocolMode {
         self.mouse_protocol_mode
     }
 
-    /// Returns the currently active `MouseProtocolEncoding`
+    /// Returns the currently active [`MouseProtocolEncoding`].
     #[must_use]
     pub fn mouse_protocol_encoding(&self) -> MouseProtocolEncoding {
         self.mouse_protocol_encoding
     }
 
+    /// Returns the currently active [`CursorStyle`].
+    #[must_use]
+    pub fn cursor_style(&self) -> CursorStyle {
+        self.cursor_style
+    }
+
     /// Returns the currently active foreground color.
     #[must_use]
-    pub fn fgcolor(&self) -> crate::attrs::Color {
+    pub fn fgcolor(&self) -> crate::Color {
         self.attrs.fgcolor
     }
 
     /// Returns the currently active background color.
     #[must_use]
-    pub fn bgcolor(&self) -> crate::attrs::Color {
+    pub fn bgcolor(&self) -> crate::Color {
         self.attrs.bgcolor
     }
 
@@ -730,6 +757,13 @@ impl Screen {
     #[must_use]
     pub fn bold(&self) -> bool {
         self.attrs.bold()
+    }
+
+    /// Returns whether newly drawn text should be rendered with the dim text
+    /// attribute.
+    #[must_use]
+    pub fn dim(&self) -> bool {
+        self.attrs.dim()
     }
 
     /// Returns whether newly drawn text should be rendered with the italic
@@ -753,7 +787,7 @@ impl Screen {
         self.attrs.inverse()
     }
 
-    fn grid(&self) -> &crate::grid::Grid {
+    pub(crate) fn grid(&self) -> &crate::grid::Grid {
         if self.mode(MODE_ALTERNATE_SCREEN) {
             &self.alternate_grid
         } else {
@@ -820,564 +854,613 @@ impl Screen {
             self.mouse_protocol_encoding = MouseProtocolEncoding::default();
         }
     }
-}
 
-impl Screen {
-    fn text(&mut self, c: char) {
+    fn set_cursor_style(&mut self, style: CursorStyle) {
+        self.cursor_style = style;
+    }
+
+    // determine the width of the character we're about to draw, and whether
+    // it makes sense to even attempt to draw a character of that width.
+    fn calculate_width(&self, c: char) -> Option<u16> {
         let pos = self.grid().pos();
         let size = self.grid().size();
-        let attrs = self.attrs;
 
         let width = c.width();
         if width.is_none() && (u32::from(c)) < 256 {
             // don't even try to draw control characters
-            return;
+            return None;
         }
-        let width = width
-            .unwrap_or(1)
-            .try_into()
-            // width() can only return 0, 1, or 2
+        let width = u16::try_from(width.unwrap_or(1))
+            // char::width() can only return 0, 1, 2, or 3
             .unwrap();
+        // TODO: this is invalid for U+17D8 which has a width of 3 for some
+        // reason, but adding triple width characters is going to be a
+        // massive pain just for this one character
+        let width = width.min(2);
+
+        // if the character is wider than the screen, we can't draw it, so
+        // just ignore it
+        if width > size.cols() {
+            return None;
+        }
+
+        // a continuation character without a base character before it is
+        // meaningless
+        if width == 0 && pos.col == 0 {
+            return None;
+        }
+
+        Some(width)
+    }
+
+    // if this is the initial codepoint in a new cell, we need to determine
+    // whether wrapping that character to the next row should set the row's
+    // wrapping flag
+    fn new_character_should_wrap(&self, width: u16) -> bool {
+        let pos = self.grid().pos();
+        let size = self.grid().size();
 
         // it doesn't make any sense to wrap if the last column in a row
-        // didn't already have contents. don't try to handle the case where a
-        // character wraps because there was only one column left in the
-        // previous row - literally everything handles this case differently,
-        // and this is tmux behavior (and also the simplest). i'm open to
-        // reconsidering this behavior, but only with a really good reason
-        // (xterm handles this by introducing the concept of triple width
-        // cells, which i really don't want to do).
+        // didn't already have contents. don't try to handle the case
+        // where a character wraps because there was only one column left
+        // in the previous row - literally everything handles this case
+        // differently, and this is tmux behavior (and also the
+        // simplest). i'm open to reconsidering this behavior, but only
+        // with a really good reason (xterm handles this by introducing
+        // the concept of triple width cells, which i really don't want
+        // to do).
         let mut wrap = false;
-        if pos.col > size.cols - width {
+        if pos.col + width > size.cols() {
             let last_cell = self
                 .grid()
                 .drawing_cell(crate::grid::Pos {
                     row: pos.row,
-                    col: size.cols - 1,
+                    col: size.cols() - 1,
                 })
                 // pos.row is valid, since it comes directly from
-                // self.grid().pos() which we assume to always have a valid
-                // row value. size.cols - 1 is also always a valid column.
+                // self.grid().pos() which we assume to always have a
+                // valid row value. size.cols - 1 is also always a valid
+                // column.
                 .unwrap();
             if last_cell.has_contents() || last_cell.is_wide_continuation() {
                 wrap = true;
             }
         }
-        self.grid_mut().col_wrap(width, wrap);
-        let pos = self.grid().pos();
 
-        if width == 0 {
-            if pos.col > 0 {
-                let mut prev_cell = self
+        wrap
+    }
+
+    // once we have drawn a character, clean up the wide character state of
+    // nearby cells that may have been disrupted.
+    fn text_cleanup(
+        &mut self,
+        base_pos: crate::grid::Pos,
+        cell_was_wide: bool,
+        cell_is_wide: bool,
+    ) {
+        let size = self.grid().size();
+        let attrs = self.attrs;
+
+        if base_pos.col > 0 {
+            let prev_cell = self
+                .grid_mut()
+                .drawing_cell_mut(crate::grid::Pos {
+                    row: base_pos.row,
+                    col: base_pos.col - 1,
+                })
+                // pos.row is assumed valid, and pos.col was just
+                // checked to be greater than 0.
+                .unwrap();
+            if prev_cell.is_wide() {
+                prev_cell.clear(*prev_cell.attrs());
+            }
+        }
+
+        if cell_was_wide && !cell_is_wide {
+            let next_cell = self
+                .grid_mut()
+                .drawing_cell_mut(crate::grid::Pos {
+                    row: base_pos.row,
+                    col: base_pos.col + 1,
+                })
+                // base_pos.row is assumed valid, and this cell previously
+                // was wide, so there must have been a continuation cell
+                // after it.
+                .unwrap();
+            next_cell.set(' ', attrs);
+        }
+
+        if cell_is_wide {
+            let hyperlink = self
+                .grid()
+                .drawing_cell(base_pos)
+                .unwrap()
+                .hyperlink
+                .clone();
+            let next_cell = self
+                .grid_mut()
+                .drawing_cell_mut(crate::grid::Pos {
+                    row: base_pos.row,
+                    col: base_pos.col + 1,
+                })
+                // A wide cell always has room for a continuation.
+                .unwrap();
+            if cell_was_wide {
+                next_cell.hyperlink = hyperlink;
+                return;
+            }
+            let next_cell_was_wide = next_cell.is_wide();
+            next_cell.clear(crate::attrs::Attrs::default());
+            next_cell.set_wide_continuation(true);
+            next_cell.hyperlink = hyperlink;
+            if next_cell_was_wide {
+                let next_next_cell = self
                     .grid_mut()
                     .drawing_cell_mut(crate::grid::Pos {
-                        row: pos.row,
-                        col: pos.col - 1,
+                        row: base_pos.row,
+                        col: base_pos.col + 2,
                     })
-                    // pos.row is valid, since it comes directly from
-                    // self.grid().pos() which we assume to always have a
-                    // valid row value. pos.col - 1 is valid because we just
-                    // checked for pos.col > 0.
+                    // the cell at base_pos.col + 1 was previously wide, so
+                    // it must have had a continuation cell after it.
                     .unwrap();
-                if prev_cell.is_wide_continuation() {
-                    prev_cell = self
-                        .grid_mut()
-                        .drawing_cell_mut(crate::grid::Pos {
-                            row: pos.row,
-                            col: pos.col - 2,
-                        })
-                        // pos.row is valid, since it comes directly from
-                        // self.grid().pos() which we assume to always have a
-                        // valid row value. we know pos.col - 2 is valid
-                        // because the cell at pos.col - 1 is a wide
-                        // continuation character, which means there must be
-                        // the first half of the wide character before it.
-                        .unwrap();
-                }
-                prev_cell.append(c);
-            } else if pos.row > 0 {
-                let prev_row = self
-                    .grid()
-                    .drawing_row(pos.row - 1)
-                    // pos.row is valid, since it comes directly from
-                    // self.grid().pos() which we assume to always have a
-                    // valid row value. pos.row - 1 is valid because we just
-                    // checked for pos.row > 0.
-                    .unwrap();
-                if prev_row.wrapped() {
-                    let mut prev_cell = self
-                        .grid_mut()
-                        .drawing_cell_mut(crate::grid::Pos {
-                            row: pos.row - 1,
-                            col: size.cols - 1,
-                        })
-                        // pos.row is valid, since it comes directly from
-                        // self.grid().pos() which we assume to always have a
-                        // valid row value. pos.row - 1 is valid because we
-                        // just checked for pos.row > 0. col of size.cols - 1
-                        // is always valid.
-                        .unwrap();
-                    if prev_cell.is_wide_continuation() {
-                        prev_cell = self
-                            .grid_mut()
-                            .drawing_cell_mut(crate::grid::Pos {
-                                row: pos.row - 1,
-                                col: size.cols - 2,
-                            })
-                            // pos.row is valid, since it comes directly from
-                            // self.grid().pos() which we assume to always
-                            // have a valid row value. pos.row - 1 is valid
-                            // because we just checked for pos.row > 0. col of
-                            // size.cols - 2 is valid because the cell at
-                            // size.cols - 1 is a wide continuation character,
-                            // so it must have the first half of the wide
-                            // character before it.
-                            .unwrap();
-                    }
-                    prev_cell.append(c);
+                next_next_cell.clear(attrs);
+                if base_pos.col + 2 == size.cols() - 1 {
+                    self.grid_mut()
+                        .drawing_row_mut(base_pos.row)
+                        .unwrap()
+                        .wrap(false);
                 }
             }
+        }
+    }
+}
+
+pub struct WrappedScreen<CB: crate::Callbacks> {
+    pub screen: Screen,
+    pub callbacks: CB,
+}
+
+impl<CB: crate::Callbacks> WrappedScreen<CB> {
+    /// Gets the `on_row` callback for methods like
+    /// [`crate::grid::Grid::scroll_up`].
+    fn on_row<'cb>(
+        screen: &Screen,
+        callbacks: &'cb mut CB,
+    ) -> impl FnMut(&crate::row::Row) + 'cb {
+        let is_alternate = screen.mode(MODE_ALTERNATE_SCREEN);
+        move |row| {
+            callbacks
+                .on_scroll(crate::capture::RowContents(row), is_alternate);
+        }
+    }
+
+    /// Resizes the screen, calling [`on_scroll`] for each row that is pushed
+    /// off the top of the screen's scrollback.
+    ///
+    /// [`on_scroll`]: crate::Callbacks::on_scroll
+    pub fn set_size_with_cb(
+        &mut self,
+        rows: core::num::NonZeroU16,
+        cols: core::num::NonZeroU16,
+    ) {
+        let callbacks = &mut self.callbacks;
+        self.screen
+            .grid
+            .set_size(crate::grid::Size { rows, cols }, |row| {
+                callbacks.on_scroll(crate::capture::RowContents(row), false);
+            });
+        self.screen.alternate_grid.set_size(
+            crate::grid::Size { rows, cols },
+            |row| {
+                callbacks.on_scroll(crate::capture::RowContents(row), true);
+            },
+        );
+    }
+
+    pub fn text(&mut self, c: char) {
+        let screen = &mut self.screen;
+        let pos = screen.grid().pos();
+        let attrs = screen.attrs;
+
+        let Some(width) = screen.calculate_width(c) else {
+            return;
+        };
+
+        // base_pos will always be set to a valid cell, so
+        // .drawing_cell(base_pos).unwrap() will always be valid
+        let mut base_pos;
+        let cell_was_wide;
+
+        if width > 0 {
+            let wrap = screen.new_character_should_wrap(width);
+            let on_row = Self::on_row(screen, &mut self.callbacks);
+            screen.grid_mut().col_wrap(width, wrap, on_row);
+            // col_wrap always sets self.grid().pos() to a valid cell
+            base_pos = screen.grid().pos();
+            cell_was_wide =
+                screen.grid().drawing_cell(base_pos).unwrap().is_wide();
+
+            let hyperlink = screen.hyperlink.clone();
+            let cell = screen.grid_mut().drawing_cell_mut(base_pos).unwrap();
+            cell.set(c, attrs);
+            cell.hyperlink = hyperlink;
+            screen.last_char = Some(c);
+            screen.grid_mut().col_inc(width);
         } else {
-            if self
-                .grid()
-                .drawing_cell(pos)
-                // pos.row is valid because we assume self.grid().pos() to
-                // always have a valid row value. pos.col is valid because we
-                // called col_wrap() immediately before this, which ensures
-                // that self.grid().pos().col has a valid value.
+            if c == '\u{fe0f}' && screen.grid().size().cols() == 1 {
+                // Emoji presentation can widen a cell beyond a one-column grid.
+                return;
+            }
+            // pos.row is valid, since it comes directly from
+            // self.grid().pos() which we assume to always have a
+            // valid row value. pos.col - 1 is valid because we just
+            // returned early if pos.col == 0.
+            base_pos = crate::grid::Pos {
+                row: pos.row,
+                col: pos.col - 1,
+            };
+            if screen
+                .grid_mut()
+                .drawing_cell_mut(base_pos)
                 .unwrap()
                 .is_wide_continuation()
             {
-                let prev_cell = self
-                    .grid_mut()
-                    .drawing_cell_mut(crate::grid::Pos {
-                        row: pos.row,
-                        col: pos.col - 1,
-                    })
-                    // pos.row is valid because we assume self.grid().pos() to
-                    // always have a valid row value. pos.col is valid because
-                    // we called col_wrap() immediately before this, which
-                    // ensures that self.grid().pos().col has a valid value.
-                    // pos.col - 1 is valid because the cell at pos.col is a
-                    // wide continuation character, so it must have the first
-                    // half of the wide character before it.
-                    .unwrap();
-                prev_cell.clear(attrs);
+                // pos.row is valid, since it comes directly from
+                // self.grid().pos() which we assume to always have a
+                // valid row value. we know pos.col - 2 is valid
+                // because the cell at pos.col - 1 is a wide
+                // continuation character, which means there must be
+                // the first half of the wide character before it.
+                base_pos = crate::grid::Pos {
+                    row: pos.row,
+                    col: pos.col - 2,
+                };
             }
+            cell_was_wide =
+                screen.grid().drawing_cell(base_pos).unwrap().is_wide();
 
-            if self
-                .grid()
-                .drawing_cell(pos)
-                // pos.row is valid because we assume self.grid().pos() to
-                // always have a valid row value. pos.col is valid because we
-                // called col_wrap() immediately before this, which ensures
-                // that self.grid().pos().col has a valid value.
-                .unwrap()
-                .is_wide()
-            {
-                let next_cell = self
-                    .grid_mut()
-                    .drawing_cell_mut(crate::grid::Pos {
-                        row: pos.row,
-                        col: pos.col + 1,
-                    })
-                    // pos.row is valid because we assume self.grid().pos() to
-                    // always have a valid row value. pos.col is valid because
-                    // we called col_wrap() immediately before this, which
-                    // ensures that self.grid().pos().col has a valid value.
-                    // pos.col + 1 is valid because the cell at pos.col is a
-                    // wide character, so it must have the second half of the
-                    // wide character after it.
-                    .unwrap();
-                next_cell.set(' ', attrs);
-            }
-
-            let hyperlink = self.hyperlink.clone();
-            let cell = self
+            screen
                 .grid_mut()
-                .drawing_cell_mut(pos)
-                // pos.row is valid because we assume self.grid().pos() to
-                // always have a valid row value. pos.col is valid because we
-                // called col_wrap() immediately before this, which ensures
-                // that self.grid().pos().col has a valid value.
-                .unwrap();
-            cell.set(c, attrs);
-            cell.set_hyperlink(hyperlink.clone());
-            self.grid_mut().col_inc(1);
-            if width > 1 {
-                let pos = self.grid().pos();
-                if self
-                    .grid()
-                    .drawing_cell(pos)
-                    // pos.row is valid because we assume self.grid().pos() to
-                    // always have a valid row value. pos.col is valid because
-                    // we called col_wrap() earlier, which ensures that
-                    // self.grid().pos().col has a valid value. this is true
-                    // even though we just called col_inc, because this branch
-                    // only happens if width > 1, and col_wrap takes width
-                    // into account.
-                    .unwrap()
-                    .is_wide()
-                {
-                    let next_next_pos = crate::grid::Pos {
-                        row: pos.row,
-                        col: pos.col + 1,
-                    };
-                    let next_next_cell = self
-                        .grid_mut()
-                        .drawing_cell_mut(next_next_pos)
-                        // pos.row is valid because we assume
-                        // self.grid().pos() to always have a valid row value.
-                        // pos.col is valid because we called col_wrap()
-                        // earlier, which ensures that self.grid().pos().col
-                        // has a valid value. this is true even though we just
-                        // called col_inc, because this branch only happens if
-                        // width > 1, and col_wrap takes width into account.
-                        // pos.col + 1 is valid because the cell at pos.col is
-                        // wide, and so it must have the second half of the
-                        // wide character after it.
-                        .unwrap();
-                    next_next_cell.clear(attrs);
-                    if next_next_pos.col == size.cols - 1 {
-                        self.grid_mut()
-                            .drawing_row_mut(pos.row)
-                            // we assume self.grid().pos().row is always valid
-                            .unwrap()
-                            .wrap(false);
-                    }
+                .drawing_cell_mut(base_pos)
+                .unwrap()
+                .append(c);
+            let cell_is_wide =
+                screen.grid().drawing_cell(base_pos).unwrap().is_wide();
+            if !cell_was_wide && cell_is_wide {
+                if pos.col == screen.grid().size().cols() {
+                    // Take the cell before wrapping, which can scroll its row.
+                    let cell =
+                        screen.grid_mut().drawing_cell_mut(base_pos).unwrap();
+                    let mut blank = crate::Cell::new();
+                    blank.clear(attrs);
+                    let widened = core::mem::replace(cell, blank);
+                    let on_row = Self::on_row(screen, &mut self.callbacks);
+                    screen.grid_mut().col_wrap(1, false, on_row);
+                    base_pos = screen.grid().pos();
+                    *screen.grid_mut().drawing_cell_mut(base_pos).unwrap() =
+                        widened;
+                    screen.grid_mut().col_inc(2);
+                } else {
+                    screen.grid_mut().col_inc(1);
                 }
-                let next_cell = self
-                    .grid_mut()
-                    .drawing_cell_mut(pos)
-                    // pos.row is valid because we assume self.grid().pos() to
-                    // always have a valid row value. pos.col is valid because
-                    // we called col_wrap() earlier, which ensures that
-                    // self.grid().pos().col has a valid value. this is true
-                    // even though we just called col_inc, because this branch
-                    // only happens if width > 1, and col_wrap takes width
-                    // into account.
-                    .unwrap();
-                next_cell.clear(crate::attrs::Attrs::default());
-                next_cell.set_wide_continuation(true);
-                next_cell.set_hyperlink(hyperlink);
-                self.grid_mut().col_inc(1);
             }
         }
+
+        let cell_is_wide =
+            screen.grid().drawing_cell(base_pos).unwrap().is_wide();
+
+        screen.text_cleanup(base_pos, cell_was_wide, cell_is_wide);
     }
 
     // control codes
 
-    fn bel(&mut self) {
-        self.audible_bell_count += 1;
+    pub fn bs(&mut self) {
+        self.screen.grid_mut().col_dec(1);
     }
 
-    fn bs(&mut self) {
-        self.grid_mut().col_dec(1);
+    pub fn tab(&mut self) {
+        self.screen.grid_mut().col_tab();
     }
 
-    fn tab(&mut self) {
-        self.grid_mut().col_tab();
+    pub fn lf(&mut self) {
+        let on_row = Self::on_row(&self.screen, &mut self.callbacks);
+        self.screen.grid_mut().row_inc_scroll(1, on_row);
     }
 
-    fn lf(&mut self) {
-        self.grid_mut().row_inc_scroll(1);
-    }
-
-    fn vt(&mut self) {
+    pub fn vt(&mut self) {
         self.lf();
     }
 
-    fn ff(&mut self) {
+    pub fn ff(&mut self) {
         self.lf();
     }
 
-    fn cr(&mut self) {
-        self.grid_mut().col_set(0);
+    pub fn cr(&mut self) {
+        self.screen.grid_mut().col_set(0);
     }
 
     // escape codes
 
     // ESC 7
-    fn decsc(&mut self) {
-        self.save_cursor();
+    pub fn decsc(&mut self) {
+        self.screen.save_cursor();
     }
 
     // ESC 8
-    fn decrc(&mut self) {
-        self.restore_cursor();
+    pub fn decrc(&mut self) {
+        self.screen.restore_cursor();
     }
 
     // ESC =
-    fn deckpam(&mut self) {
-        self.set_mode(MODE_APPLICATION_KEYPAD);
+    pub fn deckpam(&mut self) {
+        self.screen.set_mode(MODE_APPLICATION_KEYPAD);
     }
 
     // ESC >
-    fn deckpnm(&mut self) {
-        self.clear_mode(MODE_APPLICATION_KEYPAD);
+    pub fn deckpnm(&mut self) {
+        self.screen.clear_mode(MODE_APPLICATION_KEYPAD);
     }
 
     // ESC M
-    fn ri(&mut self) {
-        self.grid_mut().row_dec_scroll(1);
+    pub fn ri(&mut self) {
+        self.screen.grid_mut().row_dec_scroll(1);
     }
 
     // ESC c
-    fn ris(&mut self) {
-        let title = self.title.clone();
-        let icon_name = self.icon_name.clone();
-        let audible_bell_count = self.audible_bell_count;
-        let visual_bell_count = self.visual_bell_count;
-        let errors = self.errors;
-
-        *self = Self::new(self.grid.size(), self.grid.scrollback_len());
-
-        self.title = title;
-        self.icon_name = icon_name;
-        self.audible_bell_count = audible_bell_count;
-        self.visual_bell_count = visual_bell_count;
-        self.errors = errors;
-    }
-
-    // ESC g
-    fn vb(&mut self) {
-        self.visual_bell_count += 1;
+    pub fn ris(&mut self) {
+        self.screen = Screen::new(
+            self.screen.grid.size(),
+            self.screen.grid.scrollback_capacity(),
+        );
     }
 
     // csi codes
 
+    // CSI SP
+    pub(crate) fn decscusr(
+        &mut self,
+        cursor_style: u16,
+        mut unhandled: impl FnMut(&mut Self),
+    ) {
+        match cursor_style {
+            0 => self.screen.set_cursor_style(CursorStyle::Default),
+            1 => self.screen.set_cursor_style(CursorStyle::BlinkBlock),
+            2 => self.screen.set_cursor_style(CursorStyle::SteadyBlock),
+            3 => self.screen.set_cursor_style(CursorStyle::BlinkUnderline),
+            4 => self.screen.set_cursor_style(CursorStyle::SteadyUnderline),
+            5 => self.screen.set_cursor_style(CursorStyle::BlinkVerticalBar),
+            6 => self.screen.set_cursor_style(CursorStyle::SteadyVerticalBar),
+            _ => unhandled(self),
+        }
+    }
+
     // CSI @
-    fn ich(&mut self, count: u16) {
-        self.grid_mut().insert_cells(count);
+    pub fn ich(&mut self, count: u16) {
+        self.screen.grid_mut().insert_cells(count);
     }
 
     // CSI A
-    fn cuu(&mut self, offset: u16) {
-        self.grid_mut().row_dec_clamp(offset);
+    pub fn cuu(&mut self, offset: u16) {
+        self.screen.grid_mut().row_dec_clamp(offset);
     }
 
     // CSI B
-    fn cud(&mut self, offset: u16) {
-        self.grid_mut().row_inc_clamp(offset);
+    pub fn cud(&mut self, offset: u16) {
+        self.screen.grid_mut().row_inc_clamp(offset);
     }
 
     // CSI C
-    fn cuf(&mut self, offset: u16) {
-        self.grid_mut().col_inc_clamp(offset);
+    pub fn cuf(&mut self, offset: u16) {
+        self.screen.grid_mut().col_inc_clamp(offset);
     }
 
     // CSI D
-    fn cub(&mut self, offset: u16) {
-        self.grid_mut().col_dec(offset);
+    pub fn cub(&mut self, offset: u16) {
+        self.screen.grid_mut().col_dec(offset);
+    }
+
+    // CSI E
+    pub fn cnl(&mut self, offset: u16) {
+        self.screen.grid_mut().col_set(0);
+        self.screen.grid_mut().row_inc_clamp(offset);
+    }
+
+    // CSI F
+    pub fn cpl(&mut self, offset: u16) {
+        self.screen.grid_mut().col_set(0);
+        self.screen.grid_mut().row_dec_clamp(offset);
     }
 
     // CSI G
-    fn cha(&mut self, col: u16) {
-        self.grid_mut().col_set(col - 1);
+    pub fn cha(&mut self, col: u16) {
+        self.screen.grid_mut().col_set(col - 1);
+    }
+
+    // CSI `  (HPA - Horizontal Position Absolute, equivalent to CHA)
+    pub(crate) fn hpa(&mut self, col: u16) {
+        self.cha(col);
+    }
+
+    // CSI b (REP - Repeat last printed character)
+    pub(crate) fn rep(&mut self, count: u16) {
+        if let Some(c) = self.screen.last_char {
+            for _ in 0..count {
+                self.text(c);
+            }
+        }
     }
 
     // CSI H
-    fn cup(&mut self, (row, col): (u16, u16)) {
-        self.grid_mut().set_pos(crate::grid::Pos {
+    pub fn cup(&mut self, (row, col): (u16, u16)) {
+        self.screen.grid_mut().set_pos(crate::grid::Pos {
             row: row - 1,
             col: col - 1,
         });
     }
 
     // CSI J
-    fn ed(&mut self, mode: u16) {
-        let attrs = self.attrs;
+    pub fn ed(&mut self, mode: u16, mut unhandled: impl FnMut(&mut Self)) {
+        let attrs = self.screen.attrs;
         match mode {
-            0 => self.grid_mut().erase_all_forward(attrs),
-            1 => self.grid_mut().erase_all_backward(attrs),
-            2 => self.grid_mut().erase_all(attrs),
-            n => {
-                log::debug!("unhandled ED mode: {n}");
+            0 => self.screen.grid_mut().erase_all_forward(attrs),
+            1 => self.screen.grid_mut().erase_all_backward(attrs),
+            2 => self.screen.grid_mut().erase_all(attrs),
+            3 => {
+                let on_row = Self::on_row(&self.screen, &mut self.callbacks);
+                self.screen.grid_mut().erase_all_scrollback(on_row);
             }
+            _ => unhandled(self),
         }
     }
 
     // CSI ? J
-    fn decsed(&mut self, mode: u16) {
-        self.ed(mode);
+    pub fn decsed(&mut self, mode: u16, unhandled: impl FnMut(&mut Self)) {
+        self.ed(mode, unhandled);
     }
 
     // CSI K
-    fn el(&mut self, mode: u16) {
-        let attrs = self.attrs;
+    pub fn el(&mut self, mode: u16, mut unhandled: impl FnMut(&mut Self)) {
+        let attrs = self.screen.attrs;
         match mode {
-            0 => self.grid_mut().erase_row_forward(attrs),
-            1 => self.grid_mut().erase_row_backward(attrs),
-            2 => self.grid_mut().erase_row(attrs),
-            n => {
-                log::debug!("unhandled EL mode: {n}");
-            }
+            0 => self.screen.grid_mut().erase_row_forward(attrs),
+            1 => self.screen.grid_mut().erase_row_backward(attrs),
+            2 => self.screen.grid_mut().erase_row(attrs),
+            _ => unhandled(self),
         }
     }
 
     // CSI ? K
-    fn decsel(&mut self, mode: u16) {
-        self.el(mode);
+    pub fn decsel(&mut self, mode: u16, unhandled: impl FnMut(&mut Self)) {
+        self.el(mode, unhandled);
     }
 
     // CSI L
-    fn il(&mut self, count: u16) {
-        self.grid_mut().insert_lines(count);
+    pub fn il(&mut self, count: u16) {
+        self.screen.grid_mut().insert_lines(count);
     }
 
     // CSI M
-    fn dl(&mut self, count: u16) {
-        self.grid_mut().delete_lines(count);
+    pub fn dl(&mut self, count: u16) {
+        self.screen.grid_mut().delete_lines(count);
     }
 
     // CSI P
-    fn dch(&mut self, count: u16) {
-        self.grid_mut().delete_cells(count);
+    pub fn dch(&mut self, count: u16) {
+        self.screen.grid_mut().delete_cells(count);
     }
 
     // CSI S
-    fn su(&mut self, count: u16) {
-        self.grid_mut().scroll_up(count);
+    pub fn su(&mut self, count: u16) {
+        let on_row = Self::on_row(&self.screen, &mut self.callbacks);
+        self.screen.grid_mut().scroll_up(count, on_row);
     }
 
     // CSI T
-    fn sd(&mut self, count: u16) {
-        self.grid_mut().scroll_down(count);
+    pub fn sd(&mut self, count: u16) {
+        self.screen.grid_mut().scroll_down(count);
     }
 
     // CSI X
-    fn ech(&mut self, count: u16) {
-        let attrs = self.attrs;
-        self.grid_mut().erase_cells(count, attrs);
+    pub fn ech(&mut self, count: u16) {
+        let attrs = self.screen.attrs;
+        self.screen.grid_mut().erase_cells(count, attrs);
     }
 
     // CSI d
-    fn vpa(&mut self, row: u16) {
-        self.grid_mut().row_set(row - 1);
-    }
-
-    // CSI h
-    #[allow(clippy::unused_self)]
-    fn sm(&mut self, params: &vte::Params) {
-        // nothing, i think?
-        if log::log_enabled!(log::Level::Debug) {
-            log::debug!("unhandled SM mode: {}", param_str(params));
-        }
+    pub fn vpa(&mut self, row: u16) {
+        self.screen.grid_mut().row_set(row - 1);
     }
 
     // CSI ? h
-    fn decset(&mut self, params: &vte::Params) {
+    pub fn decset(
+        &mut self,
+        params: &vte::Params,
+        mut unhandled: impl FnMut(&mut Self),
+    ) {
         for param in params {
+            let screen = &mut self.screen;
             match param {
-                &[1] => self.set_mode(MODE_APPLICATION_CURSOR),
-                &[6] => self.grid_mut().set_origin_mode(true),
-                &[9] => self.set_mouse_mode(MouseProtocolMode::Press),
-                &[25] => self.clear_mode(MODE_HIDE_CURSOR),
-                &[47] => self.enter_alternate_grid(),
-                &[1000] => {
-                    self.set_mouse_mode(MouseProtocolMode::PressRelease);
+                [1] => screen.set_mode(MODE_APPLICATION_CURSOR),
+                [6] => screen.grid_mut().set_origin_mode(true),
+                [9] => screen.set_mouse_mode(MouseProtocolMode::Press),
+                [25] => screen.clear_mode(MODE_HIDE_CURSOR),
+                [47] => screen.enter_alternate_grid(),
+                [1000] => {
+                    screen.set_mouse_mode(MouseProtocolMode::PressRelease);
                 }
-                &[1002] => {
-                    self.set_mouse_mode(MouseProtocolMode::ButtonMotion);
+                [1002] => {
+                    screen.set_mouse_mode(MouseProtocolMode::ButtonMotion);
                 }
-                &[1003] => self.set_mouse_mode(MouseProtocolMode::AnyMotion),
-                &[1005] => {
-                    self.set_mouse_encoding(MouseProtocolEncoding::Utf8);
+                [1003] => screen.set_mouse_mode(MouseProtocolMode::AnyMotion),
+                [1005] => {
+                    screen.set_mouse_encoding(MouseProtocolEncoding::Utf8);
                 }
-                &[1006] => {
-                    self.set_mouse_encoding(MouseProtocolEncoding::Sgr);
+                [1006] => {
+                    screen.set_mouse_encoding(MouseProtocolEncoding::Sgr);
                 }
-                &[1049] => {
+                [1049] => {
                     self.decsc();
-                    self.alternate_grid.clear();
-                    self.enter_alternate_grid();
+                    self.screen.alternate_grid.clear();
+                    self.screen.enter_alternate_grid();
                 }
-                &[2004] => self.set_mode(MODE_BRACKETED_PASTE),
-                ns => {
-                    if log::log_enabled!(log::Level::Debug) {
-                        let n = if ns.len() == 1 {
-                            format!(
-                                "{}",
-                                // we just checked that ns.len() == 1, so 0
-                                // must be valid
-                                ns[0]
-                            )
-                        } else {
-                            format!("{ns:?}")
-                        };
-                        log::debug!("unhandled DECSET mode: {n}");
-                    }
-                }
+                [2004] => screen.set_mode(MODE_BRACKETED_PASTE),
+                _ => unhandled(self),
             }
         }
     }
 
-    // CSI l
-    #[allow(clippy::unused_self)]
-    fn rm(&mut self, params: &vte::Params) {
-        // nothing, i think?
-        if log::log_enabled!(log::Level::Debug) {
-            log::debug!("unhandled RM mode: {}", param_str(params));
-        }
-    }
-
     // CSI ? l
-    fn decrst(&mut self, params: &vte::Params) {
+    pub fn decrst(
+        &mut self,
+        params: &vte::Params,
+        mut unhandled: impl FnMut(&mut Self),
+    ) {
         for param in params {
+            let screen = &mut self.screen;
             match param {
-                &[1] => self.clear_mode(MODE_APPLICATION_CURSOR),
-                &[6] => self.grid_mut().set_origin_mode(false),
-                &[9] => self.clear_mouse_mode(MouseProtocolMode::Press),
-                &[25] => self.set_mode(MODE_HIDE_CURSOR),
-                &[47] => {
-                    self.exit_alternate_grid();
+                [1] => screen.clear_mode(MODE_APPLICATION_CURSOR),
+                [6] => screen.grid_mut().set_origin_mode(false),
+                [9] => screen.clear_mouse_mode(MouseProtocolMode::Press),
+                [25] => screen.set_mode(MODE_HIDE_CURSOR),
+                [47] => {
+                    screen.exit_alternate_grid();
                 }
-                &[1000] => {
-                    self.clear_mouse_mode(MouseProtocolMode::PressRelease);
+                [1000] => {
+                    screen.clear_mouse_mode(MouseProtocolMode::PressRelease);
                 }
-                &[1002] => {
-                    self.clear_mouse_mode(MouseProtocolMode::ButtonMotion);
+                [1002] => {
+                    screen.clear_mouse_mode(MouseProtocolMode::ButtonMotion);
                 }
-                &[1003] => {
-                    self.clear_mouse_mode(MouseProtocolMode::AnyMotion);
+                [1003] => {
+                    screen.clear_mouse_mode(MouseProtocolMode::AnyMotion);
                 }
-                &[1005] => {
-                    self.clear_mouse_encoding(MouseProtocolEncoding::Utf8);
+                [1005] => {
+                    screen.clear_mouse_encoding(MouseProtocolEncoding::Utf8);
                 }
-                &[1006] => {
-                    self.clear_mouse_encoding(MouseProtocolEncoding::Sgr);
+                [1006] => {
+                    screen.clear_mouse_encoding(MouseProtocolEncoding::Sgr);
                 }
-                &[1049] => {
-                    self.exit_alternate_grid();
+                [1049] => {
+                    screen.exit_alternate_grid();
                     self.decrc();
                 }
-                &[2004] => self.clear_mode(MODE_BRACKETED_PASTE),
-                ns => {
-                    if log::log_enabled!(log::Level::Debug) {
-                        let n = if ns.len() == 1 {
-                            format!(
-                                "{}",
-                                // we just checked that ns.len() == 1, so 0
-                                // must be valid
-                                ns[0]
-                            )
-                        } else {
-                            format!("{ns:?}")
-                        };
-                        log::debug!("unhandled DECRST mode: {n}");
-                    }
-                }
+                [2004] => screen.clear_mode(MODE_BRACKETED_PASTE),
+                _ => unhandled(self),
             }
         }
     }
 
     // CSI m
-    fn sgr(&mut self, params: &vte::Params) {
+    pub fn sgr(
+        &mut self,
+        params: &vte::Params,
+        mut unhandled: impl FnMut(&mut Self),
+    ) {
         // XXX really i want to just be able to pass in a default Params
         // instance with a 0 in it, but vte doesn't allow creating new Params
         // instances
         if params.is_empty() {
-            self.attrs = crate::attrs::Attrs::default();
+            self.screen.attrs = crate::attrs::Attrs::default();
             return;
         }
 
@@ -1413,372 +1496,93 @@ impl Screen {
         }
 
         loop {
+            let screen = &mut self.screen;
             match next_param!() {
-                &[0] => self.attrs = crate::attrs::Attrs::default(),
-                &[1] => self.attrs.set_bold(true),
-                &[3] => self.attrs.set_italic(true),
-                &[4] => self.attrs.set_underline(true),
-                &[7] => self.attrs.set_inverse(true),
-                &[22] => self.attrs.set_bold(false),
-                &[23] => self.attrs.set_italic(false),
-                &[24] => self.attrs.set_underline(false),
-                &[27] => self.attrs.set_inverse(false),
-                &[n] if (30..=37).contains(&n) => {
-                    self.attrs.fgcolor =
-                        crate::attrs::Color::Idx(to_u8!(n) - 30);
+                [0] => screen.attrs = crate::attrs::Attrs::default(),
+                [1] => screen.attrs.set_bold(),
+                [2] => screen.attrs.set_dim(),
+                [3] => screen.attrs.set_italic(true),
+                [4] => screen.attrs.set_underline(true),
+                [7] => screen.attrs.set_inverse(true),
+                [22] => screen.attrs.set_normal_intensity(),
+                [23] => screen.attrs.set_italic(false),
+                [24] => screen.attrs.set_underline(false),
+                [27] => screen.attrs.set_inverse(false),
+                [n] if (30..=37).contains(n) => {
+                    screen.attrs.fgcolor = crate::Color::Idx(to_u8!(*n) - 30);
                 }
-                &[38, 2, r, g, b] => {
-                    self.attrs.fgcolor = crate::attrs::Color::Rgb(
-                        to_u8!(r),
-                        to_u8!(g),
-                        to_u8!(b),
-                    );
+                [38, 2, r, g, b] => {
+                    screen.attrs.fgcolor =
+                        crate::Color::Rgb(to_u8!(*r), to_u8!(*g), to_u8!(*b));
                 }
-                &[38, 5, i] => {
-                    self.attrs.fgcolor = crate::attrs::Color::Idx(to_u8!(i));
+                [38, 5, i] => {
+                    screen.attrs.fgcolor = crate::Color::Idx(to_u8!(*i));
                 }
-                &[38] => match next_param!() {
-                    &[2] => {
+                [38] => match next_param!() {
+                    [2] => {
                         let r = next_param_u8!();
                         let g = next_param_u8!();
                         let b = next_param_u8!();
-                        self.attrs.fgcolor =
-                            crate::attrs::Color::Rgb(r, g, b);
+                        screen.attrs.fgcolor = crate::Color::Rgb(r, g, b);
                     }
-                    &[5] => {
-                        self.attrs.fgcolor =
-                            crate::attrs::Color::Idx(next_param_u8!());
+                    [5] => {
+                        screen.attrs.fgcolor =
+                            crate::Color::Idx(next_param_u8!());
                     }
-                    ns => {
-                        if log::log_enabled!(log::Level::Debug) {
-                            let n = if ns.len() == 1 {
-                                format!(
-                                    "{}",
-                                    // we just checked that ns.len() == 1, so
-                                    // 0 must be valid
-                                    ns[0]
-                                )
-                            } else {
-                                format!("{ns:?}")
-                            };
-                            log::debug!("unhandled SGR mode: 38 {n}");
-                        }
+                    _ => {
+                        unhandled(self);
                         return;
                     }
                 },
-                &[39] => {
-                    self.attrs.fgcolor = crate::attrs::Color::Default;
+                [39] => {
+                    screen.attrs.fgcolor = crate::Color::Default;
                 }
-                &[n] if (40..=47).contains(&n) => {
-                    self.attrs.bgcolor =
-                        crate::attrs::Color::Idx(to_u8!(n) - 40);
+                [n] if (40..=47).contains(n) => {
+                    screen.attrs.bgcolor = crate::Color::Idx(to_u8!(*n) - 40);
                 }
-                &[48, 2, r, g, b] => {
-                    self.attrs.bgcolor = crate::attrs::Color::Rgb(
-                        to_u8!(r),
-                        to_u8!(g),
-                        to_u8!(b),
-                    );
+                [48, 2, r, g, b] => {
+                    screen.attrs.bgcolor =
+                        crate::Color::Rgb(to_u8!(*r), to_u8!(*g), to_u8!(*b));
                 }
-                &[48, 5, i] => {
-                    self.attrs.bgcolor = crate::attrs::Color::Idx(to_u8!(i));
+                [48, 5, i] => {
+                    screen.attrs.bgcolor = crate::Color::Idx(to_u8!(*i));
                 }
-                &[48] => match next_param!() {
-                    &[2] => {
+                [48] => match next_param!() {
+                    [2] => {
                         let r = next_param_u8!();
                         let g = next_param_u8!();
                         let b = next_param_u8!();
-                        self.attrs.bgcolor =
-                            crate::attrs::Color::Rgb(r, g, b);
+                        screen.attrs.bgcolor = crate::Color::Rgb(r, g, b);
                     }
-                    &[5] => {
-                        self.attrs.bgcolor =
-                            crate::attrs::Color::Idx(next_param_u8!());
+                    [5] => {
+                        screen.attrs.bgcolor =
+                            crate::Color::Idx(next_param_u8!());
                     }
-                    ns => {
-                        if log::log_enabled!(log::Level::Debug) {
-                            let n = if ns.len() == 1 {
-                                format!(
-                                    "{}",
-                                    // we just checked that ns.len() == 1, so
-                                    // 0 must be valid
-                                    ns[0]
-                                )
-                            } else {
-                                format!("{ns:?}")
-                            };
-                            log::debug!("unhandled SGR mode: 48 {n}");
-                        }
+                    _ => {
+                        unhandled(self);
                         return;
                     }
                 },
-                &[49] => {
-                    self.attrs.bgcolor = crate::attrs::Color::Default;
+                [49] => {
+                    screen.attrs.bgcolor = crate::Color::Default;
                 }
-                &[n] if (90..=97).contains(&n) => {
-                    self.attrs.fgcolor =
-                        crate::attrs::Color::Idx(to_u8!(n) - 82);
+                [n] if (90..=97).contains(n) => {
+                    screen.attrs.fgcolor = crate::Color::Idx(to_u8!(*n) - 82);
                 }
-                &[n] if (100..=107).contains(&n) => {
-                    self.attrs.bgcolor =
-                        crate::attrs::Color::Idx(to_u8!(n) - 92);
+                [n] if (100..=107).contains(n) => {
+                    screen.attrs.bgcolor = crate::Color::Idx(to_u8!(*n) - 92);
                 }
-                ns => {
-                    if log::log_enabled!(log::Level::Debug) {
-                        let n = if ns.len() == 1 {
-                            format!(
-                                "{}",
-                                // we just checked that ns.len() == 1, so 0
-                                // must be valid
-                                ns[0]
-                            )
-                        } else {
-                            format!("{ns:?}")
-                        };
-                        log::debug!("unhandled SGR mode: {n}");
-                    }
-                }
+                _ => unhandled(self),
             }
         }
     }
 
     // CSI r
-    fn decstbm(&mut self, (top, bottom): (u16, u16)) {
-        self.grid_mut().set_scroll_region(top - 1, bottom - 1);
+    pub fn decstbm(&mut self, (top, bottom): (u16, u16)) {
+        self.screen
+            .grid_mut()
+            .set_scroll_region(top - 1, bottom - 1);
     }
-
-    // osc codes
-
-    fn osc0(&mut self, s: &[u8]) {
-        self.osc1(s);
-        self.osc2(s);
-    }
-
-    fn osc1(&mut self, s: &[u8]) {
-        if let Ok(s) = std::str::from_utf8(s) {
-            self.icon_name = s.to_string();
-        }
-    }
-
-    fn osc2(&mut self, s: &[u8]) {
-        if let Ok(s) = std::str::from_utf8(s) {
-            self.title = s.to_string();
-        }
-    }
-}
-
-impl vte::Perform for Screen {
-    fn print(&mut self, c: char) {
-        if c == '\u{fffd}' || ('\u{80}'..'\u{a0}').contains(&c) {
-            self.errors = self.errors.saturating_add(1);
-        }
-        self.text(c);
-    }
-
-    fn execute(&mut self, b: u8) {
-        match b {
-            7 => self.bel(),
-            8 => self.bs(),
-            9 => self.tab(),
-            10 => self.lf(),
-            11 => self.vt(),
-            12 => self.ff(),
-            13 => self.cr(),
-            // we don't implement shift in/out alternate character sets, but
-            // it shouldn't count as an "error"
-            14 | 15 => {}
-            _ => {
-                self.errors = self.errors.saturating_add(1);
-                log::debug!("unhandled control character: {b}");
-            }
-        }
-    }
-
-    fn esc_dispatch(&mut self, intermediates: &[u8], _ignore: bool, b: u8) {
-        intermediates.first().map_or_else(
-            || match b {
-                b'7' => self.decsc(),
-                b'8' => self.decrc(),
-                b'=' => self.deckpam(),
-                b'>' => self.deckpnm(),
-                b'M' => self.ri(),
-                b'c' => self.ris(),
-                b'g' => self.vb(),
-                _ => {
-                    log::debug!("unhandled escape code: ESC {b}");
-                }
-            },
-            |i| {
-                log::debug!("unhandled escape code: ESC {i} {b}");
-            },
-        );
-    }
-
-    fn csi_dispatch(
-        &mut self,
-        params: &vte::Params,
-        intermediates: &[u8],
-        _ignore: bool,
-        c: char,
-    ) {
-        match intermediates.first() {
-            None => match c {
-                '@' => self.ich(canonicalize_params_1(params, 1)),
-                'A' => self.cuu(canonicalize_params_1(params, 1)),
-                'B' => self.cud(canonicalize_params_1(params, 1)),
-                'C' => self.cuf(canonicalize_params_1(params, 1)),
-                'D' => self.cub(canonicalize_params_1(params, 1)),
-                'G' => self.cha(canonicalize_params_1(params, 1)),
-                'H' => self.cup(canonicalize_params_2(params, 1, 1)),
-                'J' => self.ed(canonicalize_params_1(params, 0)),
-                'K' => self.el(canonicalize_params_1(params, 0)),
-                'L' => self.il(canonicalize_params_1(params, 1)),
-                'M' => self.dl(canonicalize_params_1(params, 1)),
-                'P' => self.dch(canonicalize_params_1(params, 1)),
-                'S' => self.su(canonicalize_params_1(params, 1)),
-                'T' => self.sd(canonicalize_params_1(params, 1)),
-                'X' => self.ech(canonicalize_params_1(params, 1)),
-                'd' => self.vpa(canonicalize_params_1(params, 1)),
-                'h' => self.sm(params),
-                'l' => self.rm(params),
-                'm' => self.sgr(params),
-                'r' => self.decstbm(canonicalize_params_decstbm(
-                    params,
-                    self.grid().size(),
-                )),
-                _ => {
-                    if log::log_enabled!(log::Level::Debug) {
-                        log::debug!(
-                            "unhandled csi sequence: CSI {} {}",
-                            param_str(params),
-                            c
-                        );
-                    }
-                }
-            },
-            Some(b'!') if c == 'p' => self.hyperlink = None,
-            Some(b'?') => match c {
-                'J' => self.decsed(canonicalize_params_1(params, 0)),
-                'K' => self.decsel(canonicalize_params_1(params, 0)),
-                'h' => self.decset(params),
-                'l' => self.decrst(params),
-                _ => {
-                    if log::log_enabled!(log::Level::Debug) {
-                        log::debug!(
-                            "unhandled csi sequence: CSI ? {} {}",
-                            param_str(params),
-                            c
-                        );
-                    }
-                }
-            },
-            Some(i) => {
-                if log::log_enabled!(log::Level::Debug) {
-                    log::debug!(
-                        "unhandled csi sequence: CSI {} {} {}",
-                        i,
-                        param_str(params),
-                        c
-                    );
-                }
-            }
-        }
-    }
-
-    fn osc_dispatch(&mut self, params: &[&[u8]], _bel_terminated: bool) {
-        match (params.get(0), params.get(1)) {
-            (Some(&b"0"), Some(s)) => self.osc0(s),
-            (Some(&b"1"), Some(s)) => self.osc1(s),
-            (Some(&b"2"), Some(s)) => self.osc2(s),
-            (Some(&b"8"), Some(_)) if params.len() >= 3 => {
-                // At vte 0.11's parameter or byte limit the URI may be truncated.
-                if params.len() >= 16 || params.iter().map(|p| p.len()).sum::<usize>() >= 1024 {
-                    self.hyperlink = None;
-                    return;
-                }
-                // vte splits every semicolon, including any inside the URI.
-                let uri = params[2..].join(&b';');
-                self.hyperlink = std::str::from_utf8(&uri)
-                    .ok()
-                    .filter(|uri| !uri.is_empty())
-                    .map(std::sync::Arc::from);
-            }
-            _ => {
-                if log::log_enabled!(log::Level::Debug) {
-                    log::debug!(
-                        "unhandled osc sequence: OSC {}",
-                        osc_param_str(params),
-                    );
-                }
-            }
-        }
-    }
-
-    fn hook(
-        &mut self,
-        params: &vte::Params,
-        intermediates: &[u8],
-        _ignore: bool,
-        action: char,
-    ) {
-        if log::log_enabled!(log::Level::Debug) {
-            intermediates.first().map_or_else(
-                || {
-                    log::debug!(
-                        "unhandled dcs sequence: DCS {} {}",
-                        param_str(params),
-                        action,
-                    );
-                },
-                |i| {
-                    log::debug!(
-                        "unhandled dcs sequence: DCS {} {} {}",
-                        i,
-                        param_str(params),
-                        action,
-                    );
-                },
-            );
-        }
-    }
-}
-
-fn canonicalize_params_1(params: &vte::Params, default: u16) -> u16 {
-    let first = params.iter().next().map_or(0, |x| *x.first().unwrap_or(&0));
-    if first == 0 {
-        default
-    } else {
-        first
-    }
-}
-
-fn canonicalize_params_2(
-    params: &vte::Params,
-    default1: u16,
-    default2: u16,
-) -> (u16, u16) {
-    let mut iter = params.iter();
-    let first = iter.next().map_or(0, |x| *x.first().unwrap_or(&0));
-    let first = if first == 0 { default1 } else { first };
-
-    let second = iter.next().map_or(0, |x| *x.first().unwrap_or(&0));
-    let second = if second == 0 { default2 } else { second };
-
-    (first, second)
-}
-
-fn canonicalize_params_decstbm(
-    params: &vte::Params,
-    size: crate::grid::Size,
-) -> (u16, u16) {
-    let mut iter = params.iter();
-    let top = iter.next().map_or(0, |x| *x.first().unwrap_or(&0));
-    let top = if top == 0 { 1 } else { top };
-
-    let bottom = iter.next().map_or(0, |x| *x.first().unwrap_or(&0));
-    let bottom = if bottom == 0 { size.rows } else { bottom };
-
-    (top, bottom)
 }
 
 fn u16_to_u8(i: u16) -> Option<u8> {
@@ -1788,26 +1592,4 @@ fn u16_to_u8(i: u16) -> Option<u8> {
         // safe because we just ensured that the value fits in a u8
         Some(i.try_into().unwrap())
     }
-}
-
-fn param_str(params: &vte::Params) -> String {
-    let strs: Vec<_> = params
-        .iter()
-        .map(|subparams| {
-            let subparam_strs: Vec<_> = subparams
-                .iter()
-                .map(std::string::ToString::to_string)
-                .collect();
-            subparam_strs.join(" : ")
-        })
-        .collect();
-    strs.join(" ; ")
-}
-
-fn osc_param_str(params: &[&[u8]]) -> String {
-    let strs: Vec<_> = params
-        .iter()
-        .map(|b| format!("\"{}\"", std::string::String::from_utf8_lossy(b)))
-        .collect();
-    strs.join(" ; ")
 }

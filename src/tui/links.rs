@@ -90,9 +90,19 @@ pub(super) fn open(target: &str, _: impl FnOnce() -> Option<PathBuf>) -> Result<
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU16;
+
+    fn parser(rows: u16, cols: u16) -> vt100::Parser {
+        vt100::Parser::new(
+            NonZeroU16::new(rows).unwrap(),
+            NonZeroU16::new(cols).unwrap(),
+            0,
+        )
+    }
+
     #[test]
     fn osc8_spans_frames_and_accepts_both_terminators() {
-        let mut terminal = vt100::Parser::new(2, 12, 0);
+        let mut terminal = parser(2, 12);
         terminal.process(b"a\x1b]8;id=file;file://a");
         terminal.process(b"%20b;c\x1b");
         terminal.process(b"\\xy\x1b]8;;\x07z\x1b]8;;https://example.org\x07!");
@@ -108,7 +118,7 @@ mod tests {
 
     #[test]
     fn osc8_cells_follow_wrapping_scrolling_and_edits() {
-        let mut terminal = vt100::Parser::new(2, 4, 0);
+        let mut terminal = parser(2, 4);
         terminal.process("abc\x1b]8;;file:///a\x07界Z\x1b]8;;\x07\r\n".as_bytes());
         let link = |terminal: &vt100::Parser, row, col| {
             terminal
@@ -136,14 +146,14 @@ mod tests {
 
     #[test]
     fn osc8_cells_survive_resize_and_alternate_screen() {
-        let mut terminal = vt100::Parser::new(2, 8, 0);
+        let mut terminal = parser(2, 8);
         terminal.process(b"\x1b]8;;main\x07go\x1b]8;;\x07\x1b[?1049h");
         terminal.process(b"\x1b]8;;alt\x07go\x1b]8;;\x07");
         assert_eq!(
             terminal.screen().cell(0, 0).unwrap().hyperlink(),
             Some("alt")
         );
-        terminal.set_size(3, 10);
+        terminal.set_size(NonZeroU16::new(3).unwrap(), NonZeroU16::new(10).unwrap());
         terminal.process(b"\x1b[?1049l");
         assert_eq!(
             terminal.screen().cell(0, 0).unwrap().hyperlink(),
@@ -154,8 +164,72 @@ mod tests {
     }
 
     #[test]
+    fn osc8_wide_overwrite_and_insert_keep_both_halves_in_sync() {
+        let mut terminal = parser(1, 6);
+        terminal.process("\x1b]8;;old\x07界\r\x1b]8;;new\x07語\x1b]8;;\x07".as_bytes());
+        terminal.process(b"\x1b[2G\x1b[@");
+
+        let screen = terminal.screen();
+        assert_eq!(screen.cell(0, 0).unwrap().hyperlink(), Some("new"));
+        let continuation = screen.cell(0, 1).unwrap();
+        assert!(continuation.is_wide_continuation());
+        assert_eq!(continuation.hyperlink(), Some("new"));
+        assert_eq!(screen.cell(0, 2).unwrap().hyperlink(), None);
+    }
+
+    #[test]
+    fn osc8_widened_cell_keeps_its_link_after_wrapping() {
+        for rows in [1, 2] {
+            let mut terminal = parser(rows, 4);
+            terminal.process("abc\x1b]8;;heart\x07❤\x1b]8;;\x07\u{fe0f}".as_bytes());
+
+            let screen = terminal.screen();
+            assert_eq!(screen.cell(0, 3).unwrap().hyperlink(), None);
+            let lead = screen.cell(rows - 1, 0).unwrap();
+            assert_eq!(lead.contents(), "❤️");
+            assert_eq!(lead.hyperlink(), Some("heart"));
+            let continuation = screen.cell(rows - 1, 1).unwrap();
+            assert!(continuation.is_wide_continuation());
+            assert_eq!(continuation.hyperlink(), Some("heart"));
+        }
+    }
+
+    #[test]
+    fn osc8_link_survives_emoji_presentation_in_one_column() {
+        let mut terminal = parser(1, 1);
+        terminal.process("\x1b]8;;heart\x07❤\x1b]8;;\x07\u{fe0f}".as_bytes());
+
+        let cell = terminal.screen().cell(0, 0).unwrap();
+        assert_eq!(cell.contents(), "❤");
+        assert_eq!(cell.hyperlink(), Some("heart"));
+    }
+
+    #[test]
+    fn restores_missing_links_only_on_matching_cells() {
+        let mut previous = parser(1, 12);
+        previous.process("\x1b]8;;old\x07界語ab".as_bytes());
+        let mut repaint = parser(1, 12);
+        repaint.process("界海\x1b[1ma\x1b[0m\x1b]8;;new\x07b\x1b]8;;\x07".as_bytes());
+
+        repaint.restore_hyperlinks(&previous);
+
+        let screen = repaint.screen();
+        let link = |col| screen.cell(0, col).unwrap().hyperlink();
+        assert_eq!(link(0), Some("old"));
+        assert_eq!(link(1), Some("old"));
+        assert_eq!(link(2), None);
+        assert_eq!(link(3), None);
+        assert_eq!(link(4), None);
+        assert_eq!(link(5), Some("new"));
+
+        repaint.process("\x1b[?1049h界語ab".as_bytes());
+        repaint.restore_hyperlinks(&previous);
+        assert_eq!(repaint.screen().cell(0, 0).unwrap().hyperlink(), None);
+    }
+
+    #[test]
     fn osc8_discards_an_overlong_target_instead_of_opening_a_truncated_uri() {
-        let mut terminal = vt100::Parser::new(1, 8, 0);
+        let mut terminal = parser(1, 8);
         terminal.process(b"\x1b]8;;valid\x07a\x1b]8;;");
         terminal.process(&[b'x'; 1100]);
         terminal.process(b"\x07b");
@@ -167,8 +241,20 @@ mod tests {
     }
 
     #[test]
+    fn osc8_discards_a_target_at_the_parameter_limit() {
+        let mut terminal = parser(1, 8);
+        terminal.process(b"\x1b]8;;valid\x07a\x1b]8;;https://example.org");
+        terminal.process(&[b';'; 16]);
+        terminal.process(b"tail\x07b");
+
+        let screen = terminal.screen();
+        assert_eq!(screen.cell(0, 0).unwrap().hyperlink(), Some("valid"));
+        assert_eq!(screen.cell(0, 1).unwrap().hyperlink(), None);
+    }
+
+    #[test]
     fn osc8_open_link_does_not_leak_into_a_replacement_paint() {
-        let mut terminal = vt100::Parser::new(1, 8, 0);
+        let mut terminal = parser(1, 8);
         terminal.process(b"\x1b]8;;old\x07old\x18\x1b[!p\x1b[H\x1b[2Jnew");
         assert_eq!(terminal.screen().contents(), "new");
         assert_eq!(terminal.screen().cell(0, 0).unwrap().hyperlink(), None);

@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    num::NonZeroU16,
+    path::{Path, PathBuf},
+};
 
 use crossterm::event::{KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
@@ -220,7 +223,7 @@ impl App {
             observe,
             size,
             stream,
-            parser: vt100::Parser::new(size.rows, size.cols, 0),
+            parser: new_parser(size),
             repaint: Some(AttachRepaint {
                 previous,
                 ..Default::default()
@@ -288,6 +291,11 @@ impl App {
 }
 
 impl LivePane {
+    fn resize_parser(&mut self, size: Grid) {
+        let (rows, cols) = parser_dimensions(size);
+        self.parser.set_size(rows, cols);
+    }
+
     fn paint(&mut self, bytes: &[u8]) -> bool {
         self.keyboard.process(bytes);
         let Some(mut repaint) = self.repaint.take() else {
@@ -309,7 +317,7 @@ impl LivePane {
             }
             Err(()) => self.parser.process(bytes),
         }
-        if !self.observe && self.parser.screen().size() != (self.size.rows, self.size.cols) {
+        if !self.observe && self.parser.screen().size() != parser_dimensions(self.size) {
             self.apply_edit_size();
         }
         for event in repaint.input {
@@ -320,7 +328,7 @@ impl LivePane {
 
     fn apply_edit_size(&mut self) {
         let size = self.size;
-        self.parser.set_size(size.rows, size.cols);
+        self.resize_parser(size);
         if let Some(stream) = &self.stream {
             stream.resize(size);
         }
@@ -328,10 +336,7 @@ impl LivePane {
 
     fn resize_observer(&mut self, size: Grid) {
         self.size = size;
-        let parser = std::mem::replace(
-            &mut self.parser,
-            vt100::Parser::new(size.rows, size.cols, 0),
-        );
+        let parser = std::mem::replace(&mut self.parser, new_parser(size));
         let previous = match self.repaint.take() {
             Some(repaint) => repaint.previous,
             None => Some(parser),
@@ -492,7 +497,7 @@ impl LivePane {
                     .add_modifier(modifiers);
                 let target = &mut frame.buffer_mut()[(inner.x + x, inner.y + y)];
                 if cell.has_contents() {
-                    target.set_symbol(&cell.contents());
+                    target.set_symbol(cell.contents());
                 }
                 target.set_style(style);
             }
@@ -504,6 +509,18 @@ impl LivePane {
             ));
         }
     }
+}
+
+fn new_parser(size: Grid) -> vt100::Parser {
+    let (rows, cols) = parser_dimensions(size);
+    vt100::Parser::new(rows, cols, 0)
+}
+
+fn parser_dimensions(size: Grid) -> (NonZeroU16, NonZeroU16) {
+    (
+        NonZeroU16::new(size.rows).unwrap_or(NonZeroU16::MIN),
+        NonZeroU16::new(size.cols).unwrap_or(NonZeroU16::MIN),
+    )
 }
 
 fn viewport(screen: &vt100::Screen, inner: Rect) -> (u16, u16) {
@@ -641,7 +658,7 @@ mod tests {
             observe: false,
             size,
             stream: Some(Box::new(Stream)),
-            parser: vt100::Parser::new(size.rows, size.cols, 0),
+            parser: new_parser(size),
             repaint: None,
             link_press: None,
             keyboard: input::Keyboard::default(),

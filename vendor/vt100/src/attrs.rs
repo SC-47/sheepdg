@@ -1,9 +1,11 @@
 use crate::term::BufWrite as _;
+use alloc::string::String;
 
 /// Represents a foreground or background color for cells.
-#[derive(Eq, PartialEq, Debug, Copy, Clone)]
+#[derive(Eq, PartialEq, Debug, Copy, Clone, Default)]
 pub enum Color {
     /// The default terminal color.
+    #[default]
     Default,
 
     /// An indexed terminal color.
@@ -13,35 +15,59 @@ pub enum Color {
     Rgb(u8, u8, u8),
 }
 
-impl Default for Color {
-    fn default() -> Self {
-        Self::Default
-    }
-}
-
+const TEXT_MODE_INTENSITY: u8 = 0b0000_0011;
 const TEXT_MODE_BOLD: u8 = 0b0000_0001;
-const TEXT_MODE_ITALIC: u8 = 0b0000_0010;
-const TEXT_MODE_UNDERLINE: u8 = 0b0000_0100;
-const TEXT_MODE_INVERSE: u8 = 0b0000_1000;
+const TEXT_MODE_DIM: u8 = 0b0000_0010;
+const TEXT_MODE_ITALIC: u8 = 0b0000_0100;
+const TEXT_MODE_UNDERLINE: u8 = 0b0000_1000;
+const TEXT_MODE_INVERSE: u8 = 0b0001_0000;
 
-#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Attrs {
     pub fgcolor: Color,
     pub bgcolor: Color,
     pub mode: u8,
 }
 
+impl Default for Attrs {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Attrs {
+    pub const fn new() -> Self {
+        Self {
+            fgcolor: Color::Default,
+            bgcolor: Color::Default,
+            mode: 0,
+        }
+    }
+
     pub fn bold(&self) -> bool {
         self.mode & TEXT_MODE_BOLD != 0
     }
 
-    pub fn set_bold(&mut self, bold: bool) {
-        if bold {
-            self.mode |= TEXT_MODE_BOLD;
-        } else {
-            self.mode &= !TEXT_MODE_BOLD;
-        }
+    pub fn dim(&self) -> bool {
+        self.mode & TEXT_MODE_DIM != 0
+    }
+
+    fn intensity(&self) -> u8 {
+        self.mode & TEXT_MODE_INTENSITY
+    }
+
+    pub fn set_bold(&mut self) {
+        self.mode &= !TEXT_MODE_INTENSITY;
+        self.mode |= TEXT_MODE_BOLD;
+    }
+
+    pub fn set_dim(&mut self) {
+        self.mode &= !TEXT_MODE_INTENSITY;
+        self.mode |= TEXT_MODE_DIM;
+    }
+
+    pub fn set_normal_intensity(&mut self) {
+        self.mode &= !TEXT_MODE_INTENSITY;
     }
 
     pub fn italic(&self) -> bool {
@@ -82,12 +108,20 @@ impl Attrs {
 
     pub fn write_escape_code_diff(
         &self,
-        contents: &mut Vec<u8>,
+        contents: &mut String,
         other: &Self,
     ) {
+        self.write_escape_code_diff_fmt(contents, other)
+            .expect("writing to a String cannot fail");
+    }
+
+    pub fn write_escape_code_diff_fmt(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+        other: &Self,
+    ) -> alloc::fmt::Result {
         if self != other && self == &Self::default() {
-            crate::term::ClearAttrs::default().write_buf(contents);
-            return;
+            return crate::term::ClearAttrs.write_fmt(writer);
         }
 
         let attrs = crate::term::Attrs::default();
@@ -102,10 +136,15 @@ impl Attrs {
         } else {
             attrs.bgcolor(self.bgcolor)
         };
-        let attrs = if self.bold() == other.bold() {
+        let attrs = if self.intensity() == other.intensity() {
             attrs
         } else {
-            attrs.bold(self.bold())
+            attrs.intensity(match self.intensity() {
+                0 => crate::term::Intensity::Normal,
+                TEXT_MODE_BOLD => crate::term::Intensity::Bold,
+                TEXT_MODE_DIM => crate::term::Intensity::Dim,
+                _ => unreachable!(),
+            })
         };
         let attrs = if self.italic() == other.italic() {
             attrs
@@ -123,6 +162,6 @@ impl Attrs {
             attrs.inverse(self.inverse())
         };
 
-        attrs.write_buf(contents);
+        attrs.write_fmt(writer)
     }
 }

@@ -1,7 +1,16 @@
 // TODO: read all of this from terminfo
+use alloc::string::String;
 
 pub trait BufWrite {
-    fn write_buf(&self, buf: &mut Vec<u8>);
+    fn write_fmt(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+    ) -> alloc::fmt::Result;
+
+    fn write_buf(&self, buf: &mut String) {
+        self.write_fmt(buf)
+            .expect("writing to a String cannot fail");
+    }
 }
 
 #[derive(Default, Debug)]
@@ -9,8 +18,11 @@ pub trait BufWrite {
 pub struct ClearScreen;
 
 impl BufWrite for ClearScreen {
-    fn write_buf(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(b"\x1b[H\x1b[J");
+    fn write_fmt(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+    ) -> alloc::fmt::Result {
+        writer.write_str("\x1b[H\x1b[J")
     }
 }
 
@@ -19,8 +31,11 @@ impl BufWrite for ClearScreen {
 pub struct ClearRowForward;
 
 impl BufWrite for ClearRowForward {
-    fn write_buf(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(b"\x1b[K");
+    fn write_fmt(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+    ) -> alloc::fmt::Result {
+        writer.write_str("\x1b[K")
     }
 }
 
@@ -29,8 +44,11 @@ impl BufWrite for ClearRowForward {
 pub struct Crlf;
 
 impl BufWrite for Crlf {
-    fn write_buf(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(b"\r\n");
+    fn write_fmt(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+    ) -> alloc::fmt::Result {
+        writer.write_str("\r\n")
     }
 }
 
@@ -39,8 +57,11 @@ impl BufWrite for Crlf {
 pub struct Backspace;
 
 impl BufWrite for Backspace {
-    fn write_buf(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(b"\x08");
+    fn write_fmt(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+    ) -> alloc::fmt::Result {
+        writer.write_str("\x08")
     }
 }
 
@@ -49,8 +70,11 @@ impl BufWrite for Backspace {
 pub struct SaveCursor;
 
 impl BufWrite for SaveCursor {
-    fn write_buf(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(b"\x1b7");
+    fn write_fmt(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+    ) -> alloc::fmt::Result {
+        writer.write_str("\x1b7")
     }
 }
 
@@ -59,8 +83,11 @@ impl BufWrite for SaveCursor {
 pub struct RestoreCursor;
 
 impl BufWrite for RestoreCursor {
-    fn write_buf(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(b"\x1b8");
+    fn write_fmt(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+    ) -> alloc::fmt::Result {
+        writer.write_str("\x1b8")
     }
 }
 
@@ -81,15 +108,18 @@ impl MoveTo {
 }
 
 impl BufWrite for MoveTo {
-    fn write_buf(&self, buf: &mut Vec<u8>) {
+    fn write_fmt(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+    ) -> alloc::fmt::Result {
         if self.row == 0 && self.col == 0 {
-            buf.extend_from_slice(b"\x1b[H");
+            writer.write_str("\x1b[H")
         } else {
-            buf.extend_from_slice(b"\x1b[");
-            extend_itoa(buf, self.row + 1);
-            buf.push(b';');
-            extend_itoa(buf, self.col + 1);
-            buf.push(b'H');
+            writer.write_str("\x1b[")?;
+            write_itoa(writer, self.row + 1)?;
+            writer.write_char(';')?;
+            write_itoa(writer, self.col + 1)?;
+            writer.write_char('H')
         }
     }
 }
@@ -99,35 +129,45 @@ impl BufWrite for MoveTo {
 pub struct ClearAttrs;
 
 impl BufWrite for ClearAttrs {
-    fn write_buf(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(b"\x1b[m");
+    fn write_fmt(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+    ) -> alloc::fmt::Result {
+        writer.write_str("\x1b[m")
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Intensity {
+    Normal,
+    Bold,
+    Dim,
 }
 
 #[derive(Default, Debug)]
 #[must_use = "this struct does nothing unless you call write_buf"]
 pub struct Attrs {
-    fgcolor: Option<crate::attrs::Color>,
-    bgcolor: Option<crate::attrs::Color>,
-    bold: Option<bool>,
+    fgcolor: Option<crate::Color>,
+    bgcolor: Option<crate::Color>,
+    intensity: Option<Intensity>,
     italic: Option<bool>,
     underline: Option<bool>,
     inverse: Option<bool>,
 }
 
 impl Attrs {
-    pub fn fgcolor(mut self, fgcolor: crate::attrs::Color) -> Self {
+    pub fn fgcolor(mut self, fgcolor: crate::Color) -> Self {
         self.fgcolor = Some(fgcolor);
         self
     }
 
-    pub fn bgcolor(mut self, bgcolor: crate::attrs::Color) -> Self {
+    pub fn bgcolor(mut self, bgcolor: crate::Color) -> Self {
         self.bgcolor = Some(bgcolor);
         self
     }
 
-    pub fn bold(mut self, bold: bool) -> Self {
-        self.bold = Some(bold);
+    pub fn intensity(mut self, intensity: Intensity) -> Self {
+        self.intensity = Some(intensity);
         self
     }
 
@@ -150,37 +190,40 @@ impl Attrs {
 impl BufWrite for Attrs {
     #[allow(unused_assignments)]
     #[allow(clippy::branches_sharing_code)]
-    fn write_buf(&self, buf: &mut Vec<u8>) {
+    fn write_fmt(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+    ) -> alloc::fmt::Result {
         if self.fgcolor.is_none()
             && self.bgcolor.is_none()
-            && self.bold.is_none()
+            && self.intensity.is_none()
             && self.italic.is_none()
             && self.underline.is_none()
             && self.inverse.is_none()
         {
-            return;
+            return Ok(());
         }
 
-        buf.extend_from_slice(b"\x1b[");
+        writer.write_str("\x1b[")?;
         let mut first = true;
 
         macro_rules! write_param {
-            ($i:expr) => {
+            ($i:expr) => {{
                 if first {
                     first = false;
                 } else {
-                    buf.push(b';');
+                    writer.write_char(';')?;
                 }
-                extend_itoa(buf, $i);
-            };
+                write_itoa(writer, $i)?;
+            }};
         }
 
         if let Some(fgcolor) = self.fgcolor {
             match fgcolor {
-                crate::attrs::Color::Default => {
+                crate::Color::Default => {
                     write_param!(39);
                 }
-                crate::attrs::Color::Idx(i) => {
+                crate::Color::Idx(i) => {
                     if i < 8 {
                         write_param!(i + 30);
                     } else if i < 16 {
@@ -191,7 +234,7 @@ impl BufWrite for Attrs {
                         write_param!(i);
                     }
                 }
-                crate::attrs::Color::Rgb(r, g, b) => {
+                crate::Color::Rgb(r, g, b) => {
                     write_param!(38);
                     write_param!(2);
                     write_param!(r);
@@ -203,10 +246,10 @@ impl BufWrite for Attrs {
 
         if let Some(bgcolor) = self.bgcolor {
             match bgcolor {
-                crate::attrs::Color::Default => {
+                crate::Color::Default => {
                     write_param!(49);
                 }
-                crate::attrs::Color::Idx(i) => {
+                crate::Color::Idx(i) => {
                     if i < 8 {
                         write_param!(i + 40);
                     } else if i < 16 {
@@ -217,7 +260,7 @@ impl BufWrite for Attrs {
                         write_param!(i);
                     }
                 }
-                crate::attrs::Color::Rgb(r, g, b) => {
+                crate::Color::Rgb(r, g, b) => {
                     write_param!(48);
                     write_param!(2);
                     write_param!(r);
@@ -227,11 +270,11 @@ impl BufWrite for Attrs {
             }
         }
 
-        if let Some(bold) = self.bold {
-            if bold {
-                write_param!(1);
-            } else {
-                write_param!(22);
+        if let Some(intensity) = self.intensity {
+            match intensity {
+                Intensity::Normal => write_param!(22),
+                Intensity::Bold => write_param!(1),
+                Intensity::Dim => write_param!(2),
             }
         }
 
@@ -259,7 +302,7 @@ impl BufWrite for Attrs {
             }
         }
 
-        buf.push(b'm');
+        writer.write_char('m')
     }
 }
 
@@ -282,14 +325,17 @@ impl Default for MoveRight {
 }
 
 impl BufWrite for MoveRight {
-    fn write_buf(&self, buf: &mut Vec<u8>) {
+    fn write_fmt(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+    ) -> alloc::fmt::Result {
         match self.count {
-            0 => {}
-            1 => buf.extend_from_slice(b"\x1b[C"),
+            0 => Ok(()),
+            1 => writer.write_str("\x1b[C"),
             n => {
-                buf.extend_from_slice(b"\x1b[");
-                extend_itoa(buf, n);
-                buf.push(b'C');
+                writer.write_str("\x1b[")?;
+                write_itoa(writer, n)?;
+                writer.write_char('C')
             }
         }
     }
@@ -314,14 +360,17 @@ impl Default for EraseChar {
 }
 
 impl BufWrite for EraseChar {
-    fn write_buf(&self, buf: &mut Vec<u8>) {
+    fn write_fmt(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+    ) -> alloc::fmt::Result {
         match self.count {
-            0 => {}
-            1 => buf.extend_from_slice(b"\x1b[X"),
+            0 => Ok(()),
+            1 => writer.write_str("\x1b[X"),
             n => {
-                buf.extend_from_slice(b"\x1b[");
-                extend_itoa(buf, n);
-                buf.push(b'X');
+                writer.write_str("\x1b[")?;
+                write_itoa(writer, n)?;
+                writer.write_char('X')
             }
         }
     }
@@ -340,11 +389,14 @@ impl HideCursor {
 }
 
 impl BufWrite for HideCursor {
-    fn write_buf(&self, buf: &mut Vec<u8>) {
+    fn write_fmt(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+    ) -> alloc::fmt::Result {
         if self.state {
-            buf.extend_from_slice(b"\x1b[?25l");
+            writer.write_str("\x1b[?25l")
         } else {
-            buf.extend_from_slice(b"\x1b[?25h");
+            writer.write_str("\x1b[?25h")
         }
     }
 }
@@ -363,83 +415,20 @@ impl MoveFromTo {
 }
 
 impl BufWrite for MoveFromTo {
-    fn write_buf(&self, buf: &mut Vec<u8>) {
+    fn write_fmt(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+    ) -> alloc::fmt::Result {
         if self.to.row == self.from.row + 1 && self.to.col == 0 {
-            crate::term::Crlf::default().write_buf(buf);
+            crate::term::Crlf.write_fmt(writer)
         } else if self.from.row == self.to.row && self.from.col < self.to.col
         {
             crate::term::MoveRight::new(self.to.col - self.from.col)
-                .write_buf(buf);
+                .write_fmt(writer)
         } else if self.to != self.from {
-            crate::term::MoveTo::new(self.to).write_buf(buf);
-        }
-    }
-}
-
-#[derive(Default, Debug)]
-#[must_use = "this struct does nothing unless you call write_buf"]
-pub struct AudibleBell;
-
-impl BufWrite for AudibleBell {
-    fn write_buf(&self, buf: &mut Vec<u8>) {
-        buf.push(b'\x07');
-    }
-}
-
-#[derive(Default, Debug)]
-#[must_use = "this struct does nothing unless you call write_buf"]
-pub struct VisualBell;
-
-impl BufWrite for VisualBell {
-    fn write_buf(&self, buf: &mut Vec<u8>) {
-        buf.extend_from_slice(b"\x1bg");
-    }
-}
-
-#[must_use = "this struct does nothing unless you call write_buf"]
-pub struct ChangeTitle<'a> {
-    icon_name: &'a str,
-    title: &'a str,
-    prev_icon_name: &'a str,
-    prev_title: &'a str,
-}
-
-impl<'a> ChangeTitle<'a> {
-    pub fn new(
-        icon_name: &'a str,
-        title: &'a str,
-        prev_icon_name: &'a str,
-        prev_title: &'a str,
-    ) -> Self {
-        Self {
-            icon_name,
-            title,
-            prev_icon_name,
-            prev_title,
-        }
-    }
-}
-
-impl<'a> BufWrite for ChangeTitle<'a> {
-    fn write_buf(&self, buf: &mut Vec<u8>) {
-        if self.icon_name == self.title
-            && (self.icon_name != self.prev_icon_name
-                || self.title != self.prev_title)
-        {
-            buf.extend_from_slice(b"\x1b]0;");
-            buf.extend_from_slice(self.icon_name.as_bytes());
-            buf.push(b'\x07');
+            crate::term::MoveTo::new(self.to).write_fmt(writer)
         } else {
-            if self.icon_name != self.prev_icon_name {
-                buf.extend_from_slice(b"\x1b]1;");
-                buf.extend_from_slice(self.icon_name.as_bytes());
-                buf.push(b'\x07');
-            }
-            if self.title != self.prev_title {
-                buf.extend_from_slice(b"\x1b]2;");
-                buf.extend_from_slice(self.title.as_bytes());
-                buf.push(b'\x07');
-            }
+            Ok(())
         }
     }
 }
@@ -457,11 +446,14 @@ impl ApplicationKeypad {
 }
 
 impl BufWrite for ApplicationKeypad {
-    fn write_buf(&self, buf: &mut Vec<u8>) {
+    fn write_fmt(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+    ) -> alloc::fmt::Result {
         if self.state {
-            buf.extend_from_slice(b"\x1b=");
+            writer.write_str("\x1b=")
         } else {
-            buf.extend_from_slice(b"\x1b>");
+            writer.write_str("\x1b>")
         }
     }
 }
@@ -479,11 +471,14 @@ impl ApplicationCursor {
 }
 
 impl BufWrite for ApplicationCursor {
-    fn write_buf(&self, buf: &mut Vec<u8>) {
+    fn write_fmt(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+    ) -> alloc::fmt::Result {
         if self.state {
-            buf.extend_from_slice(b"\x1b[?1h");
+            writer.write_str("\x1b[?1h")
         } else {
-            buf.extend_from_slice(b"\x1b[?1l");
+            writer.write_str("\x1b[?1l")
         }
     }
 }
@@ -501,11 +496,14 @@ impl BracketedPaste {
 }
 
 impl BufWrite for BracketedPaste {
-    fn write_buf(&self, buf: &mut Vec<u8>) {
+    fn write_fmt(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+    ) -> alloc::fmt::Result {
         if self.state {
-            buf.extend_from_slice(b"\x1b[?2004h");
+            writer.write_str("\x1b[?2004h")
         } else {
-            buf.extend_from_slice(b"\x1b[?2004l");
+            writer.write_str("\x1b[?2004l")
         }
     }
 }
@@ -513,52 +511,53 @@ impl BufWrite for BracketedPaste {
 #[derive(Default, Debug)]
 #[must_use = "this struct does nothing unless you call write_buf"]
 pub struct MouseProtocolMode {
-    mode: crate::screen::MouseProtocolMode,
-    prev: crate::screen::MouseProtocolMode,
+    mode: crate::MouseProtocolMode,
+    prev: crate::MouseProtocolMode,
 }
 
 impl MouseProtocolMode {
     pub fn new(
-        mode: crate::screen::MouseProtocolMode,
-        prev: crate::screen::MouseProtocolMode,
+        mode: crate::MouseProtocolMode,
+        prev: crate::MouseProtocolMode,
     ) -> Self {
         Self { mode, prev }
     }
 }
 
 impl BufWrite for MouseProtocolMode {
-    fn write_buf(&self, buf: &mut Vec<u8>) {
+    fn write_fmt(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+    ) -> alloc::fmt::Result {
         if self.mode == self.prev {
-            return;
+            return Ok(());
         }
 
         match self.mode {
-            crate::screen::MouseProtocolMode::None => match self.prev {
-                crate::screen::MouseProtocolMode::None => {}
-                crate::screen::MouseProtocolMode::Press => {
-                    buf.extend_from_slice(b"\x1b[?9l");
+            crate::MouseProtocolMode::None => match self.prev {
+                crate::MouseProtocolMode::None => Ok(()),
+                crate::MouseProtocolMode::Press => {
+                    writer.write_str("\x1b[?9l")
                 }
-                crate::screen::MouseProtocolMode::PressRelease => {
-                    buf.extend_from_slice(b"\x1b[?1000l");
+                crate::MouseProtocolMode::PressRelease => {
+                    writer.write_str("\x1b[?1000l")
                 }
-                crate::screen::MouseProtocolMode::ButtonMotion => {
-                    buf.extend_from_slice(b"\x1b[?1002l");
+                crate::MouseProtocolMode::ButtonMotion => {
+                    writer.write_str("\x1b[?1002l")
                 }
-                crate::screen::MouseProtocolMode::AnyMotion => {
-                    buf.extend_from_slice(b"\x1b[?1003l");
+                crate::MouseProtocolMode::AnyMotion => {
+                    writer.write_str("\x1b[?1003l")
                 }
             },
-            crate::screen::MouseProtocolMode::Press => {
-                buf.extend_from_slice(b"\x1b[?9h");
+            crate::MouseProtocolMode::Press => writer.write_str("\x1b[?9h"),
+            crate::MouseProtocolMode::PressRelease => {
+                writer.write_str("\x1b[?1000h")
             }
-            crate::screen::MouseProtocolMode::PressRelease => {
-                buf.extend_from_slice(b"\x1b[?1000h");
+            crate::MouseProtocolMode::ButtonMotion => {
+                writer.write_str("\x1b[?1002h")
             }
-            crate::screen::MouseProtocolMode::ButtonMotion => {
-                buf.extend_from_slice(b"\x1b[?1002h");
-            }
-            crate::screen::MouseProtocolMode::AnyMotion => {
-                buf.extend_from_slice(b"\x1b[?1003h");
+            crate::MouseProtocolMode::AnyMotion => {
+                writer.write_str("\x1b[?1003h")
             }
         }
     }
@@ -567,48 +566,94 @@ impl BufWrite for MouseProtocolMode {
 #[derive(Default, Debug)]
 #[must_use = "this struct does nothing unless you call write_buf"]
 pub struct MouseProtocolEncoding {
-    encoding: crate::screen::MouseProtocolEncoding,
-    prev: crate::screen::MouseProtocolEncoding,
+    encoding: crate::MouseProtocolEncoding,
+    prev: crate::MouseProtocolEncoding,
 }
 
 impl MouseProtocolEncoding {
     pub fn new(
-        encoding: crate::screen::MouseProtocolEncoding,
-        prev: crate::screen::MouseProtocolEncoding,
+        encoding: crate::MouseProtocolEncoding,
+        prev: crate::MouseProtocolEncoding,
     ) -> Self {
         Self { encoding, prev }
     }
 }
 
 impl BufWrite for MouseProtocolEncoding {
-    fn write_buf(&self, buf: &mut Vec<u8>) {
+    fn write_fmt(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+    ) -> alloc::fmt::Result {
         if self.encoding == self.prev {
-            return;
+            return Ok(());
         }
 
         match self.encoding {
-            crate::screen::MouseProtocolEncoding::Default => {
-                match self.prev {
-                    crate::screen::MouseProtocolEncoding::Default => {}
-                    crate::screen::MouseProtocolEncoding::Utf8 => {
-                        buf.extend_from_slice(b"\x1b[?1005l");
-                    }
-                    crate::screen::MouseProtocolEncoding::Sgr => {
-                        buf.extend_from_slice(b"\x1b[?1006l");
-                    }
+            crate::MouseProtocolEncoding::Default => match self.prev {
+                crate::MouseProtocolEncoding::Default => Ok(()),
+                crate::MouseProtocolEncoding::Utf8 => {
+                    writer.write_str("\x1b[?1005l")
                 }
+                crate::MouseProtocolEncoding::Sgr => {
+                    writer.write_str("\x1b[?1006l")
+                }
+            },
+            crate::MouseProtocolEncoding::Utf8 => {
+                writer.write_str("\x1b[?1005h")
             }
-            crate::screen::MouseProtocolEncoding::Utf8 => {
-                buf.extend_from_slice(b"\x1b[?1005h");
-            }
-            crate::screen::MouseProtocolEncoding::Sgr => {
-                buf.extend_from_slice(b"\x1b[?1006h");
+            crate::MouseProtocolEncoding::Sgr => {
+                writer.write_str("\x1b[?1006h")
             }
         }
     }
 }
 
-fn extend_itoa<I: itoa::Integer>(buf: &mut Vec<u8>, i: I) {
+#[derive(Default, Debug)]
+#[must_use = "this struct does nothing unless you call write_buf"]
+pub struct CursorStyle {
+    style: crate::CursorStyle,
+    prev: crate::CursorStyle,
+}
+
+impl CursorStyle {
+    pub fn new(style: crate::CursorStyle, prev: crate::CursorStyle) -> Self {
+        Self { style, prev }
+    }
+}
+
+impl BufWrite for CursorStyle {
+    fn write_fmt(
+        &self,
+        writer: &mut impl alloc::fmt::Write,
+    ) -> alloc::fmt::Result {
+        if self.style == self.prev {
+            return Ok(());
+        }
+
+        match self.style {
+            crate::CursorStyle::Default => writer.write_str("\x1b[0 q"),
+            crate::CursorStyle::BlinkBlock => writer.write_str("\x1b[1 q"),
+            crate::CursorStyle::SteadyBlock => writer.write_str("\x1b[2 q"),
+            crate::CursorStyle::BlinkUnderline => {
+                writer.write_str("\x1b[3 q")
+            }
+            crate::CursorStyle::SteadyUnderline => {
+                writer.write_str("\x1b[4 q")
+            }
+            crate::CursorStyle::BlinkVerticalBar => {
+                writer.write_str("\x1b[5 q")
+            }
+            crate::CursorStyle::SteadyVerticalBar => {
+                writer.write_str("\x1b[6 q")
+            }
+        }
+    }
+}
+
+fn write_itoa<I: itoa::Integer>(
+    writer: &mut impl alloc::fmt::Write,
+    i: I,
+) -> alloc::fmt::Result {
     let mut itoa_buf = itoa::Buffer::new();
-    buf.extend_from_slice(itoa_buf.format(i).as_bytes());
+    writer.write_str(itoa_buf.format(i))
 }
