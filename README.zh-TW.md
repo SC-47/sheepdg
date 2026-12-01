@@ -25,18 +25,12 @@ sheepdg 會將每段對話都放在 herdr-core（`hc`）終端機中執行，讓
 ## 安裝
 
 1. 安裝 [herdr-core（`hc`）](https://github.com/herdrdev/herdr-core)。
-2. 依照作業系統執行對應指令來安裝 sheepdg。
+2. 安裝 sheepdg。發布版只提供 Apple Silicon macOS 和 aarch64 Linux，其他平台請從原始碼編譯。
 
-   **macOS 和 Linux**
+   **macOS（Apple Silicon）和 Linux（aarch64）**
 
    ```sh
    curl --proto '=https' --tlsv1.2 -LsSf https://github.com/SC-47/sheepdg/releases/latest/download/sheepdg-installer.sh | sh
-   ```
-
-   **Windows PowerShell**
-
-   ```powershell
-   powershell -ExecutionPolicy Bypass -c "irm https://github.com/SC-47/sheepdg/releases/latest/download/sheepdg-installer.ps1 | iex"
    ```
 
 若要從原始碼編譯並安裝，請在儲存庫根目錄執行以下指令。
@@ -146,7 +140,7 @@ Herdr 中仍在執行的 bash、zsh、fish 和 sh 終端機，在兩種清單模
 
 - 設定存在 `config.toml`，改名、資料夾偏好及垃圾桶存在 `state.json`。
 - Linux 的設定檔位於 `$XDG_CONFIG_HOME/sheepdg`（預設 `~/.config/sheepdg`），狀態檔位於 `$XDG_DATA_HOME/sheepdg`（預設 `~/.local/share/sheepdg`）。
-- macOS 的兩個檔案都位於 `~/Library/Application Support/sheepdg`，Windows 則位於 `%APPDATA%\sheepdg`。
+- macOS 的兩個檔案都位於 `~/Library/Application Support/sheepdg`。
 - Claude Code 的對話紀錄和輸入歷史來自 `~/.claude` 下的 `projects/` 和 `history.jsonl`。可用 `CLAUDE_CONFIG_DIR` 指定其他根目錄。
 - Codex 對話資訊來自最新的 `state_*.sqlite` 和 `session_index.jsonl`。對話紀錄來自 `sessions/`、`archived_sessions/`，以及資料庫列出的路徑。預設根目錄為 `~/.codex`，可用 `CODEX_HOME` 指定其他路徑。
 

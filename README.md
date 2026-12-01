@@ -25,18 +25,12 @@ sheepdg runs every conversation in a herdr-core (`hc`) terminal so you can pick 
 ## Install
 
 1. Install [herdr-core (`hc`)](https://github.com/herdrdev/herdr-core).
-2. Install sheepdg with the command for your platform.
+2. Install sheepdg. Release builds cover Apple Silicon macOS and aarch64 Linux; on other platforms, build from source.
 
-   **macOS and Linux**
+   **macOS (Apple Silicon) and Linux (aarch64)**
 
    ```sh
    curl --proto '=https' --tlsv1.2 -LsSf https://github.com/SC-47/sheepdg/releases/latest/download/sheepdg-installer.sh | sh
-   ```
-
-   **Windows PowerShell**
-
-   ```powershell
-   powershell -ExecutionPolicy Bypass -c "irm https://github.com/SC-47/sheepdg/releases/latest/download/sheepdg-installer.ps1 | iex"
    ```
 
 To build and install from source, run this from the repository root.
@@ -146,7 +140,7 @@ Incognito options require the `claude-incognito` and `codex-incognito` commands 
 
 - Settings are stored in `config.toml`. Renames, folder preferences, and Trash are stored in `state.json`.
 - On Linux, config is under `$XDG_CONFIG_HOME/sheepdg` (default `~/.config/sheepdg`) and state is under `$XDG_DATA_HOME/sheepdg` (default `~/.local/share/sheepdg`).
-- Both files are under `~/Library/Application Support/sheepdg` on macOS and `%APPDATA%\sheepdg` on Windows.
+- Both files are under `~/Library/Application Support/sheepdg` on macOS.
 - Claude Code transcripts and input history come from `projects/` and `history.jsonl` under `~/.claude`. Override this root with `CLAUDE_CONFIG_DIR`.
 - Codex reads thread metadata from the latest `state_*.sqlite` and from `session_index.jsonl`. It reads transcripts from `sessions/`, `archived_sessions/`, and the paths listed in the database. The default root is `~/.codex`. Override it with `CODEX_HOME`.
 
