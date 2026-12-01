@@ -95,7 +95,7 @@ struct TerminalList {
     terminals: Vec<TerminalSummary>,
 }
 
-#[derive(Deserialize, Eq, PartialEq)]
+#[derive(Clone, Deserialize, Eq, PartialEq)]
 pub(crate) struct TerminalSummary {
     address: String,
     state: String,
@@ -127,7 +127,7 @@ impl HcClient {
     }
 
     pub fn live_terminals(&self) -> Result<Vec<HcTerminal>> {
-        self.terminal_details(&self.terminal_summaries(true)?)
+        self.terminal_details(&self.terminal_summaries(true)?, &mut Default::default())
     }
 
     pub(crate) fn terminal_summaries(&self, all: bool) -> Result<Vec<TerminalSummary>> {
@@ -145,12 +145,21 @@ impl HcClient {
         Ok(live)
     }
 
+    /// Fetches each pane's details. A pane whose summary is unchanged since the
+    /// details in `known` were fetched reuses them instead of running `hc get`.
     pub(crate) fn terminal_details(
         &self,
         summaries: &[TerminalSummary],
+        known: &mut Vec<(TerminalSummary, HcTerminal)>,
     ) -> Result<Vec<HcTerminal>> {
+        let previous = std::mem::take(known);
         let mut terminals = Vec::new();
         for summary in summaries {
+            if let Some((_, terminal)) = previous.iter().find(|(old, _)| old == summary) {
+                known.push((summary.clone(), terminal.clone()));
+                terminals.push(terminal.clone());
+                continue;
+            }
             if let Some(mut terminal) = self.live_terminal(&summary.address)? {
                 terminal.agent = terminal.agent.or_else(|| summary.agent.clone());
                 if terminal.is_shell() {
@@ -158,6 +167,7 @@ impl HcClient {
                     terminal.name = terminal.name.or_else(|| summary.name.clone());
                     terminal.title = terminal.title.or_else(|| summary.title.clone());
                 }
+                known.push((summary.clone(), terminal.clone()));
                 terminals.push(terminal);
             }
         }

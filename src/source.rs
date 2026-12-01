@@ -97,7 +97,7 @@ pub(crate) fn timestamp(value: &Value) -> Option<i64> {
         .map(|value| value.timestamp_millis())
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct Times {
     pub(crate) first: Option<i64>,
     pub(crate) last: Option<i64>,

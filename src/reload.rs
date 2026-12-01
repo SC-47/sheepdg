@@ -5,17 +5,21 @@ use std::{
     fs,
     hash::{Hash, Hasher},
     path::Path,
+    sync::atomic::{AtomicBool, Ordering},
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use crate::{error::Result, hc::TerminalSummary, Catalog, HcClient, Paths};
+use crate::{error::Result, hc::TerminalSummary, watch::Wake, Catalog, HcClient, Paths};
 
 const INTERVAL: Duration = Duration::from_secs(1);
 
+/// With watchers running, a missed event is still noticed after this long.
+const FALLBACK: Duration = Duration::from_secs(30);
+
 pub struct CatalogReloader {
-    requests: Sender<bool>,
+    requests: Sender<Wake>,
     updates: Receiver<CatalogUpdate>,
 }
 
@@ -27,18 +31,19 @@ pub struct CatalogUpdate {
 impl CatalogReloader {
     pub fn start(paths: Paths, hc: HcClient) -> Result<(Self, Catalog)> {
         let (requests, incoming) = mpsc::channel();
+        let watching = crate::watch::start(&paths, &hc, &requests);
         // Hand off each replacement before building another catalog.
         let (outgoing, updates) = mpsc::sync_channel(0);
         thread::Builder::new()
             .name("catalog-reload".into())
             .stack_size(1024 * 1024)
-            .spawn(move || reload_loop(&paths, &hc, incoming, outgoing))?;
+            .spawn(move || reload_loop(&paths, &hc, &watching, incoming, outgoing))?;
         let initial = updates.recv()?.catalog?;
         Ok((Self { requests, updates }, initial))
     }
 
     pub fn request(&self, full_text: bool) -> Result<()> {
-        self.requests.send(full_text)?;
+        self.requests.send(Wake::Request(full_text))?;
         Ok(())
     }
 
@@ -50,31 +55,55 @@ impl CatalogReloader {
 fn reload_loop(
     paths: &Paths,
     hc: &HcClient,
-    requests: Receiver<bool>,
+    watching: &AtomicBool,
+    wakes: Receiver<Wake>,
     updates: SyncSender<CatalogUpdate>,
 ) {
-    let mut loaded = None;
+    let mut loaded = None::<Snapshot>;
     let mut previous = std::sync::Arc::default();
+    let mut cache = crate::catalog::HistoryCache::default();
+    let mut known_panes = Vec::new();
     let mut full_text = false;
     // The first load reports an error just like an explicit refresh.
     let mut requested = true;
+    let (mut files_changed, mut panes_changed) = (true, true);
     loop {
+        let checked = Instant::now();
         let result = (|| {
             // Read the change indicators before loading so concurrent writes are
-            // discovered on the next poll, even if they happen during the load.
-            let snapshot = Snapshot {
-                files: file_fingerprint(paths),
-                panes: hc.terminal_summaries(requested)?,
+            // discovered on the next check, even if they happen during the load.
+            // Watched indicators are read again only after their watcher fired.
+            let files = match &loaded {
+                Some(old) if !requested && !files_changed => old.files,
+                _ => file_fingerprint(paths),
             };
+            let panes = match &loaded {
+                Some(old) if !requested && !panes_changed => old.panes.clone(),
+                _ => hc.terminal_summaries(requested)?,
+            };
+            let snapshot = Snapshot { files, panes };
             if !requested && loaded.as_ref() == Some(&snapshot) {
                 return Ok(None);
             }
-            let catalog = Catalog::reload_history(paths, full_text, &previous)?
-                .with_live_terminals(paths, hc, hc.terminal_details(&snapshot.panes)?)?;
+            let catalog = Catalog::reload_history(
+                paths,
+                full_text,
+                &previous,
+                &mut cache,
+                Some(snapshot.files.1),
+            )?
+            .with_live_terminals(paths, hc, {
+                // An explicit refresh fetches every pane again.
+                if requested {
+                    known_panes.clear();
+                }
+                hc.terminal_details(&snapshot.panes, &mut known_panes)?
+            })?;
             previous = catalog.shared_history();
             loaded = Some(snapshot);
             Ok(Some(catalog))
         })();
+        let failed = result.is_err();
 
         let catalog = match result {
             Ok(Some(catalog)) => Some(Ok(catalog)),
@@ -87,26 +116,60 @@ fn reload_loop(
                 return;
             }
         }
-        requested = match requests.recv_timeout(INTERVAL) {
-            Ok(index) => {
-                full_text = index;
-                true
+
+        // Without working watchers, or after a failed read, check everything
+        // every second as before. Otherwise sleep until a watcher fires, and
+        // then still check at most once a second.
+        let polling = failed || !watching.load(Ordering::Relaxed);
+        (requested, files_changed, panes_changed) = (false, polling, polling);
+        if !polling {
+            match wakes.recv_timeout(FALLBACK) {
+                Ok(wake) => {
+                    requested = note(wake, &mut full_text, &mut files_changed, &mut panes_changed)
+                }
+                // A missed event is noticed by the occasional full check.
+                Err(RecvTimeoutError::Timeout) => (files_changed, panes_changed) = (true, true),
+                Err(RecvTimeoutError::Disconnected) => return,
             }
-            Err(RecvTimeoutError::Timeout) => false,
-            Err(RecvTimeoutError::Disconnected) => return,
-        };
+        }
+        // Coalesce events until a second has passed since the last check.
+        while !requested {
+            let left = (checked + INTERVAL).saturating_duration_since(Instant::now());
+            match wakes.recv_timeout(left) {
+                Ok(wake) => {
+                    requested = note(wake, &mut full_text, &mut files_changed, &mut panes_changed);
+                }
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
     }
+}
+
+/// Records a wake-up and returns whether it was an explicit refresh.
+fn note(wake: Wake, full_text: &mut bool, files: &mut bool, panes: &mut bool) -> bool {
+    match wake {
+        Wake::Request(index) => {
+            *full_text = index;
+            return true;
+        }
+        Wake::Files => *files = true,
+        Wake::Panes => *panes = true,
+    }
+    false
 }
 
 #[derive(PartialEq)]
 struct Snapshot {
-    files: u64,
+    /// Claude and Codex file fingerprints.
+    files: (u64, u64),
     panes: Vec<TerminalSummary>,
 }
 
-fn file_fingerprint(paths: &Paths) -> u64 {
+fn file_fingerprint(paths: &Paths) -> (u64, u64) {
     let mut files = 0_u64;
-    let mut record = |path: &Path| {
+    let mut codex = 0_u64;
+    let record = |files: &mut u64, path: &Path| {
         if let Ok(metadata) = fs::metadata(path) {
             let mut hash = DefaultHasher::new();
             path.hash(&mut hash);
@@ -114,17 +177,21 @@ fn file_fingerprint(paths: &Paths) -> u64 {
             metadata.modified().ok().hash(&mut hash);
             // Directory iteration order is unspecified. Combine each file's
             // hash independently without retaining a list of the files.
-            files = files.wrapping_add(hash.finish());
+            *files = files.wrapping_add(hash.finish());
         }
     };
 
-    record(&paths.config_file);
-    record(&paths.data_dir.join("state.json"));
-    record(&paths.claude_home.join("history.jsonl"));
-    record(&paths.codex_home.join("session_index.jsonl"));
-    transcript_metadata(&paths.claude_home.join("projects"), 2, &mut record);
+    record(&mut files, &paths.config_file);
+    record(&mut files, &paths.data_dir.join("state.json"));
+    record(&mut files, &paths.claude_home.join("history.jsonl"));
+    transcript_metadata(&paths.claude_home.join("projects"), 2, &mut |path| {
+        record(&mut files, path);
+    });
+    record(&mut codex, &paths.codex_home.join("session_index.jsonl"));
     for directory in ["sessions", "archived_sessions"] {
-        transcript_metadata(&paths.codex_home.join(directory), usize::MAX, &mut record);
+        transcript_metadata(&paths.codex_home.join(directory), usize::MAX, &mut |path| {
+            record(&mut codex, path);
+        });
     }
     for entry in fs::read_dir(&paths.codex_home)
         .into_iter()
@@ -141,10 +208,10 @@ fn file_fingerprint(paths: &Paths) -> u64 {
             })
             .is_some_and(|version| version.parse::<u64>().is_ok())
         {
-            record(&entry.path());
+            record(&mut codex, &entry.path());
         }
     }
-    files
+    (files, codex)
 }
 
 fn transcript_metadata(directory: &Path, depth: usize, record: &mut impl FnMut(&Path)) {

@@ -26,6 +26,7 @@ pub use store::{State, Store};
 mod catalog;
 mod hc;
 pub mod reload;
+mod watch;
 
 pub use catalog::{Catalog, FolderGroup, ListedConversation};
 pub use hc::{now_ms, HcClient, HcStatus, HcTerminal, Herdr, OpenedTerminal, StartTerminal};

@@ -122,7 +122,7 @@ impl Catalog {
     }
 
     pub(crate) fn load_history(paths: &Paths, index_text: bool) -> Result<Self> {
-        Self::reload_history(paths, index_text, &[])
+        Self::reload_history(paths, index_text, &[], &mut Default::default(), None)
     }
 
     pub(crate) fn shared_history(&self) -> Arc<[Arc<Conversation>]> {
@@ -133,6 +133,8 @@ impl Catalog {
         paths: &Paths,
         index_text: bool,
         previous: &[Arc<Conversation>],
+        cache: &mut HistoryCache,
+        codex_fingerprint: Option<u64>,
     ) -> Result<Self> {
         // Both readers emit rows ordered by agent and session ID. Compare the
         // newly parsed contents before sharing an allocation with the UI.
@@ -151,12 +153,29 @@ impl Catalog {
         let mut index = index_text
             .then(|| crate::search::IndexBuilder::new(paths.incognito_folder(), &state))
             .transpose()?;
-        let mut conversations = read_claude_with_text(&paths.claude_home, index.as_mut(), share)?;
-        conversations.extend(read_codex_with_text(
-            &paths.codex_home,
+        let reuse = |id: &str| {
+            let key = (crate::Agent::Claude, id);
+            previous
+                .binary_search_by(|old| (old.agent, old.id.as_str()).cmp(&key))
+                .ok()
+                .map(|i| previous[i].clone())
+        };
+        let mut conversations = read_claude_with_text(
+            &paths.claude_home,
             index.as_mut(),
             share,
-        )?);
+            Some((&mut cache.claude, &reuse)),
+        )?;
+        // Codex files that have not changed since the last load keep their rows.
+        let fingerprint = codex_fingerprint.filter(|_| index.is_none());
+        let codex = match cache.codex.take() {
+            Some((old, rows)) if fingerprint == Some(old) => rows,
+            _ => read_codex_with_text(&paths.codex_home, index.as_mut(), share)?,
+        };
+        if let Some(fingerprint) = fingerprint {
+            cache.codex = Some((fingerprint, codex.clone()));
+        }
+        conversations.extend(codex);
         let search_text = index.map(|builder| builder.finish());
         let mut catalog = Self::from_rows(paths, config, state, conversations.into(), Vec::new());
         catalog.search_text = search_text;
@@ -406,6 +425,13 @@ impl Catalog {
     }
 }
 
+/// What a reload can reuse from the previous one.
+#[derive(Default)]
+pub(crate) struct HistoryCache {
+    claude: crate::claude::ClaudeCache,
+    codex: Option<(u64, Vec<Arc<Conversation>>)>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -434,7 +460,9 @@ mod tests {
         transcript("before", "last");
         let first = Catalog::load_history(&paths, true).unwrap();
         transcript("after", "last");
-        let second = Catalog::reload_history(&paths, true, &first.conversations).unwrap();
+        let mut cache = HistoryCache::default();
+        let second =
+            Catalog::reload_history(&paths, true, &first.conversations, &mut cache, None).unwrap();
         assert!(Arc::ptr_eq(
             &first.conversations[0],
             &second.conversations[0]
@@ -451,12 +479,41 @@ mod tests {
             1
         );
 
+        let third = Catalog::reload_history(&paths, false, &second.conversations, &mut cache, None)
+            .unwrap();
         transcript("after", "edited");
-        let third = Catalog::reload_history(&paths, false, &second.conversations).unwrap();
+        let fourth =
+            Catalog::reload_history(&paths, false, &third.conversations, &mut cache, None).unwrap();
         assert_eq!(
-            third.conversations[0].preview.last().unwrap().text,
+            fourth.conversations[0].preview.last().unwrap().text,
             "edited"
         );
-        assert_eq!(second.conversations[0].preview.last().unwrap().text, "last");
+        assert_eq!(third.conversations[0].preview.last().unwrap().text, "last");
+
+        // Unchanged transcripts are shared without parsing them again.
+        let fifth = Catalog::reload_history(&paths, false, &fourth.conversations, &mut cache, None)
+            .unwrap();
+        assert!(Arc::ptr_eq(
+            &fourth.conversations[0],
+            &fifth.conversations[0]
+        ));
+
+        // Appended rows are parsed on top of the earlier rows.
+        let mut data = std::fs::read_to_string(&path).unwrap();
+        data.push_str(
+            &serde_json::json!({"type": "user", "cwd": "/demo", "message": {"content": "appended"}})
+                .to_string(),
+        );
+        data.push('\n');
+        std::fs::write(&path, data).unwrap();
+        let sixth =
+            Catalog::reload_history(&paths, false, &fifth.conversations, &mut cache, None).unwrap();
+        let texts: Vec<_> = sixth.conversations[0]
+            .preview
+            .iter()
+            .map(|message| message.text.as_str())
+            .collect();
+        assert_eq!(texts.last(), Some(&"appended"));
+        assert_eq!(texts.iter().filter(|text| **text == "edited").count(), 1);
     }
 }
