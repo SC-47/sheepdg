@@ -134,6 +134,13 @@ impl Catalog {
             .collect();
         let mut catalog = Self::new(paths, config, state, conversations, Vec::new());
         catalog.search_text = search_text.map(crate::search::Index::new);
+        // Large transcript rows leave free pages between the small, long-lived
+        // titles and previews. Return those pages once per history scan.
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        // SAFETY: malloc_trim takes no pointers and glibc synchronizes arenas.
+        unsafe {
+            libc::malloc_trim(0);
+        }
         Ok(catalog)
     }
 
