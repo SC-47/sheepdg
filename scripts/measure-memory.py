@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Measure sheepdg on Linux with a read-only host and a synthetic live shell.
+"""Measure sheepdg on Linux with synthetic histories and a live shell fixture.
 
 Build with cargo build --release && cargo build --example fixture-peer.
 Run scripts/measure-memory.py from the worktree. Use --full-text to also
@@ -57,29 +57,60 @@ def sample(pid, phase):
                 group = "libc"
         elif line.startswith("Rss:"):
             totals[group] += int(line.split()[1])
-    rollup = (proc / "smaps_rollup").read_text()
-    rss = int(re.search(r"^Rss:\s+(\d+)", rollup, re.M)[1])
+    rss = sum(totals.values())
     print(f"{phase:12} {rss:8}", *(f"{totals[k]:8}" for k in
           ("heap", "anon", "binary", "libc", "other")), flush=True)
 
 
-def measure(root, binary, peer, full_text, cycles):
+def seed_history(home, count):
+    claude = home / ".claude/projects/fixture"
+    codex = home / ".codex/sessions"
+    claude.mkdir(parents=True)
+    codex.mkdir(parents=True)
+    for i in range(count):
+        session = f"fixture-{i:04}"
+        cwd = str(home / f"Projects/project-{i % 8}")
+        rows = []
+        if i % 2:
+            path = codex / f"rollout-{session}.jsonl"
+            rows.append(dict(type="session_meta", payload=dict(id=session, cwd=cwd, source="cli")))
+        else:
+            path = claude / f"{session}.jsonl"
+        for turn in range(16):
+            content = ("Index witness" if turn == 0 else
+                       f"turn {turn} in {session} " + "transcript content " * (48 + i % 64))
+            # This term occurs outside the five retained preview messages.
+            if turn == 2 and i == 0:
+                content = "archived needle discussion"
+            if i % 2:
+                kind = "agent_message" if turn % 2 else "user_message"
+                rows.append(dict(type="event_msg", payload=dict(type=kind, message=content)))
+            else:
+                role = "assistant" if turn % 2 else "user"
+                rows.append(dict(type=role, entrypoint="cli", cwd=cwd, message=dict(content=content)))
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+
+def measure(root, binary, peer, full_text, cycles, sessions):
     # Same ls/get protocol and framed connect peer as tests/launch.rs.
     hc = root / "hc"
     hc.write_text("""#!/bin/sh
 case "$1" in
   ls) echo '{"terminals":[{"address":"t1","state":"live"}]}' ;;
-  get) echo "$FIXTURE_TERMINAL" ;;
+  get) /bin/cat "$HOME/terminal.json" ;;
   connect) exec "$FIXTURE_PEER" connect ;;
   *) exit 2 ;;
 esac
 """)
     hc.chmod(0o700)
-    home = Path.home()
+    home = root / "home"
+    seed_history(home, sessions)
     terminal = dict(address="t1", state="live", agent="bash",
                     cwd=str(home / "Projects/chat"), name="memory-fixture")
+    details = home / "terminal.json"
+    details.write_text(json.dumps(terminal))
     env = dict(HOME=str(home), PATH=str(root), TERM="xterm-256color", TMPDIR=str(root),
-               FIXTURE_TERMINAL=json.dumps(terminal), FIXTURE_PEER=str(peer),
+               FIXTURE_PEER=str(peer),
                CLAUDE_CONFIG_DIR=str(home / ".claude"), CODEX_HOME=str(home / ".codex"),
                XDG_RUNTIME_DIR=str(root / "runtime"))
     for kind in ("CONFIG", "DATA", "STATE", "CACHE"):
@@ -107,18 +138,29 @@ esac
             sample(pid, "startup")
             # Visit help, scroll, toggle the interactive filter, reload, then
             # observe the fake shell. Each marker comes from a completed draw.
-            for _ in range(cycles):
+            for cycle in range(1, cycles + 1):
                 os.write(master, b"?")
                 expect(master, b"Keyboard shortcuts")
-                os.write(master, b"j?aaGrggj")
+                details.write_text(json.dumps(dict(terminal, name="MMMMM")))
+                os.write(master, b"j?aaGrgg")
+                expect(master, b"MMMMM")
+                os.write(master, b"j")
                 expect(master, b"VIEW")
-                sample(pid, "exercised")
+                # The next automatic poll sees a changed transcript. Its new
+                # catalog displays the updated shell name only after handoff.
+                name = "AAAAA" if cycle % 2 else "BBBBB"
+                details.write_text(json.dumps(dict(terminal, name=name)))
+                (home / ".claude/projects/fixture/fixture-0000.jsonl").touch()
+                expect(master, name.encode())
+                sample(pid, f"reload-{cycle}")
                 if full_text:
-                    os.write(master, b"kf/sheepdg\r?")
-                    expect(master, b"Keyboard shortcuts")
-                    sample(pid, "full-text")
-                    # Clear the query and turn full text off before the next reload.
-                    os.write(master, b"?/" + b"\x7f" * len("sheepdg") + b"\rfgg")
+                    details.write_text(json.dumps(dict(terminal, name="IIIII")))
+                    os.write(master, b"kf")
+                    expect(master, b"IIIII")
+                    os.write(master, b"/needle\rggj")
+                    expect(master, b"archived")
+                    sample(pid, f"full-text-{cycle}")
+                    os.write(master, b"/" + b"\x7f" * len("needle") + b"\rfgg")
             os.write(master, b"q")
             expect(master, b"\x1b[?1049l")
         except EOFError as error:
@@ -141,9 +183,12 @@ if __name__ == "__main__":
     parser.add_argument("--binary", type=Path, default=Path("target/release/sheepdg"))
     parser.add_argument("--full-text", action="store_true")
     parser.add_argument("--cycles", type=int, default=1, help="repeat the exercise in one process")
+    parser.add_argument("--sessions", type=int, default=128, help="synthetic history size")
     args = parser.parse_args()
+    if args.sessions < 1:
+        parser.error("--sessions must be positive")
     if args.cycles < 1:
         parser.error("--cycles must be positive")
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="sheepdg-rss-") as tmp:
         measure(Path(tmp), args.binary.resolve(),
-                Path("target/debug/examples/fixture-peer").resolve(), args.full_text, args.cycles)
+                Path("target/debug/examples/fixture-peer").resolve(), args.full_text, args.cycles, args.sessions)
