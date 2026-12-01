@@ -121,6 +121,196 @@ fn draw_screen(app: &mut App, terminal: &mut Terminal<TestBackend>) -> String {
         .join("\n")
 }
 
+fn ctrl(app: &mut App, key: char) {
+    assert_eq!(
+        app.key_event(KeyEvent::new(KeyCode::Char(key), KeyModifiers::CONTROL)),
+        None
+    );
+}
+
+fn selected_index(app: &App) -> usize {
+    let selected = app.selected().unwrap();
+    app.rows()
+        .iter()
+        .position(|row| match (row, &selected) {
+            (Row::Folder(a), Row::Folder(b)) => a == b,
+            (Row::Conversation { entry: a }, Row::Conversation { entry: b }) => {
+                a.conversation.key() == b.conversation.key()
+            }
+            (Row::More { folder: a, .. }, Row::More { folder: b, .. }) => a == b,
+            _ => false,
+        })
+        .unwrap()
+}
+
+#[test]
+fn vim_list_navigation_uses_the_visible_height_and_cancels_pending_g() {
+    let mut app = app(7, false, true);
+    screen(&mut app, 100, 14);
+    let last = app.rows().len() - 1;
+    press(&mut app, "Gg".chars().map(KeyCode::Char));
+    assert_eq!(selected_index(&app), last);
+    press(&mut app, "kg".chars().map(KeyCode::Char));
+    assert_eq!(selected_index(&app), last - 1);
+    press(&mut app, [KeyCode::Char('g')]);
+    assert_eq!(selected_index(&app), 0);
+    ctrl(&mut app, 'd');
+    assert_eq!(selected_index(&app), 4);
+    ctrl(&mut app, 'u');
+    assert_eq!(selected_index(&app), 0);
+    ctrl(&mut app, 'u');
+    assert_eq!(selected_index(&app), 0);
+
+    press(&mut app, [KeyCode::Char('g')]);
+    ctrl(&mut app, 'd');
+    press(&mut app, [KeyCode::Char('g')]);
+    assert_eq!(selected_index(&app), 4);
+    press(&mut app, [KeyCode::Char('g')]);
+    assert_eq!(selected_index(&app), 0);
+}
+
+#[test]
+fn vim_preview_navigation_scrolls_by_lines_and_half_pages() {
+    let mut fixture = app(1, false, false);
+    press(&mut fixture, [KeyCode::Down]);
+    let Some(Row::Conversation { entry }) = fixture.selected() else {
+        panic!("expected a conversation");
+    };
+    let mut conversation = entry.conversation.clone();
+    conversation.preview = vec![Message {
+        role: Role::Assistant,
+        text: (1..=24).map(|line| format!("line {line:02}\n")).collect(),
+    }];
+    let home = PathBuf::from("/fixture");
+    let paths = Paths::new(home.clone(), &home, &home);
+    let mut app = App::new(
+        Catalog::new(
+            &paths,
+            Config::default(),
+            State::default(),
+            vec![conversation],
+            vec![],
+        ),
+        home,
+    );
+
+    press(&mut app, [KeyCode::Down]);
+    assert!(screen(&mut app, 100, 14).contains("line 24"));
+    ctrl(&mut app, 'y');
+    assert!(!screen(&mut app, 100, 14).contains("line 24"));
+    ctrl(&mut app, 'e');
+    assert!(screen(&mut app, 100, 14).contains("line 24"));
+
+    press(&mut app, "pgg".chars().map(KeyCode::Char));
+    let top = screen(&mut app, 100, 14);
+    assert!(top.contains("line 01"));
+    assert!(!top.contains("Folders and conversations"));
+    assert!(!top.contains("line 08"));
+    ctrl(&mut app, 'd');
+    assert!(screen(&mut app, 100, 14).contains("line 04"));
+    assert!(!screen(&mut app, 100, 14).contains("line 03"));
+    ctrl(&mut app, 'y');
+    assert!(screen(&mut app, 100, 14).contains("line 03"));
+    press(&mut app, [KeyCode::Char(']')]);
+    assert!(!screen(&mut app, 100, 14).contains("line 03"));
+    press(&mut app, [KeyCode::Char('[')]);
+    assert!(screen(&mut app, 100, 14).contains("line 03"));
+    ctrl(&mut app, 'e');
+    assert!(!screen(&mut app, 100, 14).contains("line 03"));
+    ctrl(&mut app, 'u');
+    assert!(screen(&mut app, 100, 14).contains("line 01"));
+    press(&mut app, [KeyCode::Char('G')]);
+    assert!(screen(&mut app, 100, 14).contains("line 24"));
+}
+
+#[test]
+fn search_navigation_wraps_between_matching_rows() {
+    let mut app = app(3, false, true);
+    press(&mut app, [KeyCode::Down]);
+    let previous = selected_index(&app);
+    for key in ['n', 'N'] {
+        press(&mut app, [KeyCode::Char(key)]);
+        assert_eq!(selected_index(&app), previous);
+        assert!(screen(&mut app, 100, 16).contains("No active search"));
+    }
+    assert_eq!(
+        app.key_event(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL)),
+        Some(Action::SaveLanguage(Language::TraditionalChinese))
+    );
+    press(&mut app, [KeyCode::Char('n')]);
+    assert!(screen(&mut app, 100, 16).contains("目前沒有搜尋"));
+
+    press(&mut app, "/Chat".chars().map(KeyCode::Char));
+    press(
+        &mut app,
+        [KeyCode::Enter, KeyCode::Char('g'), KeyCode::Char('g')],
+    );
+    for (key, index) in [('n', 1), ('n', 2), ('n', 3), ('n', 1), ('N', 3), ('N', 2)] {
+        press(&mut app, [KeyCode::Char(key)]);
+        assert_eq!(selected_index(&app), index);
+    }
+    press(&mut app, [KeyCode::Esc]);
+    press(&mut app, "/farm".chars().map(KeyCode::Char));
+    press(
+        &mut app,
+        [KeyCode::Enter, KeyCode::Char('G'), KeyCode::Char('n')],
+    );
+    assert_eq!(selected_index(&app), 0);
+}
+
+#[test]
+fn help_is_localized_scrollable_and_consumes_quit() {
+    for (language, title, half_page) in [
+        (Language::English, "Keyboard shortcuts", "half a page"),
+        (Language::TraditionalChinese, "鍵盤快捷鍵", "半頁"),
+    ] {
+        let mut app = app_with_state(1, false, false, State::default(), language);
+        for close in [KeyCode::Esc, KeyCode::Char('q'), KeyCode::Char('?')] {
+            assert_eq!(
+                app.key_event(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::SHIFT)),
+                None
+            );
+            let shown = screen(&mut app, 80, 16);
+            assert!(shown.contains(title));
+            assert!(shown.contains("Ctrl+D"));
+            assert!(shown.contains(half_page));
+            ctrl(&mut app, 'd');
+            assert_ne!(screen(&mut app, 80, 16), shown);
+            press(&mut app, [close]);
+            assert!(!screen(&mut app, 80, 16).contains(title));
+        }
+        assert_eq!(app.key(KeyCode::Char('q')), Some(Action::Quit));
+    }
+}
+
+#[test]
+fn vim_bindings_are_text_or_ignored_in_text_entry() {
+    let mut app = app(1, false, false);
+    let keys = "ggGnNc?[]q";
+    let type_keys = |app: &mut App| {
+        press(app, keys.chars().map(KeyCode::Char));
+        for key in ['d', 'u', 'e', 'y'] {
+            ctrl(app, key);
+        }
+    };
+    press(&mut app, [KeyCode::Char('/')]);
+    type_keys(&mut app);
+    assert!(screen(&mut app, 100, 16).contains(keys));
+    press(&mut app, [KeyCode::Esc]);
+
+    ctrl(&mut app, 'g');
+    type_keys(&mut app);
+    assert_eq!(app.key(KeyCode::Enter), Some(Action::Describe(keys.into())));
+
+    press(
+        &mut app,
+        [KeyCode::Down, KeyCode::Char(' '), KeyCode::Char('2')],
+    );
+    type_keys(&mut app);
+    assert!(matches!(app.key(KeyCode::Enter),
+        Some(Action::Rename(_, value)) if value == format!("Chat 1{keys}")));
+}
+
 #[test]
 fn focus_hint_survives_status_and_window_resize() {
     let mut app = app(2, false, false);
@@ -264,7 +454,7 @@ fn action_menu() {
 #[test]
 fn new_conversation_menu() {
     let mut app = app(1, false, false);
-    press(&mut app, [KeyCode::Enter, KeyCode::Char('1')]);
+    press(&mut app, [KeyCode::Char('c')]);
     insta::assert_snapshot!(screen(&mut app, 100, 20));
     assert_eq!(
         app.key(KeyCode::Char('4')),

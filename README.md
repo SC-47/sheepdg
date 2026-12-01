@@ -77,13 +77,17 @@ sheepdg shows two panes. The conversation list is on the left. The right pane pr
 
 | Key | Action |
 | --- | --- |
-| ↑ or `k`, ↓ or `j` | Move up or down in a list. |
-| Enter | Open the selected row's menu, expand or collapse **More…**, or open Manage when the list is empty. |
+| ↑ or `k`, ↓ or `j` | Move up or down in a list or scroll the full-width preview. |
+| `gg` / `G` | Jump to the first or last row, or to the top or bottom of the full-width preview. Any other key cancels a pending `g`. |
+| Ctrl+D / Ctrl+U | Move down or up half a page in a list or scroll half a page in the full-width preview. |
+| Enter | Open the selected conversation or folder menu, expand or collapse **More…**, or open Manage when the list is empty. |
+| Space | Open the selected row's menu or expand or collapse **More…**. |
 | `o` | Open the selected conversation directly. |
-| `n` | Open the new-conversation menu for the selected row's folder. |
+| `c` | Open the new-conversation menu for the selected row's folder. |
 | `p` | Open the selected conversation's full-width preview. |
-| `[` and `]` | Scroll the preview up and down. The full-width preview also accepts ↑/↓ and `k`/`j`. |
+| Ctrl+E or `]`, Ctrl+Y or `[` | Scroll the preview down or up one line. |
 | `/` | Search titles and folder paths. Type or paste a query. Backspace removes its last character. Enter keeps the filter and returns to navigation. Esc clears it. |
+| `n` / `N` | Jump to the next or previous visible search match and wrap at either end. With no active search, show a hint. |
 | `f` | Toggle full-text search from the main list. It also searches user and assistant messages, tool calls and results, and thinking blocks for an exact phrase, ignoring case. The preview shows a matching excerpt. |
 | Ctrl+R | Toggle case-insensitive regular expressions for the current search scope. |
 | Ctrl+G | Search by describing a conversation. Enter starts the search. Esc cancels it or returns to the list. |
@@ -94,7 +98,8 @@ sheepdg shows two panes. The conversation list is on the left. The right pane pr
 | `0` or Esc | Cancel a numbered menu or return from Trash, Hidden Folders, or the full-width preview. Enter and `p` also close the full-width preview. Esc clears the search on the main list. |
 | F12 | Return focus to the list from the connected terminal or the preview. |
 | `<` and `>` | Narrow or widen the list pane. |
-| `q` | Quit outside text entry. |
+| `?` | Open keyboard help. Scroll with ↑/↓ or Ctrl+D/Ctrl+U. Press Esc, `q`, or `?` to close. |
+| `q` | Quit outside help and text entry. |
 
 In Rename and Add Folder, type or paste text. Use ←/→ or Home/End to move the cursor, and Backspace/Delete to edit. Enter saves and Esc cancels. An empty rename restores the original title.
 

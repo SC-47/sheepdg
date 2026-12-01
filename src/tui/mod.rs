@@ -10,9 +10,11 @@ use crate::i18n::{text, Language};
 use crate::search::Matcher;
 use crate::{Agent, Catalog, ListedConversation, SessionKey};
 use description::Description;
+use keys::Shortcut;
 
 mod description;
 mod input;
+mod keys;
 pub mod launch;
 mod live;
 mod screen;
@@ -174,7 +176,7 @@ impl TextInput {
         self.cursor += text.len();
     }
 
-    fn key(&mut self, key: KeyCode) {
+    fn key(&mut self, key: KeyCode, shortcut: Option<Shortcut>) {
         let previous = self.value[..self.cursor]
             .char_indices()
             .next_back()
@@ -183,23 +185,26 @@ impl TextInput {
             .chars()
             .next()
             .map(|c| self.cursor + c.len_utf8());
-        match (key, previous, next) {
-            (KeyCode::Left, Some(at), _) => self.cursor = at,
-            (KeyCode::Right, _, Some(at)) => self.cursor = at,
-            (KeyCode::Home, _, _) => self.cursor = 0,
-            (KeyCode::End, _, _) => self.cursor = self.value.len(),
-            (KeyCode::Backspace, Some(at), _) => {
+        match (shortcut, previous, next) {
+            (Some(Shortcut::CursorLeft), Some(at), _) => self.cursor = at,
+            (Some(Shortcut::CursorRight), _, Some(at)) => self.cursor = at,
+            (Some(Shortcut::CursorStart), _, _) => self.cursor = 0,
+            (Some(Shortcut::CursorEnd), _, _) => self.cursor = self.value.len(),
+            (Some(Shortcut::DeleteBefore), Some(at), _) => {
                 self.value.drain(at..self.cursor);
                 self.cursor = at;
             }
-            (KeyCode::Delete, _, Some(at)) => {
+            (Some(Shortcut::DeleteAfter), _, Some(at)) => {
                 self.value.drain(self.cursor..at);
             }
-            (KeyCode::Char(c), _, _) if !c.is_control() => {
-                self.value.insert(self.cursor, c);
-                self.cursor += c.len_utf8();
+            _ => {
+                if let KeyCode::Char(c) = key {
+                    if !c.is_control() {
+                        self.value.insert(self.cursor, c);
+                        self.cursor += c.len_utf8();
+                    }
+                }
             }
-            _ => {}
         }
     }
 }
@@ -229,6 +234,9 @@ pub struct App {
     view_selected: usize,
     list: ListState,
     preview_back: usize,
+    page_height: usize,
+    pending_g: bool,
+    help_scroll: Option<usize>,
     focus: Focus,
     live: Option<live::LivePane>,
     opened: Option<crate::OpenedTerminal>,
@@ -261,6 +269,9 @@ impl App {
             view_selected: 0,
             list: ListState::default(),
             preview_back: 0,
+            page_height: 1,
+            pending_g: false,
+            help_scroll: None,
             focus: Focus::List,
             live: None,
             opened: None,
@@ -454,7 +465,13 @@ impl App {
     }
 
     pub fn key_event(&mut self, event: KeyEvent) -> Option<Action> {
-        if event.code == KeyCode::F(12) && event.modifiers.is_empty() {
+        let shortcut = Shortcut::for_event(event);
+        let pending_g = std::mem::take(&mut self.pending_g);
+        if self.help_scroll.is_some() {
+            self.help_key(shortcut);
+            return None;
+        }
+        if shortcut == Some(Shortcut::Focus) {
             self.focus = Focus::List;
             return None;
         }
@@ -464,10 +481,7 @@ impl App {
             }
             return None;
         }
-        if event.code == KeyCode::Char('l')
-            && event.modifiers == KeyModifiers::CONTROL
-            && self.language_shortcut_available()
-        {
+        if shortcut == Some(Shortcut::Language) && self.language_shortcut_available() {
             self.language = match self.language {
                 Language::English => Language::TraditionalChinese,
                 Language::TraditionalChinese => Language::English,
@@ -478,131 +492,131 @@ impl App {
         if self.focus == Focus::List
             && self.menu.is_none()
             && matches!(self.view, View::Conversations)
-            && event.code == KeyCode::Char('g')
-            && event.modifiers == KeyModifiers::CONTROL
+            && shortcut == Some(Shortcut::Describe)
         {
             self.edit_description();
             return None;
         }
         if matches!(self.description, Some(Description::Input(_))) {
-            return self.description_key(event);
+            return self.description_key(event, shortcut);
         }
         if self.focus == Focus::List
             && self.menu.is_none()
             && matches!(self.view, View::Conversations)
             && self.description.is_none()
-            && event.code == KeyCode::Char('r')
-            && event.modifiers == KeyModifiers::CONTROL
+            && shortcut == Some(Shortcut::Regex)
         {
             self.update_search(|app| app.regex = !app.regex);
             return None;
         }
-        if event
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-        {
-            return None;
-        }
         let key = event.code;
-        if self.focus == Focus::List && !matches!(key, KeyCode::Char('<' | '>')) {
-            self.opened = None;
-        }
-        if self.editing {
-            self.search_key(key);
-            return None;
-        }
-        if let Some(Menu::Input(_, input)) = &mut self.menu {
-            match key {
-                KeyCode::Enter => {
-                    if let Some(Menu::Input(kind, input)) = self.menu.take() {
-                        return Some(match kind {
-                            InputKind::Rename(session) => Action::Rename(session, input.value),
-                            InputKind::AddFolder => Action::AddFolder(input.value),
-                        });
-                    }
-                }
-                KeyCode::Esc => self.menu = None,
-                _ => input.key(key),
+        if self.editing || matches!(self.menu, Some(Menu::Input(..))) {
+            if event
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            {
+                return None;
+            }
+            if self.editing {
+                self.search_key(key, shortcut);
+            } else {
+                return self.input_key(key, shortcut);
             }
             return None;
         }
-        if key == KeyCode::Char('q') {
+        let shortcut = shortcut?;
+        if shortcut == Shortcut::Help {
+            self.help_scroll = Some(0);
+            return None;
+        }
+        if shortcut == Shortcut::First && !pending_g && self.menu.is_none() {
+            self.pending_g = true;
+            return None;
+        }
+        if self.focus == Focus::List
+            && !matches!(
+                shortcut,
+                Shortcut::Narrow | Shortcut::Widen | Shortcut::Next | Shortcut::Previous
+            )
+        {
+            self.opened = None;
+        }
+        if shortcut == Shortcut::Quit {
             return Some(Action::Quit);
         }
         if self.menu.is_some() {
-            return self.menu_key(key);
+            return if matches!(
+                shortcut,
+                Shortcut::Number | Shortcut::Cancel | Shortcut::Escape
+            ) {
+                self.menu_key(key)
+            } else {
+                None
+            };
         }
         self.status = None;
+        let half_page = (self.page_height / 2).max(1);
         if self.focus == Focus::Preview {
-            match key {
-                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('p' | '0') => {
-                    self.focus = Focus::List
-                }
-                KeyCode::Up | KeyCode::Char('[' | 'k') => {
-                    self.preview_back = self.preview_back.saturating_add(3)
-                }
-                KeyCode::Down | KeyCode::Char(']' | 'j') => {
-                    self.preview_back = self.preview_back.saturating_sub(3)
-                }
-                _ => {}
-            }
+            self.preview_key(shortcut, half_page);
             return None;
         }
-        if matches!(key, KeyCode::Char('<' | '>')) {
-            self.list_percent = if key == KeyCode::Char('<') {
+        if matches!(shortcut, Shortcut::Narrow | Shortcut::Widen) {
+            self.list_percent = if shortcut == Shortcut::Narrow {
                 self.list_percent.saturating_sub(5).max(15)
             } else {
                 (self.list_percent + 5).min(85)
             };
             return Some(Action::SaveWidth(self.list_percent));
         }
-        if !matches!(self.view, View::Conversations) {
-            return self.view_key(key);
+        if let Some(index) = self.list_destination(shortcut, half_page) {
+            if matches!(self.view, View::Conversations) {
+                self.selected = index;
+                self.preview_back = 0;
+            } else {
+                self.view_selected = index;
+            }
+            return None;
         }
-        match key {
-            KeyCode::Char('m') => self.menu = Some(Menu::Manage),
-            KeyCode::Char('p') if matches!(self.selected(), Some(Row::Conversation { .. })) => {
+        if !matches!(self.view, View::Conversations) {
+            return self.view_key(shortcut);
+        }
+        match shortcut {
+            Shortcut::Manage => self.menu = Some(Menu::Manage),
+            Shortcut::Preview if matches!(self.selected(), Some(Row::Conversation { .. })) => {
                 self.focus = Focus::Preview
             }
-            KeyCode::Char('r') => return Some(Action::Refresh),
-            KeyCode::Up | KeyCode::Char('k') => {
-                self.selected = self.selected.saturating_sub(1);
-                self.preview_back = 0;
-            }
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.selected = (self.selected + 1).min(self.rows().len().saturating_sub(1));
-                self.preview_back = 0;
-            }
-            KeyCode::Char('[') => self.preview_back = self.preview_back.saturating_add(3),
-            KeyCode::Char(']') => self.preview_back = self.preview_back.saturating_sub(3),
-            KeyCode::Char('/') => {
+            Shortcut::Reload => return Some(Action::Refresh),
+            Shortcut::ScrollUp => self.preview_back = self.preview_back.saturating_add(1),
+            Shortcut::ScrollDown => self.preview_back = self.preview_back.saturating_sub(1),
+            Shortcut::Next | Shortcut::Previous => self.jump_to_match(shortcut == Shortcut::Next),
+            Shortcut::Search => {
                 self.dismiss_description();
                 self.editing = true;
             }
-            KeyCode::Esc => {
+            Shortcut::Escape => {
                 if !self.dismiss_description() {
                     self.update_search(|app| app.query.clear());
                 }
             }
-            KeyCode::Char('a') => {
+            Shortcut::Filter => {
                 self.preserve_selection(|app| app.catalog.toggle_interactive_only())
             }
-            KeyCode::Char('f') => {
+            Shortcut::FullText => {
                 self.update_search(|app| app.full_text = !app.full_text);
                 if self.full_text && !self.catalog.indexed() {
                     return Some(Action::Index);
                 }
             }
-            KeyCode::Char(' ') => self.activate(),
-            KeyCode::Enter | KeyCode::Char('o') => {
+            Shortcut::Menu => self.activate(),
+            Shortcut::Enter | Shortcut::Open => {
                 if let Some(Row::Conversation { entry }) = self.selected() {
                     return self.request_launch(LaunchTarget::Open(entry.conversation.key()));
                 }
-                if key == KeyCode::Enter {
+                if shortcut == Shortcut::Enter {
                     self.activate();
                 }
             }
-            KeyCode::Char('n') => {
+            Shortcut::New => {
                 self.menu = self
                     .selected()
                     .map(|row| Menu::New(row.folder().to_path_buf()));
@@ -612,8 +626,126 @@ impl App {
         None
     }
 
+    fn input_key(&mut self, key: KeyCode, shortcut: Option<Shortcut>) -> Option<Action> {
+        let Some(Menu::Input(_, input)) = &mut self.menu else {
+            return None;
+        };
+        match shortcut {
+            Some(Shortcut::Enter) => {
+                if let Some(Menu::Input(kind, input)) = self.menu.take() {
+                    return Some(match kind {
+                        InputKind::Rename(session) => Action::Rename(session, input.value),
+                        InputKind::AddFolder => Action::AddFolder(input.value),
+                    });
+                }
+            }
+            Some(Shortcut::Escape) => self.menu = None,
+            _ => input.key(key, shortcut),
+        }
+        None
+    }
+
+    fn help_key(&mut self, shortcut: Option<Shortcut>) {
+        let Some(scroll) = &mut self.help_scroll else {
+            return;
+        };
+        let half_page = (self.page_height / 2).max(1);
+        match shortcut {
+            Some(Shortcut::Escape | Shortcut::Quit | Shortcut::Help) => self.help_scroll = None,
+            Some(Shortcut::Up | Shortcut::ScrollUp) => *scroll = scroll.saturating_sub(1),
+            Some(Shortcut::Down | Shortcut::ScrollDown) => *scroll = scroll.saturating_add(1),
+            Some(Shortcut::HalfUp) => *scroll = scroll.saturating_sub(half_page),
+            Some(Shortcut::HalfDown) => *scroll = scroll.saturating_add(half_page),
+            _ => {}
+        }
+    }
+
+    fn preview_key(&mut self, shortcut: Shortcut, half_page: usize) {
+        match shortcut {
+            Shortcut::Escape | Shortcut::Enter | Shortcut::Preview | Shortcut::Cancel => {
+                self.focus = Focus::List;
+            }
+            Shortcut::First => self.preview_back = usize::MAX,
+            Shortcut::Last => self.preview_back = 0,
+            Shortcut::Up => self.preview_back = self.preview_back.saturating_add(3),
+            Shortcut::Down => self.preview_back = self.preview_back.saturating_sub(3),
+            Shortcut::HalfUp => self.preview_back = self.preview_back.saturating_add(half_page),
+            Shortcut::HalfDown => self.preview_back = self.preview_back.saturating_sub(half_page),
+            Shortcut::ScrollUp => self.preview_back = self.preview_back.saturating_add(1),
+            Shortcut::ScrollDown => self.preview_back = self.preview_back.saturating_sub(1),
+            _ => {}
+        }
+    }
+
+    fn list_destination(&self, shortcut: Shortcut, half_page: usize) -> Option<usize> {
+        let conversations = matches!(self.view, View::Conversations);
+        let current = if conversations {
+            self.selected
+        } else {
+            self.view_selected
+        };
+        let destination = match shortcut {
+            Shortcut::First => 0,
+            Shortcut::Last => usize::MAX,
+            Shortcut::Up => current.saturating_sub(1),
+            Shortcut::Down => current.saturating_add(1),
+            Shortcut::HalfUp => current.saturating_sub(half_page),
+            Shortcut::HalfDown => current.saturating_add(half_page),
+            _ => return None,
+        };
+        let length = if conversations {
+            self.rows().len()
+        } else {
+            self.view_len()
+        };
+        Some(destination.min(length.saturating_sub(1)))
+    }
+
+    fn jump_to_match(&mut self, forward: bool) {
+        if self.query.trim().is_empty()
+            && !matches!(self.description, Some(Description::Results { .. }))
+        {
+            self.status(text::NO_ACTIVE_SEARCH.get(self.language).into());
+            return;
+        }
+        let rows = self.rows();
+        if rows.is_empty() {
+            return;
+        }
+        let matches = |index: usize| match &rows[index] {
+            Row::Conversation { .. } => true,
+            Row::Folder(path) => self
+                .matcher
+                .as_ref()
+                .is_some_and(|matcher| matcher.is_match(&path.to_string_lossy())),
+            Row::More { .. } => false,
+        };
+        let current = self.selected.min(rows.len() - 1);
+        let destination = if forward {
+            (current.saturating_add(1)..rows.len())
+                .chain(0..=current)
+                .find(|&index| matches(index))
+        } else {
+            (0..current)
+                .rev()
+                .chain((current..rows.len()).rev())
+                .find(|&index| matches(index))
+        };
+        if let Some(index) = destination.filter(|&index| index != current) {
+            self.opened = None;
+            self.selected = index;
+            self.preview_back = 0;
+        }
+    }
+
     pub fn mouse(&mut self, mouse: MouseEvent, area: Rect) -> Option<Action> {
-        if matches!(self.description, Some(Description::Input(_))) {
+        if matches!(mouse.kind, MouseEventKind::Down(_)) {
+            self.pending_g = false;
+        }
+        if self.help_scroll.is_some()
+            || self.focus == Focus::Preview
+            || matches!(self.description, Some(Description::Input(_)))
+        {
             return None;
         }
         let (list, right) = self.panes(area);
@@ -691,22 +823,29 @@ impl App {
         None
     }
 
-    fn search_key(&mut self, key: KeyCode) {
-        match key {
-            KeyCode::Enter => self.editing = false,
-            KeyCode::Esc => self.update_search(|app| {
+    fn search_key(&mut self, key: KeyCode, shortcut: Option<Shortcut>) {
+        match shortcut {
+            Some(Shortcut::Enter) => self.editing = false,
+            Some(Shortcut::Escape) => self.update_search(|app| {
                 app.editing = false;
                 app.query.clear();
             }),
-            KeyCode::Backspace => self.update_search(|app| {
+            Some(Shortcut::DeleteBefore) => self.update_search(|app| {
                 app.query.pop();
             }),
-            KeyCode::Char(letter) => self.update_search(|app| app.query.push(letter)),
-            _ => {}
+            _ => {
+                if let KeyCode::Char(letter) = key {
+                    self.update_search(|app| app.query.push(letter));
+                }
+            }
         }
     }
 
     pub fn paste(&mut self, text: &str) {
+        self.pending_g = false;
+        if self.help_scroll.is_some() {
+            return;
+        }
         if self.focus == Focus::Terminal {
             if let Some(live) = &mut self.live {
                 live.paste(text);
@@ -845,18 +984,11 @@ impl App {
         }
     }
 
-    fn view_key(&mut self, key: KeyCode) -> Option<Action> {
-        match key {
-            KeyCode::Esc | KeyCode::Char('0') => self.open_view(View::Conversations),
-            KeyCode::Char('r') => return Some(Action::Refresh),
-            KeyCode::Up | KeyCode::Char('k') => {
-                self.view_selected = self.view_selected.saturating_sub(1);
-            }
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.view_selected =
-                    (self.view_selected + 1).min(self.view_len().saturating_sub(1));
-            }
-            KeyCode::Enter => match self.view {
+    fn view_key(&mut self, shortcut: Shortcut) -> Option<Action> {
+        match shortcut {
+            Shortcut::Escape | Shortcut::Cancel => self.open_view(View::Conversations),
+            Shortcut::Reload => return Some(Action::Refresh),
+            Shortcut::Enter => match self.view {
                 View::HiddenFolders => {
                     let folder = self.catalog.hidden_folders().nth(self.view_selected)?;
                     return Some(Action::Folder(folder.to_path_buf(), FolderAction::Unhide));
@@ -908,7 +1040,7 @@ mod tests {
         assert_eq!(app.key(KeyCode::Enter), None);
         assert_eq!(app.key(KeyCode::Char('1')), None);
         assert_eq!(app.key(KeyCode::Char('0')), None);
-        assert_eq!(app.key(KeyCode::Char('n')), None);
+        assert_eq!(app.key(KeyCode::Char('c')), None);
         assert_eq!(
             app.key(KeyCode::Char('5')),
             Some(Action::Launch(LaunchTarget::New(

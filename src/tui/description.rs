@@ -1,4 +1,4 @@
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyEvent, KeyModifiers};
 
 use crate::{
     description::{Hit, Job, Update},
@@ -6,7 +6,7 @@ use crate::{
     Paths, SessionKey,
 };
 
-use super::{Action, App, Focus, TextInput};
+use super::{Action, App, Focus, Shortcut, TextInput};
 
 pub(super) enum Description {
     Input(TextInput),
@@ -31,7 +31,11 @@ impl App {
         });
     }
 
-    pub(super) fn description_key(&mut self, event: KeyEvent) -> Option<Action> {
+    pub(super) fn description_key(
+        &mut self,
+        event: KeyEvent,
+        shortcut: Option<Shortcut>,
+    ) -> Option<Action> {
         if event
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
@@ -41,14 +45,14 @@ impl App {
         let Some(Description::Input(input)) = &mut self.description else {
             return None;
         };
-        match event.code {
-            KeyCode::Esc => self.description = None,
-            KeyCode::Enter if !input.value.trim().is_empty() => {
+        match shortcut {
+            Some(Shortcut::Escape) => self.description = None,
+            Some(Shortcut::Enter) if !input.value.trim().is_empty() => {
                 let query = input.value.trim().to_owned();
                 self.description = None;
                 return Some(Action::Describe(query));
             }
-            key => input.key(key),
+            _ => input.key(event.code, shortcut),
         }
         None
     }

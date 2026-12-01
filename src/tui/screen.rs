@@ -8,6 +8,7 @@ use ratatui::{
     Frame,
 };
 
+use super::keys::Shortcut;
 use super::{agent_name, row_title, App, DeleteKind, Focus, InputKind, Menu, Program, Row, View};
 use crate::i18n::text;
 use crate::Role;
@@ -68,6 +69,9 @@ impl App {
     }
 
     fn split_panes(&self, body: Rect) -> (Rect, Rect) {
+        if self.focus == Focus::Preview {
+            return (Rect::new(body.x, body.y, 0, body.height), body);
+        }
         let width = ((u32::from(body.width) * u32::from(self.list_percent) + 50) / 100) as u16;
         (
             Rect::new(body.x, body.y, width, body.height),
@@ -89,6 +93,7 @@ impl App {
         let area = frame.area();
         let [header, body, footer] = self.regions(area);
         let (list, preview) = self.split_panes(body);
+        self.page_height = usize::from(body.height.saturating_sub(2));
         let scope = if self.catalog.interactive_only() {
             text::INTERACTIVE.get(self.language)
         } else {
@@ -134,7 +139,10 @@ impl App {
             header,
         );
 
-        if matches!(self.view, View::Conversations) {
+        if self.focus == Focus::Preview {
+            let selected = self.selected();
+            self.preview_back = self.render_preview(frame, preview, selected.as_ref());
+        } else if matches!(self.view, View::Conversations) {
             let rows = self.rows();
             list_state.select((!rows.is_empty()).then_some(self.selected));
             let items = rows
@@ -200,6 +208,11 @@ impl App {
             text::FOCUS_HINT.get(self.language)
         } else if self.language_shortcut_available() {
             text::LIST_FOOTER_HINT.get(self.language)
+        } else if self.editing
+            || matches!(self.menu, Some(Menu::Input(..)))
+            || matches!(self.description, Some(super::Description::Input(_)))
+        {
+            text::TEXT_FOOTER_HINT.get(self.language)
         } else {
             text::FOOTER_HINT.get(self.language)
         }));
@@ -208,6 +221,49 @@ impl App {
         if let Some(menu) = &self.menu {
             self.render_menu(frame, list, menu);
         }
+        if let Some(scroll) = self.help_scroll {
+            self.page_height = usize::from(area.height.saturating_sub(2));
+            self.help_scroll = Some(self.render_help(frame, area, scroll));
+        }
+    }
+
+    fn render_help(&self, frame: &mut Frame<'_>, area: Rect, scroll: usize) -> usize {
+        let width = area.width.min(78);
+        let area = Rect::new(
+            area.x + (area.width - width) / 2,
+            area.y,
+            width,
+            area.height,
+        );
+        let close_keys = [Shortcut::Escape, Shortcut::Quit, Shortcut::Help]
+            .map(|shortcut| shortcut.label(self.language))
+            .join(" / ");
+        let block = Block::bordered()
+            .title(text::HELP_TITLE.get(self.language))
+            .title_bottom(Line::from(format!(
+                " {close_keys} {} ",
+                text::HELP_CLOSE.get(self.language)
+            )));
+        let inner = block.inner(area);
+        let lines: Vec<_> = Shortcut::help_lines(self.language)
+            .map(|(keys, action)| {
+                Line::from(vec![
+                    Span::styled(keys, Style::new().fg(Color::Cyan).bold()),
+                    Span::raw("  "),
+                    Span::raw(action),
+                ])
+            })
+            .collect();
+        let paragraph = Paragraph::new(lines).wrap(Wrap { trim: true });
+        let scroll = scroll.min(
+            paragraph
+                .line_count(inner.width)
+                .saturating_sub(usize::from(inner.height)),
+        );
+        frame.render_widget(Clear, area);
+        frame.render_widget(block, area);
+        frame.render_widget(paragraph.scroll((scroll as u16, 0)), inner);
+        scroll
     }
 
     fn render_view(&self, frame: &mut Frame<'_>, body: Rect, state: &mut ListState) {
