@@ -275,7 +275,8 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("src/tui")).unwrap();
         std::fs::write(dir.path().join("src/tui/links.rs"), "").unwrap();
         std::fs::write(dir.path().join("50% done.md"), "").unwrap();
-        let uri = format!("file://{}/src/tui/links.rs", dir.path().display());
+        let uri = |path: std::path::PathBuf| format!("file://{}", path.display());
+        let relative = uri(dir.path().join("src/tui/links.rs"));
         let path_at = |text: &str, col| {
             let mut parser = parser(4, 80);
             parser.process(text.as_bytes());
@@ -288,14 +289,21 @@ mod tests {
             "例如 src/tui/links.rs。",
             "（src/tui/links.rs）",
         ] {
-            assert_eq!(path_at(text, 8).as_deref(), Some(uri.as_str()), "{text}");
+            assert_eq!(
+                path_at(text, 8).as_deref(),
+                Some(relative.as_str()),
+                "{text}"
+            );
         }
         assert_eq!(path_at("edit src/tui/links.rs:42 now", 23), None);
         assert_eq!(path_at("edit src/tui/missing.rs now", 8), None);
         assert_eq!(path_at("edit src/tui/links.rs now", 2), None);
         assert_eq!(path_at("see links", 6), None);
-        let absolute = format!("open {}/src/tui/links.rs", dir.path().display());
-        assert_eq!(path_at(&absolute, 7).as_deref(), Some(uri.as_str()));
+        let absolute = format!("{}/src/tui/links.rs", dir.path().display());
+        assert_eq!(
+            path_at(&format!("open {absolute}"), 7),
+            Some(uri(absolute.into()))
+        );
         let mut parser = parser(4, 80);
         parser.process(b"'50% done.md'");
         assert_eq!(
