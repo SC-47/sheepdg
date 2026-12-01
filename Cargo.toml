@@ -31,7 +31,14 @@ insta = "1"
 portable-pty = "0.9"
 unicode-width = "0.2"
 
+[profile.release]
+lto = true
+strip = true
+codegen-units = 1
+
 # The profile that 'dist' will build with
 [profile.dist]
 inherits = "release"
-lto = "thin"
+lto = true
+strip = true
+codegen-units = 1
