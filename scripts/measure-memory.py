@@ -18,6 +18,7 @@ import re
 import select
 import shutil
 import signal
+import sqlite3
 import tempfile
 import termios
 import time
@@ -69,17 +70,22 @@ def seed_history(home, count):
     codex = home / ".codex/sessions"
     claude.mkdir(parents=True)
     codex.mkdir(parents=True)
+    threads = []
+    history = []
     for i in range(count):
         session = f"fixture-{i:04}"
         cwd = str(home / f"Projects/project-{i % 8}")
+        title = f"Conversation {i}"
         rows = []
         if i % 2:
             path = codex / f"rollout-{session}.jsonl"
+            threads.append((session, cwd, "cli", title, str(path)))
             rows.append(dict(type="session_meta", payload=dict(id=session, cwd=cwd, source="cli")))
         else:
             path = claude / f"{session}.jsonl"
+            history.append(dict(sessionId=session, project=cwd, timestamp=i, display=title))
         for turn in range(16):
-            content = ("Index witness" if turn == 0 else
+            content = (title if turn == 0 else
                        f"turn {turn} in {session} " + "transcript content " * (48 + i % 64))
             # This term occurs outside the five retained preview messages.
             if turn == 2 and i == 0:
@@ -91,6 +97,14 @@ def seed_history(home, count):
                 role = "assistant" if turn % 2 else "user"
                 rows.append(dict(type=role, entrypoint="cli", cwd=cwd, message=dict(content=content)))
         path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    (home / ".claude/history.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in history))
+    database = sqlite3.connect(home / ".codex/state_5.sqlite")
+    with database:
+        database.execute("CREATE TABLE threads (id TEXT, cwd TEXT, source TEXT, "
+                         "first_user_message TEXT, rollout_path TEXT)")
+        database.executemany("INSERT INTO threads VALUES (?, ?, ?, ?, ?)", threads)
+    database.close()
 
 
 def measure(root, binary, peer, full_text, cycles, sessions, idle_polls):
