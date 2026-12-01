@@ -21,7 +21,7 @@ tempfile = "3"
 toml = "1"
 
 vt100 = { version = "0.15.2", path = "vendor/vt100" }
-vte = "0.11"
+vte = "0.15"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
