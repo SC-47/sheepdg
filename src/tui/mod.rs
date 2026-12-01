@@ -689,6 +689,10 @@ impl App {
         }
         if let Some(index) = self.list_destination(shortcut, half_page) {
             if matches!(self.view, View::Conversations) {
+                // Moving away cancels selecting a shell once its launch refresh lands.
+                if self.selected != index {
+                    self.opened = None;
+                }
                 self.selected = index;
                 self.preview_back = 0;
             } else {
