@@ -86,6 +86,10 @@ impl<'a> FolderGroup<'a> {
 }
 
 impl Catalog {
+    pub(crate) fn remember_folder(&mut self, folder: PathBuf) {
+        self.state.remember_folder(folder);
+    }
+
     pub fn load(paths: &Paths, hc: &impl Herdr) -> Result<Self> {
         Self::load_with_text(paths, hc, false)
     }

@@ -13,8 +13,9 @@ use crate::i18n::{text, Language};
 use crate::{
     ensure,
     error::Result,
+    hc::opened_live,
     stream::{Grid, StreamSource, TerminalStream, Update},
-    Herdr, OpenedTerminal,
+    Herdr, OpenedTerminal, SessionKey,
 };
 
 pub(super) struct LivePane {
@@ -28,13 +29,14 @@ pub(super) struct LivePane {
     repaint: Option<AttachRepaint>,
     link_press: Option<LinkPress>,
     keyboard: input::Keyboard,
-    // The attach paint establishes the program's keyboard and paste modes.
-    waiting: Option<Vec<PaneInput>>,
     error: Option<crate::error::Error>,
 }
 
+#[derive(Default)]
 struct AttachRepaint {
-    previous: vt100::Parser,
+    previous: Option<vt100::Parser>,
+    // The attach paint establishes the program's keyboard and paste modes.
+    input: Vec<PaneInput>,
     bytes_seen: usize,
     marker_len: usize,
 }
@@ -89,6 +91,27 @@ enum PaneInput {
 }
 
 impl App {
+    pub fn observed_conversation(&self, key: &SessionKey) -> Option<OpenedTerminal> {
+        let entry = self.conversation(key)?;
+        let terminal = entry.terminal?;
+        let live = self.live.as_ref()?;
+        if live.address != terminal.address
+            || !live.observe
+            || live.failed()
+            || live
+                .repaint
+                .as_ref()
+                .is_some_and(|paint| paint.previous.is_none())
+        {
+            return None;
+        }
+        let mut opened = opened_live(terminal.clone());
+        opened
+            .cwd
+            .get_or_insert_with(|| entry.conversation.folder.clone());
+        Some(opened)
+    }
+
     pub(super) fn selected_terminal(&self) -> Option<OpenedTerminal> {
         if self.focus == Focus::Preview || !matches!(self.view, View::Conversations) {
             return None;
@@ -168,25 +191,23 @@ impl App {
                 live.cwd = target.cwd;
                 if !observe && live.size != size {
                     live.size = size;
-                    live.parser.set_size(size.rows, size.cols);
-                    if let Some(stream) = &live.stream {
-                        stream.resize(size);
+                    // The first paint was serialized for the attach grid.
+                    if live.repaint.is_none() {
+                        live.apply_edit_size();
                     }
                 }
                 return;
             }
         }
-        // hc's attach repaint omits OSC 8. Keep the old parser for this terminal
-        // until the repaint can restore links on matching cells.
-        // Taking only the parser also drops the transport before reconnecting.
-        let repaint = self
+        // Keep displaying the old screen for this terminal while its new
+        // transport attaches. The repaint also needs it to recover OSC 8 links.
+        let previous = self
             .live
             .take()
             .filter(|live| live.address == target.address)
-            .map(|live| AttachRepaint {
-                previous: live.repaint.map_or(live.parser, |repaint| repaint.previous),
-                bytes_seen: 0,
-                marker_len: 0,
+            .and_then(|live| match live.repaint {
+                Some(repaint) => repaint.previous,
+                None => Some(live.parser),
             });
         let (stream, error) = match source.connect(&target.address, observe, size) {
             Ok(stream) => (Some(stream), None),
@@ -200,10 +221,12 @@ impl App {
             size,
             stream,
             parser: vt100::Parser::new(size.rows, size.cols, 0),
-            repaint,
+            repaint: Some(AttachRepaint {
+                previous,
+                ..Default::default()
+            }),
             link_press: None,
             keyboard: input::Keyboard::default(),
-            waiting: Some(Vec::new()),
             error,
         });
     }
@@ -235,17 +258,10 @@ impl App {
         for _ in 0..32 {
             match live.poll() {
                 Ok(Some(Update::Paint(bytes))) => {
-                    live.paint(&bytes);
-                    live.keyboard.process(&bytes);
-                    if let Some(waiting) = live.waiting.take() {
-                        for event in waiting {
-                            live.send(event);
-                        }
-                    }
+                    changed |= live.paint(&bytes);
                 }
                 Ok(Some(Update::Resize(size))) => {
-                    live.size = size;
-                    live.parser.set_size(size.rows, size.cols);
+                    live.resize_observer(size);
                 }
                 Ok(Some(Update::End(reason))) => {
                     let reason = if reason == "closed" {
@@ -266,27 +282,72 @@ impl App {
                     return (true, None);
                 }
             }
-            changed = true;
         }
         (changed, None)
     }
 }
 
 impl LivePane {
-    fn paint(&mut self, bytes: &[u8]) {
-        if let Some(mut repaint) = self.repaint.take() {
-            match repaint.boundary(bytes) {
-                Ok(Some(end)) => {
-                    self.parser.process(&bytes[..end]);
-                    self.parser.restore_hyperlinks(&repaint.previous);
-                    self.parser.process(&bytes[end..]);
-                    return;
+    fn paint(&mut self, bytes: &[u8]) -> bool {
+        self.keyboard.process(bytes);
+        let Some(mut repaint) = self.repaint.take() else {
+            self.parser.process(bytes);
+            return true;
+        };
+        match repaint.boundary(bytes) {
+            Ok(Some(end)) => {
+                self.parser.process(&bytes[..end]);
+                if let Some(previous) = repaint.previous {
+                    self.parser.restore_hyperlinks(&previous);
                 }
-                Ok(None) => self.repaint = Some(repaint),
-                Err(()) => {}
+                self.parser.process(&bytes[end..]);
             }
+            Ok(None) => {
+                self.parser.process(bytes);
+                self.repaint = Some(repaint);
+                return false;
+            }
+            Err(()) => self.parser.process(bytes),
         }
-        self.parser.process(bytes);
+        if !self.observe && self.parser.screen().size() != (self.size.rows, self.size.cols) {
+            self.apply_edit_size();
+        }
+        for event in repaint.input {
+            self.send(event);
+        }
+        true
+    }
+
+    fn apply_edit_size(&mut self) {
+        let size = self.size;
+        self.parser.set_size(size.rows, size.cols);
+        if let Some(stream) = &self.stream {
+            stream.resize(size);
+        }
+    }
+
+    fn resize_observer(&mut self, size: Grid) {
+        self.size = size;
+        let parser = std::mem::replace(
+            &mut self.parser,
+            vt100::Parser::new(size.rows, size.cols, 0),
+        );
+        let previous = match self.repaint.take() {
+            Some(repaint) => repaint.previous,
+            None => Some(parser),
+        };
+        self.repaint = Some(AttachRepaint {
+            previous,
+            ..Default::default()
+        });
+    }
+
+    fn visible_screen(&self) -> &vt100::Screen {
+        self.repaint
+            .as_ref()
+            .and_then(|repaint| repaint.previous.as_ref())
+            .unwrap_or(&self.parser)
+            .screen()
     }
 
     pub(super) fn failed(&self) -> bool {
@@ -310,8 +371,8 @@ impl LivePane {
         let Some(stream) = &self.stream else {
             return;
         };
-        if let Some(waiting) = &mut self.waiting {
-            waiting.push(event);
+        if let Some(repaint) = &mut self.repaint {
+            repaint.input.push(event);
             return;
         }
         let screen = self.parser.screen();
@@ -349,7 +410,7 @@ impl LivePane {
         if self.failed() || !event.modifiers.is_empty() || !inner.contains(pos) {
             return None;
         }
-        let screen = self.parser.screen();
+        let screen = self.visible_screen();
         let (top, left) = viewport(screen, inner);
         let x = pos.x - inner.x;
         let position = (top + (pos.y - inner.y), left + x);
@@ -407,7 +468,7 @@ impl LivePane {
             frame.render_widget(Paragraph::new(message).wrap(Default::default()), inner);
             return;
         }
-        let screen = self.parser.screen();
+        let screen = self.visible_screen();
         // Observers keep the remote grid. Show the cursor's region if it is
         // larger than the pane, without changing the program's wrapping.
         let (cy, cx) = screen.cursor_position();
@@ -466,10 +527,10 @@ mod tests {
     use super::*;
     use crate::{Catalog, Config, Paths, State};
     use crossterm::event::KeyModifiers;
-    use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+    use std::{cell::RefCell, rc::Rc};
 
     struct PaintFixture {
-        paint: &'static [&'static [u8]],
+        paint: &'static [u8],
         inputs: Rc<RefCell<Vec<Vec<u8>>>>,
     }
 
@@ -477,14 +538,14 @@ mod tests {
         fn connect(&self, address: &str, _: bool, _: Grid) -> Result<Box<dyn TerminalStream>> {
             assert_eq!(address, "t1");
             Ok(Box::new(PaintedStream {
-                paint: RefCell::new(self.paint.iter().copied().collect()),
+                paint: std::cell::Cell::new(Some(self.paint)),
                 inputs: self.inputs.clone(),
             }))
         }
     }
 
     struct PaintedStream {
-        paint: RefCell<VecDeque<&'static [u8]>>,
+        paint: std::cell::Cell<Option<&'static [u8]>>,
         inputs: Rc<RefCell<Vec<Vec<u8>>>>,
     }
 
@@ -494,11 +555,7 @@ mod tests {
         }
         fn resize(&self, _: Grid) {}
         fn poll(&self) -> Result<Option<Update>> {
-            Ok(self
-                .paint
-                .borrow_mut()
-                .pop_front()
-                .map(|bytes| Update::Paint(bytes.to_vec())))
+            Ok(self.paint.take().map(|bytes| Update::Paint(bytes.to_vec())))
         }
     }
 
@@ -532,50 +589,10 @@ mod tests {
     }
 
     #[test]
-    fn links_survive_focus_reconnect_repaint() {
-        let (mut app, area, inner) = live_app();
-        let mut fixture = PaintFixture {
-            paint: &[b"\x1b]8;;https://example.org\x07go\x1b]8;;\x07 \x1b]8;;old\x07old\x1b]8;;\x07 \x1b]8;;gone\x07gone\x1b]8;;\x07"],
-            inputs: Rc::default(),
-        };
-        app.focus = Focus::List;
-        app.sync_stream(&fixture, area);
-        app.poll_stream();
-        let down = left_mouse(MouseEventKind::Down, inner, 0);
-        assert_eq!(
-            app.live.as_ref().unwrap().link_at(down, inner),
-            Some(((0, 0), "https://example.org"))
-        );
-
-        app.focus = Focus::Terminal;
-        fixture.paint = &[
-            b"\x18\x1b[!p\x1b[H\x1b[2J",
-            b"go new gone\x1b[?90",
-            b"01l\x1b[1;8Hgone",
-        ];
-        app.sync_stream(&fixture, area);
-        app.poll_stream();
-        let pane = app.live.as_ref().unwrap();
-        assert_eq!(
-            pane.link_at(left_mouse(MouseEventKind::Down, inner, 3), inner),
-            None
-        );
-        assert_eq!(
-            pane.link_at(left_mouse(MouseEventKind::Down, inner, 7), inner),
-            None
-        );
-        assert_eq!(app.mouse(down, area), None);
-        assert_eq!(
-            app.mouse(left_mouse(MouseEventKind::Up, inner, 0), area),
-            Some(super::super::Action::OpenLink("https://example.org".into()))
-        );
-    }
-
-    #[test]
     fn dragging_from_a_link_replays_the_terminal_gesture() {
         let (mut app, area, inner) = live_app();
         let fixture = PaintFixture {
-            paint: &[b"\x1b[?1002h\x1b[?1006h\x1b]8;;relative\x07go\x1b]8;;\x07"],
+            paint: b"\x1b[?1002h\x1b[?1006h\x1b]8;;relative\x07go\x1b]8;;\x07",
             inputs: Rc::default(),
         };
         app.sync_stream(&fixture, area);
@@ -628,7 +645,6 @@ mod tests {
             repaint: None,
             link_press: None,
             keyboard: input::Keyboard::default(),
-            waiting: None,
             error: None,
         };
         let inner = Rect::new(20, 10, 5, 2);

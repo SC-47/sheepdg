@@ -490,6 +490,10 @@ impl App {
         self.catalog.conversation(key)
     }
 
+    pub fn remember_folder(&mut self, folder: PathBuf) {
+        self.catalog.remember_folder(folder);
+    }
+
     pub fn status(&mut self, message: String) {
         self.status = Some(message);
     }

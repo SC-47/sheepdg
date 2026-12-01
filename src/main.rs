@@ -145,15 +145,26 @@ fn perform(
                     let entry = app
                         .conversation(&key)
                         .localized_context(|| text::MISSING_CONVERSATION)?;
+                    let observed = app.observed_conversation(&key);
+                    let was_observed = observed.is_some();
+                    let folder = entry.conversation.folder.clone();
                     let opened = store.update(|state| {
                         sheepdg::ensure!(
                             state.deleted_at(&key).is_none(),
                             text::ALREADY_TRASHED.diagnostic()
                         );
-                        let opened = launch::open_with_language(herdr, &entry, language)?;
-                        state.remember_folder(entry.conversation.folder.clone());
+                        let opened = match observed {
+                            Some(opened) => opened,
+                            None => launch::open_with_language(herdr, &entry, language)?,
+                        };
+                        state.remember_folder(folder.clone());
                         Ok(opened)
                     })?;
+                    if was_observed {
+                        app.remember_folder(folder);
+                        app.open_terminal(opened, false);
+                        return Ok(());
+                    }
                     (opened, None)
                 }
                 LaunchTarget::New(folder, program) => (

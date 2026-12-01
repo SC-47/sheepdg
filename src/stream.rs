@@ -51,7 +51,8 @@ pub trait StreamSource {
 }
 
 struct Connection {
-    child: Option<Child>,
+    // Own the child as soon as the worker starts it, even before the first poll.
+    _child_guard: Receiver<ConnectChild>,
     observe: bool,
     commands: Sender<(u8, Vec<u8>)>,
     events: Receiver<Result<Update>>,
@@ -59,34 +60,46 @@ struct Connection {
 
 impl StreamSource for HcClient {
     fn connect(&self, address: &str, observe: bool, size: Grid) -> Result<Box<dyn TerminalStream>> {
-        let mut child = Command::new(&self.executable)
+        let mut command = Command::new(&self.executable);
+        command
             .arg("connect")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .localized_context(|| text::RUN_CONNECT)?;
-        let stdin = child.stdin.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
+            .stderr(Stdio::null());
+        let (own_child, child) = mpsc::channel();
         let (send, events) = mpsc::sync_channel(16);
         let (commands, pending) = mpsc::channel();
         let attach = json!({"terminal":address, "cols":size.cols, "rows":size.rows,
             "observe":observe, "resize_notifications":observe});
         let credits = commands.clone();
-        thread::spawn(move || {
-            if let Err(e) = pump(
-                BufReader::new(stdout),
-                stdin,
-                attach,
-                pending,
-                credits,
-                &send,
-            ) {
-                let _ = send.send(Err(text::STREAM_INTERRUPTED.caused_by(e).into()));
-            }
-        });
+        thread::Builder::new()
+            .spawn(move || {
+                let mut process = match command.spawn().localized_context(|| text::RUN_CONNECT) {
+                    Ok(process) => process,
+                    Err(error) => {
+                        let _ = send.send(Err(error));
+                        return;
+                    }
+                };
+                let stdin = process.stdin.take().unwrap();
+                let stdout = process.stdout.take().unwrap();
+                if own_child.send(ConnectChild(Some(process))).is_err() {
+                    return;
+                }
+                if let Err(e) = pump(
+                    BufReader::new(stdout),
+                    stdin,
+                    attach,
+                    pending,
+                    credits,
+                    &send,
+                ) {
+                    let _ = send.send(Err(text::STREAM_INTERRUPTED.caused_by(e).into()));
+                }
+            })
+            .localized_context(|| text::RUN_CONNECT)?;
         Ok(Box::new(Connection {
-            child: Some(child),
+            _child_guard: child,
             observe,
             commands,
             events,
@@ -117,10 +130,12 @@ impl TerminalStream for Connection {
     }
 }
 
-impl Drop for Connection {
+struct ConnectChild(Option<Child>);
+
+impl Drop for ConnectChild {
     fn drop(&mut self) {
         // This also cancels a stalled handshake or a blocked pipe write.
-        if let Some(mut child) = self.child.take() {
+        if let Some(mut child) = self.0.take() {
             let _ = child.kill();
             thread::spawn(move || child.wait());
         }

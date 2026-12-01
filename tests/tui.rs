@@ -1,8 +1,9 @@
-use std::{fs, path::PathBuf};
+use std::{cell::RefCell, collections::VecDeque, fs, path::PathBuf, rc::Rc};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::{backend::TestBackend, Terminal};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::{backend::TestBackend, layout::Rect, widgets::Block, Terminal};
 use sheepdg::{
+    stream::{Grid, StreamSource, TerminalStream, Update},
     tui::{Action, App, LaunchTarget, Program, Row},
     Agent, Catalog, Config, Conversation, HcTerminal, Language, Message, Paths, Role, State,
 };
@@ -602,11 +603,129 @@ fn running_conversation() {
         &PaintFixture {
             address: "t1",
             paint: "\x1b[2J\x1b[1;32mClaude Code\x1b[m\r\n❯ Revise the draft",
+            ..Default::default()
         },
         ratatui::layout::Rect::new(0, 0, 80, 16),
     );
     assert!(app.poll_stream().0);
     insta::assert_snapshot!(screen(&mut app, 80, 16));
+}
+
+#[test]
+fn clicking_a_running_conversation_shows_the_observed_screen_until_edit_paints() {
+    let mut app = app(2, true, false);
+    let area = Rect::new(0, 0, 80, 16);
+    let source = PaintFixture {
+        address: "t1",
+        paint: "Observed conversation",
+        edit_paint: &[
+            Some("\x18\x1b[!p\x1b[H\x1b[2J"),
+            None,
+            Some("Editing conversation\x1b[?9001l"),
+        ],
+        ..Default::default()
+    };
+    press(&mut app, [KeyCode::Down]);
+    app.sync_stream(&source, area);
+    assert!(app.poll_stream().0);
+    assert!(screen(&mut app, 80, 16).contains("Observed conversation"));
+
+    click_terminal(&mut app, area, 0);
+    app.sync_stream(&source, area);
+    let focused = screen(&mut app, 80, 16);
+    assert!(focused.contains("Input ·"), "{focused}");
+    assert!(focused.contains("Observed conversation"), "{focused}");
+
+    assert!(!app.poll_stream().0);
+    assert!(screen(&mut app, 80, 16).contains("Observed conversation"));
+    assert!(app.poll_stream().0);
+    assert!(screen(&mut app, 80, 16).contains("Editing conversation"));
+}
+
+#[test]
+fn keys_and_paste_during_focus_are_sent_in_order_using_the_edit_modes() {
+    let mut app = app(2, true, false);
+    let area = Rect::new(0, 0, 80, 16);
+    let source = PaintFixture {
+        address: "t1",
+        paint: "Observed conversation",
+        edit_paint: &[
+            Some("\x18\x1b[!p\x1b[H\x1b[2JEditing conversation"),
+            None,
+            Some("\x1b[?1h\x1b[?2004h\x1b[?9001l"),
+        ],
+        ..Default::default()
+    };
+    press(&mut app, [KeyCode::Down]);
+    app.sync_stream(&source, area);
+    app.poll_stream();
+    let Some(Action::Launch(LaunchTarget::Open(key))) = app.key(KeyCode::Enter) else {
+        panic!("expected to open the selected conversation");
+    };
+    let opened = app.observed_conversation(&key).unwrap();
+    app.open_terminal(opened, false);
+    app.sync_stream(&source, area);
+
+    press(&mut app, [KeyCode::Up]);
+    assert!(!app.poll_stream().0);
+    app.paste("text");
+    press(&mut app, [KeyCode::Char('z')]);
+    assert!(source.inputs.borrow().is_empty());
+
+    assert!(app.poll_stream().0);
+    press(&mut app, [KeyCode::Enter]);
+    assert_eq!(
+        *source.inputs.borrow(),
+        [
+            b"\x1bOA".to_vec(),
+            b"\x1b[200~text\x1b[201~".to_vec(),
+            b"z".to_vec(),
+            b"\r".to_vec(),
+        ]
+    );
+}
+
+#[test]
+fn osc8_links_survive_a_split_edit_repaint_until_their_cells_change() {
+    let mut app = app(2, true, false);
+    let area = Rect::new(0, 0, 80, 16);
+    let source = PaintFixture {
+        address: "t1",
+        paint: "\x1b]8;;relative\x07go\x1b]8;;\x07 \x1b]8;;old\x07old\x1b]8;;\x07 \x1b]8;;gone\x07gone\x1b]8;;\x07",
+        edit_paint: &[
+            Some("\x18\x1b[!"),
+            Some("p\x1b[H\x1b[2Jgo new gone\x1b[?90"),
+            None,
+            Some("01l\x1b[1;8Hgone"),
+        ],
+        ..Default::default()
+    };
+    press(&mut app, [KeyCode::Down]);
+    app.sync_stream(&source, area);
+    app.poll_stream();
+    click_terminal(&mut app, area, 2);
+    app.sync_stream(&source, area);
+
+    let link = Some(Action::OpenLink("relative".into()));
+    assert!(!app.poll_stream().0);
+    assert_eq!(click_terminal(&mut app, area, 0), link);
+    assert!(app.poll_stream().0);
+    assert_eq!(click_terminal(&mut app, area, 0), link);
+    assert_eq!(click_terminal(&mut app, area, 3), None);
+    assert_eq!(click_terminal(&mut app, area, 7), None);
+}
+
+fn click_terminal(app: &mut App, area: Rect, x: u16) -> Option<Action> {
+    let inner = Block::bordered().inner(app.panes(area).1);
+    let mut mouse = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: inner.x + x,
+        row: inner.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert_eq!(app.mouse(mouse, area), None);
+    mouse.kind = MouseEventKind::Up(MouseButton::Left);
+    app.mouse(mouse, area)
 }
 
 #[test]
@@ -682,6 +801,7 @@ fn live_shells_share_folder_order_and_title_search() {
         &PaintFixture {
             address: "t27",
             paint: "\x1b[2J\x1b[H❯ ",
+            ..Default::default()
         },
         ratatui::layout::Rect::new(0, 0, 110, 15),
     );
@@ -938,38 +1058,58 @@ fn divider_drag_and_keys_resize_and_preserve_both_panes() {
     }
 }
 
+#[derive(Default)]
 struct PaintFixture {
     address: &'static str,
     paint: &'static str,
+    edit_paint: &'static [Option<&'static str>],
+    inputs: Rc<RefCell<Vec<Vec<u8>>>>,
 }
 
-impl sheepdg::stream::StreamSource for PaintFixture {
+impl StreamSource for PaintFixture {
     fn connect(
         &self,
         address: &str,
         observe: bool,
-        _: sheepdg::stream::Grid,
-    ) -> sheepdg::error::Result<Box<dyn sheepdg::stream::TerminalStream>> {
+        _: Grid,
+    ) -> sheepdg::error::Result<Box<dyn TerminalStream>> {
         assert_eq!(address, self.address);
-        assert!(observe);
-        Ok(Box::new(Observer(std::cell::Cell::new(Some(self.paint)))))
+        let paint = if observe {
+            [Some(self.paint)].into()
+        } else {
+            assert!(!self.edit_paint.is_empty(), "unexpected edit connection");
+            self.edit_paint.iter().copied().collect()
+        };
+        Ok(Box::new(FixtureStream {
+            paint: RefCell::new(paint),
+            inputs: (!observe).then(|| self.inputs.clone()),
+        }))
     }
 }
 
-struct Observer(std::cell::Cell<Option<&'static str>>);
+struct FixtureStream {
+    paint: RefCell<VecDeque<Option<&'static str>>>,
+    inputs: Option<Rc<RefCell<Vec<Vec<u8>>>>>,
+}
 
-impl sheepdg::stream::TerminalStream for Observer {
-    fn input(&self, _: Vec<u8>) {
-        panic!("typed into an observer")
+impl TerminalStream for FixtureStream {
+    fn input(&self, bytes: Vec<u8>) {
+        self.inputs
+            .as_ref()
+            .expect("typed into observer")
+            .borrow_mut()
+            .push(bytes);
     }
-    fn resize(&self, _: sheepdg::stream::Grid) {
-        panic!("resized an observer")
+    fn resize(&self, _: Grid) {
+        panic!("unexpected resize")
     }
-    fn poll(&self) -> sheepdg::error::Result<Option<sheepdg::stream::Update>> {
+    fn poll(&self) -> sheepdg::error::Result<Option<Update>> {
         Ok(self
-            .0
-            .take()
-            .map(|paint| sheepdg::stream::Update::Paint(paint.as_bytes().to_vec())))
+            .paint
+            .borrow_mut()
+            .pop_front()
+            .flatten()
+            .map(|paint| Update::Paint(paint.as_bytes().to_vec())))
     }
 }
 
