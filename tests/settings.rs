@@ -104,6 +104,53 @@ fn language_defaults_to_english_and_accepts_only_the_documented_values() {
     assert!(Config::load(&paths).is_err());
 }
 
+#[test]
+fn saving_language_creates_missing_config() {
+    let fixture = tempfile::tempdir_in(".").unwrap();
+    let home = fixture.path().canonicalize().unwrap();
+    let paths = Paths::new(home.clone(), &home, &home);
+
+    Config::save_language(&paths, Language::TraditionalChinese).unwrap();
+
+    assert_eq!(
+        Config::load(&paths).unwrap(),
+        Config {
+            language: Language::TraditionalChinese,
+            ..Config::default()
+        }
+    );
+}
+
+#[test]
+fn saving_language_preserves_existing_settings() {
+    let fixture = tempfile::tempdir_in(".").unwrap();
+    let home = fixture.path().canonicalize().unwrap();
+    let paths = Paths::new(home.clone(), &home, &home);
+    let contents = r#"
+interactive_only = false
+unknown = ["keep", "me"]
+
+[cleanup]
+idle_hours = 12
+trash_days = 9
+codex_days = 14
+"#;
+    let mut expected: toml::Table = toml::from_str(contents).unwrap();
+    fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
+    fs::write(&paths.config_file, contents).unwrap();
+
+    for (language, code) in [
+        (Language::TraditionalChinese, "zh-TW"),
+        (Language::English, "en"),
+    ] {
+        Config::save_language(&paths, language).unwrap();
+        expected.insert("language".into(), code.into());
+        let saved = fs::read_to_string(&paths.config_file).unwrap();
+        assert_eq!(toml::from_str::<toml::Table>(&saved).unwrap(), expected);
+        assert_eq!(Config::load(&paths).unwrap().language, language);
+    }
+}
+
 #[cfg(unix)] // The subprocess uses HOME to redirect the platform config directory.
 #[test]
 fn cli_localizes_help_and_usage_errors() {

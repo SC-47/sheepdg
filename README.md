@@ -87,6 +87,7 @@ sheepdg shows two panes. The conversation list is on the left. The right pane pr
 | `f` | Toggle full-text search from the main list. It also searches user and assistant messages, tool calls and results, and thinking blocks for an exact phrase, ignoring case. The preview shows a matching excerpt. |
 | Ctrl+R | Toggle case-insensitive regular expressions for the current search scope. |
 | Ctrl+G | Search by describing a conversation. Enter starts the search. Esc cancels it or returns to the list. |
+| Ctrl+L | Switch between English and Traditional Chinese from the main list and save the choice. |
 | `a` | Toggle between interactive conversations and all conversations. |
 | `r` | Reload the list, including in Trash and Hidden Folders. |
 | `m` | Open Manage. |
@@ -126,7 +127,7 @@ Incognito options require the `claude-incognito` and `codex-incognito` commands 
 
 These are the defaults. Set `interactive_only = false` to show all conversations at startup.
 
-Set the top-level `language` to `"en"` for English (the default) or `"zh-TW"` for Traditional Chinese. The setting applies to the TUI and CLI, including help and cleanup output. Restart sheepdg after changing it.
+Press Ctrl+L in the main list to switch immediately between English and Traditional Chinese and save your choice to `config.toml`. You can also set the top-level `language` to `"en"` for English (the default) or `"zh-TW"` for Traditional Chinese. Manual edits take effect the next time you run sheepdg. This setting also applies to command-line help and cleanup output.
 
 ```toml
 language = "en"

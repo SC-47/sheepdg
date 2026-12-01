@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{backend::TestBackend, Terminal};
 use sheepdg::{
     tui::{Action, App, LaunchTarget, Program, Row},
@@ -137,6 +137,37 @@ fn focus_hint_survives_status_and_window_resize() {
 }
 
 #[test]
+fn language_shortcut_updates_the_list_and_subsequent_menus() {
+    let mut app = app(0, false, false);
+    let shortcut = KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL);
+    assert!(screen(&mut app, 45, 16).contains("Ctrl+L Language"));
+
+    assert_eq!(
+        app.key_event(shortcut),
+        Some(Action::SaveLanguage(Language::TraditionalChinese))
+    );
+    assert_eq!(app.language(), Language::TraditionalChinese);
+    let shown = screen(&mut app, 80, 16);
+    assert!(shown.contains("尚無對話"));
+    assert!(shown.contains("已切換為繁體中文"));
+    assert!(shown.contains("Ctrl+L 語言"));
+
+    press(&mut app, [KeyCode::Char('m')]);
+    assert!(screen(&mut app, 80, 16).contains("新增資料夾"));
+    assert_eq!(app.key_event(shortcut), None);
+    press(&mut app, [KeyCode::Esc]);
+
+    assert_eq!(
+        app.key_event(shortcut),
+        Some(Action::SaveLanguage(Language::English))
+    );
+    assert_eq!(app.language(), Language::English);
+    let shown = screen(&mut app, 80, 16);
+    assert!(shown.contains("No conversations yet"));
+    assert!(shown.contains("Switched to English"));
+}
+
+#[test]
 fn empty_list() {
     insta::assert_snapshot!(screen(&mut app(0, false, false), 80, 16));
 }
@@ -182,6 +213,30 @@ fn running_conversation() {
     app.sync_stream(&PaintFixture, ratatui::layout::Rect::new(0, 0, 80, 16));
     assert!(app.poll_stream().0);
     insta::assert_snapshot!(screen(&mut app, 80, 16));
+}
+
+#[test]
+fn language_shortcut_retranslates_an_existing_connection_error() {
+    use sheepdg::stream::{Grid, StreamSource, TerminalStream};
+
+    struct FailedConnection;
+    impl StreamSource for FailedConnection {
+        fn connect(&self, _: &str, _: bool, _: Grid) -> anyhow::Result<Box<dyn TerminalStream>> {
+            anyhow::bail!("fixture")
+        }
+    }
+
+    let mut app = app(2, true, false);
+    press(&mut app, [KeyCode::Down]);
+    app.sync_stream(&FailedConnection, ratatui::layout::Rect::new(0, 0, 80, 16));
+    assert!(screen(&mut app, 80, 16).contains("Connection failed"));
+
+    let shortcut = KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL);
+    assert_eq!(
+        app.key_event(shortcut),
+        Some(Action::SaveLanguage(Language::TraditionalChinese))
+    );
+    assert!(screen(&mut app, 80, 16).contains("無法連接：fixture"));
 }
 
 #[test]

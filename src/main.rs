@@ -31,7 +31,7 @@ fn main() -> ExitCode {
     let result = (|| {
         let paths = Paths::from_env()?;
         language = Config::load(&paths)?.language;
-        run(&paths, &HcClient::default(), language)
+        run(&paths, &HcClient::default(), &mut language)
     })();
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -45,7 +45,7 @@ fn main() -> ExitCode {
 fn run(
     paths: &Paths,
     herdr: &(impl Herdr + sheepdg::stream::StreamSource),
-    language: Language,
+    language: &mut Language,
 ) -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
@@ -55,8 +55,8 @@ fn run(
                 [] => false,
                 [flag] if flag == "--dry-run" => true,
                 [flag] if flag == "--help" || flag == "-h" => {
-                    println!("{}", text::CLEANUP_USAGE.get(language));
-                    println!("{}", text::CLEANUP_HELP.get(language));
+                    println!("{}", text::CLEANUP_USAGE.get(*language));
+                    println!("{}", text::CLEANUP_HELP.get(*language));
                     return Ok(());
                 }
                 _ => anyhow::bail!(text::CLEANUP_USAGE.diagnostic()),
@@ -71,14 +71,14 @@ fn run(
             );
         }
         [flag] if flag == "--help" || flag == "-h" => {
-            println!("{}", text::USAGE.get(language));
-            println!("{}", text::LANGUAGE_HELP.get(language));
+            println!("{}", text::USAGE.get(*language));
+            println!("{}", text::LANGUAGE_HELP.get(*language));
             return Ok(());
         }
         _ => anyhow::bail!(text::USAGE.diagnostic()),
     }
     let mut app =
-        App::new(Catalog::load(paths, herdr)?, paths.home.clone()).with_language(language);
+        App::new(Catalog::load(paths, herdr)?, paths.home.clone()).with_language(*language);
     let mut screen = Screen::new()?;
     loop {
         let area = (ratatui::layout::Position::ORIGIN, screen.0.size()?).into();
@@ -115,8 +115,9 @@ fn run(
         if action == Action::Quit {
             return Ok(());
         }
-        if let Err(error) = perform(action, &mut app, &mut screen, paths, herdr, language) {
-            app.status(text::action_failed(language.error(&error)).get(language));
+        *language = app.language();
+        if let Err(error) = perform(action, &mut app, &mut screen, paths, herdr) {
+            app.status(text::action_failed(language.error(&error)).get(*language));
         }
     }
 }
@@ -127,8 +128,8 @@ fn perform(
     screen: &mut Screen,
     paths: &Paths,
     herdr: &impl Herdr,
-    language: Language,
 ) -> Result<()> {
+    let language = app.language();
     let new_session = matches!(action, Action::Launch(LaunchTarget::New(..)));
     let (opened, folder) = match action {
         Action::Launch(target) => {
@@ -161,6 +162,7 @@ fn perform(
                 Ok(())
             })
         }
+        Action::SaveLanguage(language) => return Config::save_language(paths, language),
         Action::Describe(query) => {
             app.start_description(paths.clone(), query);
             return Ok(());

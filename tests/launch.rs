@@ -731,6 +731,28 @@ fn tui_reads_traditional_chinese_from_config() {
 }
 
 #[test]
+fn tui_switches_language_and_saves_it_for_the_next_launch() {
+    let fixture = Fixture::new();
+    let mut tui = fixture.start();
+    tui.expect_screen("Ctrl+L Language");
+    tui.send("\x0c"); // Ctrl+L
+    tui.expect_screen("已切換為繁體中文");
+    tui.send("m1/nonexistent\r");
+    tui.expect_screen("操作失敗：資料夾不存在或無法開啟");
+    tui.quit();
+
+    let mut tui = fixture.start();
+    tui.expect_screen("資料夾與對話");
+    tui.send("\x0c");
+    tui.expect_screen("Switched to English");
+    tui.quit();
+    assert_eq!(
+        sheepdg::Config::load(&fixture.paths).unwrap().language,
+        sheepdg::Language::English
+    );
+}
+
+#[test]
 fn description_search_expands_phrases_ranks_history_and_opens_a_result() {
     let fixture = Fixture::new();
     let claude = fixture.home.join("claude-cli");

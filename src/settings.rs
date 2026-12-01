@@ -1,11 +1,12 @@
 use std::{
     env, fs,
-    io::ErrorKind,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
 };
 
 use anyhow::Result;
 use serde::Deserialize;
+use tempfile::NamedTempFile;
 
 use crate::i18n::{text, Language, LocalizedContext};
 
@@ -102,5 +103,41 @@ impl Config {
             Err(error) => return Err(error).localized_context(|| text::read_path(path.display())),
         };
         toml::from_str(&contents).localized_context(|| text::parse_path(path.display()))
+    }
+
+    pub fn save_language(paths: &Paths, language: Language) -> Result<()> {
+        let path = match dunce::canonicalize(&paths.config_file) {
+            Ok(path) => path,
+            Err(error) if error.kind() == ErrorKind::NotFound => paths.config_file.clone(),
+            Err(error) => {
+                return Err(error)
+                    .localized_context(|| text::read_path(paths.config_file.display()))
+            }
+        };
+        let mut config: toml::Table = match fs::read_to_string(&path) {
+            Ok(contents) => {
+                toml::from_str(&contents).localized_context(|| text::parse_path(path.display()))?
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => toml::Table::new(),
+            Err(error) => return Err(error).localized_context(|| text::read_path(path.display())),
+        };
+        config.insert("language".into(), toml::Value::try_from(language)?);
+        let contents = toml::to_string_pretty(&config)?;
+
+        let dir = path.parent().expect("config path includes a directory");
+        fs::create_dir_all(dir).localized_context(|| text::create_path(dir.display()))?;
+        let save = || -> std::io::Result<()> {
+            let mut file = NamedTempFile::new_in(dir)?;
+            file.write_all(contents.as_bytes())?;
+            match fs::metadata(&path) {
+                Ok(metadata) => file.as_file().set_permissions(metadata.permissions())?,
+                Err(error) if error.kind() == ErrorKind::NotFound => (),
+                Err(error) => return Err(error),
+            }
+            file.as_file().sync_all()?;
+            file.persist(&path)?;
+            Ok(())
+        };
+        save().localized_context(|| text::save_language(path.display()))
     }
 }

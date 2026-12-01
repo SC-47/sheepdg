@@ -24,7 +24,7 @@ pub(super) struct LivePane {
     keyboard: input::Keyboard,
     // The attach paint establishes the program's keyboard and paste modes.
     waiting: Option<Vec<PaneInput>>,
-    message: Option<String>,
+    error: Option<anyhow::Error>,
 }
 
 enum PaneInput {
@@ -111,12 +111,9 @@ impl App {
         }
         // Drop the old transport before asking hc for the replacement.
         self.live = None;
-        let (stream, message) = match source.connect(&target.address, observe, size) {
+        let (stream, error) = match source.connect(&target.address, observe, size) {
             Ok(stream) => (Some(stream), None),
-            Err(error) => (
-                None,
-                Some(text::connect_failed(self.language.error(&error)).get(self.language)),
-            ),
+            Err(error) => (None, Some(error)),
         };
         self.live = Some(LivePane {
             address: target.address,
@@ -127,7 +124,7 @@ impl App {
             parser: vt100::Parser::new(size.rows, size.cols, 0),
             keyboard: input::Keyboard::default(),
             waiting: Some(Vec::new()),
-            message,
+            error,
         });
     }
 
@@ -169,10 +166,9 @@ impl App {
                     return (true, Some(super::Action::Refresh));
                 }
                 Ok(None) => break,
-                Err(e) => {
+                Err(error) => {
                     live.stream = None;
-                    live.message =
-                        Some(text::connect_failed(self.language.error(&e)).get(self.language));
+                    live.error = Some(error);
                     return (true, None);
                 }
             }
@@ -253,11 +249,9 @@ impl LivePane {
         }
         .get(language);
         frame.render_widget(block.title(format!(" {mode} · {} ", self.name)), area);
-        if let Some(message) = &self.message {
-            frame.render_widget(
-                Paragraph::new(message.as_str()).wrap(Default::default()),
-                inner,
-            );
+        if let Some(error) = &self.error {
+            let message = text::connect_failed(language.error(error)).get(language);
+            frame.render_widget(Paragraph::new(message).wrap(Default::default()), inner);
             return;
         }
         let screen = self.parser.screen();

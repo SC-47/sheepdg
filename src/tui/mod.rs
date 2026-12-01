@@ -60,6 +60,7 @@ pub enum Action {
     Restore(SessionKey),
     Purge(SessionKey, bool),
     SaveWidth(u16),
+    SaveLanguage(Language),
     Index,
     Describe(String),
     Refresh,
@@ -272,6 +273,10 @@ impl App {
         self
     }
 
+    pub fn language(&self) -> Language {
+        self.language
+    }
+
     pub fn rows(&self) -> Vec<Row<'_>> {
         if let Some(Description::Results { hits, .. }) = &self.description {
             return hits
@@ -439,6 +444,15 @@ impl App {
         self.key_event(KeyEvent::new(code, KeyModifiers::NONE))
     }
 
+    fn language_shortcut_available(&self) -> bool {
+        self.focus == Focus::List
+            && matches!(self.view, View::Conversations)
+            && self.menu.is_none()
+            && !self.editing
+            && !matches!(self.description, Some(Description::Input(_)))
+            && !self.description_working()
+    }
+
     pub fn key_event(&mut self, event: KeyEvent) -> Option<Action> {
         if event.code == KeyCode::F(12) && event.modifiers.is_empty() {
             self.focus = Focus::List;
@@ -449,6 +463,17 @@ impl App {
                 live.key(event);
             }
             return None;
+        }
+        if event.code == KeyCode::Char('l')
+            && event.modifiers == KeyModifiers::CONTROL
+            && self.language_shortcut_available()
+        {
+            self.language = match self.language {
+                Language::English => Language::TraditionalChinese,
+                Language::TraditionalChinese => Language::English,
+            };
+            self.status(text::LANGUAGE_SWITCHED.get(self.language).into());
+            return Some(Action::SaveLanguage(self.language));
         }
         if self.focus == Focus::List
             && self.menu.is_none()

@@ -2,9 +2,9 @@
 
 use std::{borrow::Cow, fmt};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub enum Language {
     #[default]
     #[serde(rename = "en")]
@@ -151,6 +151,8 @@ pub mod text {
         NARROW_LIST_HINT => "Enter Open  Space Menu  / Search  m Manage", "Enter 開啟　空白 選單　/ 搜尋　m 管理";
         FOCUS_HINT => "F12 Back to list", "F12 回清單";
         FOOTER_HINT => "F12 Back to list  < > Resize  p Preview  m Manage  q Quit", "F12 回清單  < > 調欄寬  p 預覽  m 管理  q 離開";
+        LIST_FOOTER_HINT => "F12 Back to list  Ctrl+L Language  < > Resize  p Preview  m Manage  q Quit", "F12 回清單  Ctrl+L 語言  < > 調欄寬  p 預覽  m 管理  q 離開";
+        LANGUAGE_SWITCHED => "Switched to English", "已切換為繁體中文";
         HIDDEN_FOLDERS => " Hidden folders ", " 隱藏資料夾 ";
         NO_HIDDEN_FOLDERS => "No hidden folders", "沒有隱藏的資料夾";
         TRASH => " Trash · Date deleted ", " 垃圾桶 · 刪除日期 ";
@@ -284,6 +286,7 @@ pub mod text {
         read_path(path) => "Reading {path}", "讀取 {path}";
         parse_path(path) => "Parsing {path}", "解析 {path}";
         create_path(path) => "Creating {path}", "建立 {path}";
+        save_language(path) => "Could not save the language to {path}", "無法將語言設定儲存至 {path}";
         herdr_error(error) => "Herdr reported an error: {error}", "Herdr 回報錯誤 {error}";
         run_hc(verb) => "Could not run hc {verb}", "無法執行 hc {verb}";
         parse_hc_reply(verb) => "Could not parse the hc {verb} reply", "無法解析 hc {verb} 的回應";

@@ -198,6 +198,8 @@ impl App {
         }
         lines.extend(key_hints(if self.focus == Focus::Terminal {
             text::FOCUS_HINT.get(self.language)
+        } else if self.language_shortcut_available() {
+            text::LIST_FOOTER_HINT.get(self.language)
         } else {
             text::FOOTER_HINT.get(self.language)
         }));
