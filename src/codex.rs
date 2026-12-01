@@ -16,7 +16,7 @@ use crate::{
     Agent, Conversation, HcTerminal, Herdr, Message, Role, SessionKey,
 };
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Thread {
     folder: Option<PathBuf>,
     source: Option<String>,
@@ -29,21 +29,22 @@ struct Thread {
     rollout_path: Option<PathBuf>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct IndexEntry {
     title: Option<String>,
     updated_at_ms: Option<i64>,
 }
 
 pub fn read_codex(home: &Path) -> Result<Vec<Conversation>> {
-    read_codex_with_text(home, None)
+    read_codex_with_text(home, None, std::convert::identity)
 }
 
-pub(crate) fn read_codex_with_text(
+pub(crate) fn read_codex_with_text<T>(
     home: &Path,
     mut search: Option<&mut crate::search::IndexBuilder<'_>>,
-) -> Result<Vec<Conversation>> {
-    let mut threads = match newest_db(home)? {
+    retain: impl Fn(Conversation) -> T,
+) -> Result<Vec<T>> {
+    let threads = match newest_db(home)? {
         Some(path) => read_threads(&path).localized_context(|| read_path(path.display()))?,
         None => BTreeMap::new(),
     };
@@ -71,83 +72,93 @@ pub(crate) fn read_codex_with_text(
         }
     }
 
-    let mut rollouts = BTreeMap::<String, Rollout>::new();
+    let mut sessions = BTreeMap::<String, (Option<i64>, Option<T>)>::new();
     for path in files {
         let (mut rollout, search_text) = read_rollout(&path, search.is_some())
             .localized_context(|| read_path(path.display()))?;
-        if let Some(id) = rollout.id.take() {
-            if rollouts
-                .get(&id)
-                .is_none_or(|old| rollout.times.last > old.times.last)
-            {
-                if let Some(builder) = &mut search {
-                    let folder = threads
-                        .get(&id)
-                        .and_then(|thread| thread.folder.as_deref())
-                        .or(rollout.folder.as_deref());
-                    let key = SessionKey {
-                        agent: Agent::Codex,
-                        id: id.clone(),
-                    };
-                    builder.record(key, folder, &search_text.each_ref().map(String::as_str))?;
-                }
-                rollouts.insert(id, rollout);
-            }
+        let Some(id) = rollout.id.take() else {
+            continue;
+        };
+        let last = rollout.times.last;
+        if sessions.get(&id).is_some_and(|(old, _)| last <= *old) {
+            continue;
         }
-    }
-    for id in rollouts.keys() {
-        threads.entry(id.clone()).or_default();
-    }
-
-    Ok(threads
-        .into_iter()
-        .filter_map(|(id, thread)| {
-            let IndexEntry {
-                title: indexed_title,
-                updated_at_ms: indexed_updated_at_ms,
-            } = index.remove(&id).unwrap_or_default();
-            let rollout = rollouts.remove(&id).unwrap_or_default();
-            let folder = thread.folder.or(rollout.folder)?;
-            let first_message = thread.first_message.or(rollout.first_message);
-            let agent_title = thread.name.or(indexed_title).or_else(|| {
-                thread
-                    .title
-                    .filter(|title| Some(title) != first_message.as_ref())
-            });
-            let created_at_ms = thread
-                .created_at_ms
-                .or(rollout.times.first)
-                .unwrap_or_default();
-            let updated_at_ms = [
-                thread.updated_at_ms,
-                rollout.times.last,
-                indexed_updated_at_ms,
-            ]
-            .into_iter()
-            .flatten()
-            .max()
-            .unwrap_or(created_at_ms);
-            let source = thread.source.or(rollout.source);
-            let originator = thread.originator.or(rollout.originator);
-            let interactive = match source.as_deref() {
-                Some("cli") => originator.as_deref() != Some("codex_exec"),
-                None => originator.as_deref() == Some("codex_cli_rs"),
-                _ => false,
-            };
-            Some(Conversation {
+        // A newer duplicate rollout can still need the same database metadata.
+        let thread = threads.get(&id).cloned().unwrap_or_default();
+        let indexed = index.get(&id).cloned().unwrap_or_default();
+        let row = conversation(id.clone(), thread, indexed, rollout);
+        if let Some(builder) = &mut search {
+            let key = SessionKey {
                 agent: Agent::Codex,
-                id,
-                folder,
-                native_title: None,
-                agent_title,
-                first_message,
-                created_at_ms,
-                updated_at_ms,
-                interactive,
-                preview: rollout.preview,
-            })
-        })
-        .collect())
+                id: id.clone(),
+            };
+            builder.record(
+                key,
+                row.as_ref().map(|row| row.folder.as_path()),
+                &search_text.each_ref().map(String::as_str),
+            )?;
+        }
+        sessions.insert(id, (last, row.map(&retain)));
+    }
+    for (id, thread) in threads {
+        sessions.entry(id).or_insert_with_key(|id| {
+            let indexed = index.remove(id).unwrap_or_default();
+            let row = conversation(id.clone(), thread, indexed, Rollout::default());
+            (None, row.map(&retain))
+        });
+    }
+    Ok(sessions.into_values().filter_map(|(_, row)| row).collect())
+}
+
+fn conversation(
+    id: String,
+    thread: Thread,
+    indexed: IndexEntry,
+    rollout: Rollout,
+) -> Option<Conversation> {
+    let IndexEntry {
+        title: indexed_title,
+        updated_at_ms: indexed_updated_at_ms,
+    } = indexed;
+    let folder = thread.folder.or(rollout.folder)?;
+    let first_message = thread.first_message.or(rollout.first_message);
+    let agent_title = thread.name.or(indexed_title).or_else(|| {
+        thread
+            .title
+            .filter(|title| Some(title) != first_message.as_ref())
+    });
+    let created_at_ms = thread
+        .created_at_ms
+        .or(rollout.times.first)
+        .unwrap_or_default();
+    let updated_at_ms = [
+        thread.updated_at_ms,
+        rollout.times.last,
+        indexed_updated_at_ms,
+    ]
+    .into_iter()
+    .flatten()
+    .max()
+    .unwrap_or(created_at_ms);
+    let source = thread.source.or(rollout.source);
+    let originator = thread.originator.or(rollout.originator);
+    let interactive = match source.as_deref() {
+        Some("cli") => originator.as_deref() != Some("codex_exec"),
+        None => originator.as_deref() == Some("codex_cli_rs"),
+        _ => false,
+    };
+    Some(Conversation {
+        agent: Agent::Codex,
+        id,
+        folder,
+        native_title: None,
+        agent_title,
+        first_message,
+        created_at_ms,
+        updated_at_ms,
+        interactive,
+        preview: rollout.preview,
+    })
 }
 
 pub(crate) fn link_live_threads(

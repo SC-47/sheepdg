@@ -1,5 +1,5 @@
 use std::{
-    borrow::Cow,
+    borrow::{Borrow, Cow},
     collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
 };
@@ -23,13 +23,14 @@ struct History {
 }
 
 pub fn read_claude(home: &Path) -> Result<Vec<Conversation>> {
-    read_claude_with_text(home, None)
+    read_claude_with_text(home, None, std::convert::identity)
 }
 
-pub(crate) fn read_claude_with_text(
+pub(crate) fn read_claude_with_text<T: Borrow<Conversation>>(
     home: &Path,
     mut index: Option<&mut crate::search::IndexBuilder<'_>>,
-) -> Result<Vec<Conversation>> {
+    retain: impl Fn(Conversation) -> T,
+) -> Result<Vec<T>> {
     let mut history = BTreeMap::<String, History>::new();
     let history_path = home.join("history.jsonl");
     jsonl(&history_path, |row| {
@@ -57,7 +58,7 @@ pub(crate) fn read_claude_with_text(
     })
     .localized_context(|| read_path(history_path.display()))?;
 
-    let mut sessions = BTreeMap::<String, Conversation>::new();
+    let mut sessions = BTreeMap::<String, T>::new();
     for project in entries(&home.join("projects"))? {
         if !project.file_type()?.is_dir() {
             continue;
@@ -75,7 +76,7 @@ pub(crate) fn read_claude_with_text(
                     let id = session.id.clone();
                     if sessions
                         .get(&id)
-                        .is_none_or(|old| session.updated_at_ms > old.updated_at_ms)
+                        .is_none_or(|old| session.updated_at_ms > old.borrow().updated_at_ms)
                     {
                         if let Some(builder) = &mut index {
                             builder.record(
@@ -84,7 +85,7 @@ pub(crate) fn read_claude_with_text(
                                 &[&search_text],
                             )?;
                         }
-                        sessions.insert(id, session);
+                        sessions.insert(id, retain(session));
                     }
                 }
             }

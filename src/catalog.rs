@@ -2,6 +2,7 @@ use std::{
     cmp::Reverse,
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use crate::error::Result;
@@ -17,7 +18,7 @@ pub struct Catalog {
     incognito: PathBuf,
     interactive_only: bool,
     state: State,
-    conversations: Vec<Conversation>,
+    conversations: Arc<[Arc<Conversation>]>,
     live: BTreeMap<SessionKey, HcTerminal>,
     shells: Vec<HcTerminal>,
     search_text: Option<crate::search::Index>,
@@ -121,15 +122,43 @@ impl Catalog {
     }
 
     pub(crate) fn load_history(paths: &Paths, index_text: bool) -> Result<Self> {
+        Self::reload_history(paths, index_text, &[])
+    }
+
+    pub(crate) fn shared_history(&self) -> Arc<[Arc<Conversation>]> {
+        self.conversations.clone()
+    }
+
+    pub(crate) fn reload_history(
+        paths: &Paths,
+        index_text: bool,
+        previous: &[Arc<Conversation>],
+    ) -> Result<Self> {
+        // Both readers emit rows ordered by agent and session ID. Compare the
+        // newly parsed contents before sharing an allocation with the UI.
+        let share = |row: Conversation| {
+            let key = (row.agent, row.id.as_str());
+            let pos = previous.binary_search_by(|old| (old.agent, old.id.as_str()).cmp(&key));
+            if let Ok(i) = pos {
+                if *previous[i] == row {
+                    return previous[i].clone();
+                }
+            }
+            Arc::new(row)
+        };
         let config = Config::load(paths)?;
         let state = Store::new(paths).load()?;
         let mut index = index_text
             .then(|| crate::search::IndexBuilder::new(paths.incognito_folder(), &state))
             .transpose()?;
-        let mut conversations = read_claude_with_text(&paths.claude_home, index.as_mut())?;
-        conversations.extend(read_codex_with_text(&paths.codex_home, index.as_mut())?);
+        let mut conversations = read_claude_with_text(&paths.claude_home, index.as_mut(), share)?;
+        conversations.extend(read_codex_with_text(
+            &paths.codex_home,
+            index.as_mut(),
+            share,
+        )?);
         let search_text = index.map(|builder| builder.finish());
-        let mut catalog = Self::new(paths, config, state, conversations, Vec::new());
+        let mut catalog = Self::from_rows(paths, config, state, conversations.into(), Vec::new());
         catalog.search_text = search_text;
         release_scan_pages();
         Ok(catalog)
@@ -153,6 +182,22 @@ impl Catalog {
         config: Config,
         state: State,
         conversations: Vec<Conversation>,
+        terminals: Vec<HcTerminal>,
+    ) -> Self {
+        Self::from_rows(
+            paths,
+            config,
+            state,
+            conversations.into_iter().map(Arc::new).collect(),
+            terminals,
+        )
+    }
+
+    fn from_rows(
+        paths: &Paths,
+        config: Config,
+        state: State,
+        conversations: Arc<[Arc<Conversation>]>,
         terminals: Vec<HcTerminal>,
     ) -> Self {
         let mut catalog = Self {
@@ -358,5 +403,60 @@ impl Catalog {
             )
         });
         folders
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::search::matcher;
+
+    #[test]
+    fn reload_shares_unchanged_rows_and_refreshes_older_indexed_messages() {
+        let root = tempfile::tempdir_in(".").unwrap();
+        let home = root.path().canonicalize().unwrap();
+        let paths = Paths::new(home.clone(), &home, &home);
+        let project = paths.claude_home.join("projects/demo");
+        std::fs::create_dir_all(&project).unwrap();
+        let path = project.join("session.jsonl");
+        let transcript = |older: &str, latest: &str| {
+            let mut data = String::new();
+            for content in ["first", older, "three", "four", "five", "six", latest] {
+                let row = serde_json::json!({
+                    "type": "user", "cwd": "/demo", "message": {"content": content}
+                });
+                data.push_str(&row.to_string());
+                data.push('\n');
+            }
+            std::fs::write(&path, data).unwrap();
+        };
+
+        transcript("before", "last");
+        let first = Catalog::load_history(&paths, true).unwrap();
+        transcript("after", "last");
+        let second = Catalog::reload_history(&paths, true, &first.conversations).unwrap();
+        assert!(Arc::ptr_eq(
+            &first.conversations[0],
+            &second.conversations[0]
+        ));
+        assert!(second
+            .search(&matcher("before", false).unwrap())
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            second
+                .search(&matcher("after", false).unwrap())
+                .unwrap()
+                .len(),
+            1
+        );
+
+        transcript("after", "edited");
+        let third = Catalog::reload_history(&paths, false, &second.conversations).unwrap();
+        assert_eq!(
+            third.conversations[0].preview.last().unwrap().text,
+            "edited"
+        );
+        assert_eq!(second.conversations[0].preview.last().unwrap().text, "last");
     }
 }

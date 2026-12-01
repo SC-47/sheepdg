@@ -54,6 +54,7 @@ fn reload_loop(
     updates: SyncSender<CatalogUpdate>,
 ) {
     let mut loaded = None;
+    let mut previous = std::sync::Arc::default();
     let mut full_text = false;
     // The first load reports an error just like an explicit refresh.
     let mut requested = true;
@@ -68,11 +69,9 @@ fn reload_loop(
             if !requested && loaded.as_ref() == Some(&snapshot) {
                 return Ok(None);
             }
-            let catalog = Catalog::load_history(paths, full_text)?.with_live_terminals(
-                paths,
-                hc,
-                hc.terminal_details(&snapshot.panes)?,
-            )?;
+            let catalog = Catalog::reload_history(paths, full_text, &previous)?
+                .with_live_terminals(paths, hc, hc.terminal_details(&snapshot.panes)?)?;
+            previous = catalog.shared_history();
             loaded = Some(snapshot);
             Ok(Some(catalog))
         })();
