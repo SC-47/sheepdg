@@ -176,6 +176,7 @@ fn perform(
             app.start_description(paths.clone(), query);
             return Ok(());
         }
+        Action::OpenLink(target) => return app.open_link(herdr, &target),
         Action::Index => {
             app.status(text::INDEXING.get(language).into());
             screen.0.draw(|frame| app.draw(frame))?;

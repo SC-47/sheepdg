@@ -29,13 +29,26 @@ pub struct HcTerminal {
     #[serde(default)]
     pub labels: BTreeMap<String, String>,
     pub cwd: Option<PathBuf>,
+    foreground: Option<Foreground>,
     pub created_ms: Option<i64>,
     /// Time of the reported status change, which can be absent.
     pub status_ms: Option<i64>,
     pub status: Option<HcStatus>,
 }
 
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+struct Foreground {
+    cwd: Option<PathBuf>,
+}
+
 impl HcTerminal {
+    pub(crate) fn current_dir(&self) -> Option<&Path> {
+        self.foreground
+            .as_ref()
+            .and_then(|foreground| foreground.cwd.as_deref())
+            .or(self.cwd.as_deref())
+    }
+
     fn is_shell(&self) -> bool {
         matches!(self.agent.as_deref(), Some("bash" | "zsh" | "fish" | "sh"))
     }
@@ -187,6 +200,7 @@ pub struct StartTerminal<'a> {
 pub struct OpenedTerminal {
     pub address: String,
     pub name: String,
+    pub cwd: Option<PathBuf>,
 }
 
 pub trait Herdr {
@@ -271,6 +285,7 @@ impl Herdr for HcClient {
                     return Ok(OpenedTerminal {
                         address: address.into(),
                         name,
+                        cwd: Some(terminal.folder.to_owned()),
                     });
                 }
             }
@@ -309,9 +324,11 @@ pub(crate) fn find_live(terminals: Vec<HcTerminal>, key: &SessionKey) -> Option<
 }
 
 pub(crate) fn opened_live(terminal: HcTerminal) -> OpenedTerminal {
+    let cwd = terminal.current_dir().map(Path::to_owned);
     OpenedTerminal {
         name: terminal.name.unwrap_or_else(|| terminal.address.clone()),
         address: terminal.address,
+        cwd,
     }
 }
 
@@ -345,4 +362,28 @@ pub fn now_ms() -> i64 {
         .map_or(0, |duration| {
             duration.as_millis().min(i64::MAX as u128) as i64
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn opened_terminal_prefers_foreground_cwd() {
+        for (foreground, expected) in [
+            (json!({"cwd": "/current"}), "/current"),
+            (json!({"cwd": null}), "/launch"),
+            (Value::Null, "/launch"),
+        ] {
+            let terminal = serde_json::from_value(json!({
+                "address": "t1", "state": "live", "cwd": "/launch", "foreground": foreground,
+            }))
+            .unwrap();
+            assert_eq!(
+                opened_live(terminal).cwd.as_deref(),
+                Some(Path::new(expected))
+            );
+        }
+    }
 }

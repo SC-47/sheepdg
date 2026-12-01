@@ -22,7 +22,9 @@ pub fn open_with_language(
     let session = entry.conversation;
     let key = session.key();
     if let Some(terminal) = find_live(herdr.live_terminals()?, &key) {
-        return Ok(opened_live(terminal));
+        let mut opened = opened_live(terminal);
+        opened.cwd.get_or_insert_with(|| session.folder.clone());
+        return Ok(opened);
     }
 
     let (agent, argv) = match session.agent {
@@ -132,6 +134,7 @@ mod tests {
             Ok(OpenedTerminal {
                 address: "t-new".into(),
                 name: "jiu-dui-hua".into(),
+                cwd: Some(terminal.folder.to_owned()),
             })
         }
     }

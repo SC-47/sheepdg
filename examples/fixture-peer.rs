@@ -82,7 +82,7 @@ fn transcript(path: &Path) -> Result<String> {
     Ok(format!("{user}\n\n{assistant}").replace('\n', "\r\n"))
 }
 
-fn connect(path: Option<&Path>) -> Result<()> {
+fn connect(path: Option<&Path>, links: bool) -> Result<()> {
     let mut reader = io::stdin().lock();
     let mut writer = io::stdout().lock();
     let mut line = String::new();
@@ -104,6 +104,9 @@ fn connect(path: Option<&Path>) -> Result<()> {
     if observe {
         send(&mut writer, TERMINAL, RESIZE, &[100, 0, 30, 0])?;
     }
+    if links {
+        send(&mut writer, TERMINAL, DATA, b"\x18\x1b[!p")?;
+    }
     send(
         &mut writer,
         TERMINAL,
@@ -121,6 +124,19 @@ fn connect(path: Option<&Path>) -> Result<()> {
         ),
     };
     send(&mut writer, TERMINAL, DATA, first_paint.as_bytes())?;
+    if links {
+        if observe {
+            send(
+                &mut writer,
+                TERMINAL,
+                DATA,
+                b"\x1b[?9001l\r\n\x1b]8;;result.png\x07OPEN LINK\x1b]8;;\x07",
+            )?;
+        } else {
+            send(&mut writer, TERMINAL, DATA, b"\r\nOPEN LINK\x1b[?90")?;
+            send(&mut writer, TERMINAL, DATA, b"01l\r\nLINK READY")?;
+        }
+    }
 
     loop {
         let (channel, kind, payload) = receive(&mut reader)?;
@@ -212,7 +228,8 @@ fn main() -> std::process::ExitCode {
 fn run() -> Result<()> {
     let mut args = env::args_os().skip(1);
     match args.next().as_deref().and_then(|arg| arg.to_str()) {
-        Some("connect") => connect(args.next().as_deref().map(Path::new)),
+        Some("connect") => connect(args.next().as_deref().map(Path::new), false),
+        Some("connect-links") => connect(None, true),
         Some("describe") => describe(args.collect()),
         _ => bail!("expected connect or describe"),
     }

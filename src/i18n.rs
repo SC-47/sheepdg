@@ -273,6 +273,7 @@ pub mod text {
         INCOGNITO_CODEX => "Incognito Codex", "無痕 Codex";
         UNTITLED => "Untitled conversation", "未命名對話";
         GRID_TOO_LARGE => "Terminal grid is too large", "終端機畫面過大";
+        REMOTE_FILE_LINK => "Cannot open a file link to a remote host", "無法開啟指向遠端主機的檔案連結";
         OBSERVE => "Watching", "監看";
         INPUT => "Input", "輸入";
         CLOSED => "closed", "連線已關閉";

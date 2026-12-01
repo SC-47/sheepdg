@@ -131,7 +131,10 @@ impl Fixture {
         fs::write(
             &fake,
             r#"#!/bin/sh
-if [ "$1" = connect ]; then exec "$FIXTURE_PEER" connect; fi
+if [ "$1" = connect ]; then
+  if [ -f "$HOME/link-terminal.json" ]; then exec "$FIXTURE_PEER" connect-links; fi
+  exec "$FIXTURE_PEER" connect
+fi
 printf '%s\t' "$@" >> "$HOME/hc.log"
 printf '\n' >> "$HOME/hc.log"
 case "$1" in
@@ -155,6 +158,8 @@ case "$1" in
     elif [ "$3" = t99 ]; then
       read launch < "$HOME/pending"
       printf '{"address":"t99","state":"live","cwd":"%s/work with spaces","labels":{"sheepdg":"1","agent":"codex","launch_ms":"%s"}}\n' "$HOME" "$launch"
+    elif [ -f "$HOME/link-terminal.json" ]; then
+      /bin/cat "$HOME/link-terminal.json"
     else
       echo '{"address":"t1","state":"live","name":"live-chat","labels":{"sheepdg":"1","agent":"claude","session_id":"claude-live"}}'
     fi ;;
@@ -758,6 +763,59 @@ fn observe_focus_input_resize_and_switch_in_place() {
     let mut tui = fixture.start();
     tui.send("jj");
     tui.expect_screen("VIEW t1 38x18");
+    tui.quit();
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn link_opens_in_the_current_directory_after_an_attach_repaint() {
+    let fixture = Fixture::new();
+    let terminal = fixture.home.join("link-terminal.json");
+    let mut details = json!({
+        "address": "t1", "state": "live", "name": "live-chat",
+        "cwd": fixture.work,
+        "labels": {"sheepdg": "1", "agent": "claude", "session_id": "claude-live"},
+    });
+    fs::write(&terminal, details.to_string()).unwrap();
+    let opener = fixture.home.join("bin").join(if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    });
+    fs::write(&opener, "#!/bin/sh\nprintf '%s' \"$1\" > \"$HOME/opening\"\n/bin/mv \"$HOME/opening\" \"$HOME/opened\"\n").unwrap();
+    fs::set_permissions(&opener, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let mut tui = fixture.start();
+    tui.send("jj");
+    tui.expect_screen("OPEN LINK");
+    tui.send("\x1b[<0;55;6M\x1b[<0;55;6m");
+    tui.expect_screen("LINK READY");
+    let cwd = fixture.work.join("current folder");
+    details["foreground"] = json!({"cwd": cwd});
+    fs::write(&terminal, details.to_string()).unwrap();
+    let (row, col) = tui
+        .parser
+        .screen()
+        .rows(0, 100)
+        .enumerate()
+        .find_map(|(row, text)| {
+            let index = text.find("OPEN LINK")?;
+            Some((row + 1, text[..index].chars().count() + 1))
+        })
+        .unwrap();
+    tui.send(&format!("\x1b[<0;{col};{row}M\x1b[<0;{col};{row}m"));
+
+    let opened = fixture.home.join("opened");
+    let until = Instant::now() + Duration::from_secs(5);
+    while !opened.exists() {
+        assert!(Instant::now() < until, "link never reached the opener");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        fs::read_to_string(opened).unwrap(),
+        cwd.join("result.png").to_str().unwrap()
+    );
+    tui.back_to_list();
     tui.quit();
 }
 

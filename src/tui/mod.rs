@@ -18,6 +18,7 @@ mod description;
 mod input;
 mod keys;
 pub mod launch;
+mod links;
 mod live;
 mod screen;
 
@@ -68,6 +69,7 @@ pub enum Action {
     SaveLanguage(Language),
     Index,
     Describe(String),
+    OpenLink(String),
     Refresh,
     Quit,
 }
@@ -265,7 +267,7 @@ pub struct App {
     opened: Option<crate::OpenedTerminal>,
     list_percent: u16,
     dragging: bool,
-    focus_click: bool,
+    captured_left_click: bool,
     status: Option<String>,
 }
 
@@ -274,7 +276,7 @@ impl App {
         Self {
             list_percent: catalog.list_width_percent(),
             dragging: false,
-            focus_click: false,
+            captured_left_click: false,
             catalog,
             home,
             language: Language::default(),
@@ -813,15 +815,24 @@ impl App {
         let (list, right) = self.panes(area);
         let point = (mouse.column, mouse.row).into();
         let inner = ratatui::widgets::Block::bordered().inner(right);
-        if self.focus_click {
+        if self.captured_left_click {
             match mouse.kind {
                 MouseEventKind::Up(MouseButton::Left) => {
-                    self.focus_click = false;
+                    self.captured_left_click = false;
                     return None;
                 }
                 MouseEventKind::Drag(MouseButton::Left) => return None,
-                MouseEventKind::Down(_) => self.focus_click = false,
+                MouseEventKind::Down(_) => self.captured_left_click = false,
                 _ => {}
+            }
+        }
+        if !self.dragging {
+            if let Some(live) = &mut self.live {
+                match live.link_mouse(mouse, inner) {
+                    live::LinkMouse::Open(target) => return Some(Action::OpenLink(target)),
+                    live::LinkMouse::Pending => return None,
+                    live::LinkMouse::PassThrough => {}
+                }
             }
         }
         if self.focus == Focus::Terminal && inner.contains(point) && !self.dragging {
@@ -870,7 +881,7 @@ impl App {
             }
             MouseEventKind::Down(MouseButton::Left) if right.contains(point) => {
                 if let Some(target) = self.selected_terminal() {
-                    self.focus_click = true;
+                    self.captured_left_click = true;
                     self.focus_terminal(target);
                 } else if matches!(self.view, View::Conversations)
                     && matches!(self.selected(), Some(Row::Conversation { .. }))
@@ -1099,6 +1110,7 @@ fn shell_target(terminal: &HcTerminal) -> OpenedTerminal {
     OpenedTerminal {
         name: terminal.shell_label(),
         address: terminal.address.clone(),
+        cwd: terminal.current_dir().map(Path::to_owned),
     }
 }
 
