@@ -501,6 +501,8 @@ fn desktop_open_resume_and_new() {
             .contains("Folders and conversations"));
         tui.back_to_list();
         if name == "bash-2" {
+            // The launch refresh lands asynchronously; move only once the row exists.
+            tui.expect_screen("[Shell] bash-2 · t99");
             tui.send("j");
             tui.expect_screen("VIEW t1");
             tui.send("k");
