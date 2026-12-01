@@ -7,6 +7,7 @@ build and query the index. Only bubblewrap, Python 3 and procfs are needed.
 """
 import argparse
 import collections
+import errno
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,6 @@ import re
 import select
 import shutil
 import signal
-import sys
 import tempfile
 import termios
 import time
@@ -23,12 +23,23 @@ import time
 
 def expect(fd, marker):
     deadline = time.monotonic() + 90
-    pending = b""
-    while marker not in pending:
+    tail = b""
+    while marker not in tail:
         timeout = deadline - time.monotonic()
         if timeout <= 0 or not select.select([fd], [], [], timeout)[0]:
-            raise TimeoutError(f"waiting for {marker!r}")
-        pending = pending[-len(marker):] + os.read(fd, 65536)
+            raise TimeoutError(f"waiting for {marker!r}, last output {tail!r}")
+        try:
+            chunk = os.read(fd, 65536)
+        except OSError as error:
+            if error.errno != errno.EIO:
+                raise
+            chunk = b""  # Linux PTYs return EIO after the slave closes.
+        if not chunk:
+            raise EOFError(f"waiting for {marker!r}, last output {tail!r}")
+        tail += chunk
+        if marker in tail:
+            return
+        tail = tail[-4096:]
 
 
 def sample(pid, phase):
@@ -52,7 +63,7 @@ def sample(pid, phase):
           ("heap", "anon", "binary", "libc", "other")), flush=True)
 
 
-def measure(root, binary, peer, full_text):
+def measure(root, binary, peer, full_text, cycles):
     # Same ls/get protocol and framed connect peer as tests/launch.rs.
     hc = root / "hc"
     hc.write_text("""#!/bin/sh
@@ -85,7 +96,8 @@ esac
                 os.execve(sandbox, [sandbox, "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev",
                           "--bind", str(root), str(root), "--info-fd", str(info.fileno()),
                           "--", str(binary)], env)
-            finally:
+            except BaseException as error:
+                os.write(2, f"starting PTY child: {error}\n".encode())
                 os._exit(1)
         try:
             expect(master, b"Resize")
@@ -95,32 +107,43 @@ esac
             sample(pid, "startup")
             # Visit help, scroll, toggle the interactive filter, reload, then
             # observe the fake shell. Each marker comes from a completed draw.
-            os.write(master, b"?")
-            expect(master, b"Keyboard shortcuts")
-            os.write(master, b"j?aaGrggj")
-            expect(master, b"VIEW")
-            sample(pid, "exercised")
-            if full_text:
-                os.write(master, b"kf/sheepdg\r?")
-                expect(master, b"Keyboard shortcuts")
-                sample(pid, "full-text")
+            for _ in range(cycles):
                 os.write(master, b"?")
+                expect(master, b"Keyboard shortcuts")
+                os.write(master, b"j?aaGrggj")
+                expect(master, b"VIEW")
+                sample(pid, "exercised")
+                if full_text:
+                    os.write(master, b"kf/sheepdg\r?")
+                    expect(master, b"Keyboard shortcuts")
+                    sample(pid, "full-text")
+                    # Clear the query and turn full text off before the next reload.
+                    os.write(master, b"?/" + b"\x7f" * len("sheepdg") + b"\rfgg")
             os.write(master, b"q")
             expect(master, b"\x1b[?1049l")
-        finally:
-            if sys.exc_info()[0] is not None:
-                os.kill(child, signal.SIGKILL)
+        except EOFError as error:
             _, status = os.waitpid(child, 0)
+            raise SystemExit(f"child exit {os.waitstatus_to_exitcode(status)}: {error}")
+        except BaseException:
+            os.kill(child, signal.SIGKILL)
+            os.waitpid(child, 0)
+            raise
+        else:
+            _, status = os.waitpid(child, 0)
+            if status:
+                raise SystemExit(f"child exit {os.waitstatus_to_exitcode(status)}")
+        finally:
             os.close(master)
-        if status:
-            raise SystemExit(f"sheepdg exited with wait status {status}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=Path("target/release/sheepdg"))
     parser.add_argument("--full-text", action="store_true")
+    parser.add_argument("--cycles", type=int, default=1, help="repeat the exercise in one process")
     args = parser.parse_args()
+    if args.cycles < 1:
+        parser.error("--cycles must be positive")
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="sheepdg-rss-") as tmp:
         measure(Path(tmp), args.binary.resolve(),
-                Path("target/debug/examples/fixture-peer").resolve(), args.full_text)
+                Path("target/debug/examples/fixture-peer").resolve(), args.full_text, args.cycles)
