@@ -1,11 +1,10 @@
 name: CI
 
 on:
-  # Tags run these checks inside the release workflow instead.
+  # Tags don't re-run CI: the release workflow checks this run passed (verify-ci.yml).
   push:
     branches: ["**"]
   pull_request:
-  workflow_call:
 
 permissions:
   contents: read

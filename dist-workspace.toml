@@ -18,7 +18,7 @@ include = ["README.md", "LICENSE", "THIRD-PARTY-LICENSES"]
 install-path = "CARGO_HOME"
 # Whether to install an updater program
 install-updater = false
-# Run the CI checks before building a release, so a failing tag publishes nothing
-plan-jobs = ["./ci"]
+# Require the tagged commit to have passed CI before building, so a failing tag publishes nothing
+plan-jobs = ["./verify-ci"]
 # dist 0.34 writes that job as `uses: $/...`; release.yml fixes it to `./`
 allow-dirty = ["ci"]

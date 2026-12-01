@@ -1,0 +1,62 @@
+name: Verify CI
+
+# Called by the release workflow instead of re-running CI. The commit a tag
+# points at must already have passed the CI workflow from a branch push, so
+# the release is built from exactly the code that was tested, while macOS is
+# only queued once (for the build).
+on:
+  workflow_call:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify:
+    name: CI passed for this commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ github.sha }}
+    steps:
+      - name: Skip on pull requests (CI runs on them directly)
+        if: github.event_name == 'pull_request'
+        run: echo "Pull request run; CI checks this PR itself."
+
+      - name: Wait for the CI run of this commit
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          deadline=$(( $(date +%s) + 40 * 60 ))
+          missing_deadline=$(( $(date +%s) + 5 * 60 ))
+          while true; do
+            # Latest CI run triggered by a branch push of this exact commit.
+            run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml \
+              --commit "$SHA" --event push --limit 20 \
+              --json databaseId,status,conclusion,headBranch,url \
+              --jq 'sort_by(.databaseId) | last // empty')
+            if [ -z "$run" ]; then
+              if [ "$(date +%s)" -ge "$missing_deadline" ]; then
+                echo "::error::No CI run found for $SHA. Push the commit to a branch before tagging it."
+                exit 1
+              fi
+            else
+              status=$(jq -r .status <<<"$run")
+              conclusion=$(jq -r .conclusion <<<"$run")
+              echo "CI run: $(jq -r '.url + " on " + .headBranch' <<<"$run") is $status ${conclusion}"
+              if [ "$status" = completed ]; then
+                if [ "$conclusion" = success ]; then
+                  exit 0
+                fi
+                echo "::error::CI for $SHA ended as $conclusion; not releasing."
+                exit 1
+              fi
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::Timed out waiting for CI on $SHA."
+              exit 1
+            fi
+            sleep 20
+          done
