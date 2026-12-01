@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::Result;
+use crate::error::Result;
 
 use crate::{
     claude::read_claude_with_text, codex::read_codex_with_text, Config, Conversation, HcTerminal,

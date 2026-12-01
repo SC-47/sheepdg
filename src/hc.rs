@@ -6,7 +6,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use anyhow::{bail, Result};
+use crate::{bail, error::Result};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -135,7 +135,7 @@ impl std::fmt::Display for HcError {
 
 impl std::error::Error for HcError {}
 
-fn is_error(error: &anyhow::Error, kind: &str) -> bool {
+fn is_error(error: &crate::error::Error, kind: &str) -> bool {
     error
         .downcast_ref::<HcError>()
         .is_some_and(|error| error.0["kind"] == kind)

@@ -1,4 +1,4 @@
-use anyhow::{ensure, Result};
+use crate::{ensure, error::Result};
 use crossterm::event::{KeyEvent, MouseEvent};
 use ratatui::{
     layout::{Position, Rect},
@@ -24,7 +24,7 @@ pub(super) struct LivePane {
     keyboard: input::Keyboard,
     // The attach paint establishes the program's keyboard and paste modes.
     waiting: Option<Vec<PaneInput>>,
-    error: Option<anyhow::Error>,
+    error: Option<crate::error::Error>,
 }
 
 enum PaneInput {
@@ -250,7 +250,7 @@ impl LivePane {
         .get(language);
         frame.render_widget(block.title(format!(" {mode} · {} ", self.name)), area);
         if let Some(error) = &self.error {
-            let message = text::connect_failed(language.error(error)).get(language);
+            let message = text::connect_failed(language.error(error.as_ref())).get(language);
             frame.render_widget(Paragraph::new(message).wrap(Default::default()), inner);
             return;
         }

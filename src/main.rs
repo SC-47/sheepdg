@@ -5,7 +5,6 @@ use std::{
     process::ExitCode,
 };
 
-use anyhow::Result;
 #[cfg(unix)]
 use crossterm::event::{
     DisableBracketedPaste, EnableBracketedPaste, KeyboardEnhancementFlags,
@@ -17,6 +16,7 @@ use crossterm::{
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use ratatui::{backend::CrosstermBackend, Terminal};
+use sheepdg::error::Result;
 use sheepdg::{
     cleanup,
     i18n::{text, LocalizedContext},
@@ -36,7 +36,10 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{}", text::cli_error(language.error(&error)).get(language));
+            eprintln!(
+                "{}",
+                text::cli_error(language.error(error.as_ref())).get(language)
+            );
             ExitCode::FAILURE
         }
     }
@@ -59,7 +62,7 @@ fn run(
                     println!("{}", text::CLEANUP_HELP.get(*language));
                     return Ok(());
                 }
-                _ => anyhow::bail!(text::CLEANUP_USAGE.diagnostic()),
+                _ => sheepdg::bail!(text::CLEANUP_USAGE.diagnostic()),
             };
             return cleanup::run(
                 paths,
@@ -75,7 +78,7 @@ fn run(
             println!("{}", text::LANGUAGE_HELP.get(*language));
             return Ok(());
         }
-        _ => anyhow::bail!(text::USAGE.diagnostic()),
+        _ => sheepdg::bail!(text::USAGE.diagnostic()),
     }
     let mut app =
         App::new(Catalog::load(paths, herdr)?, paths.home.clone()).with_language(*language);
@@ -117,7 +120,7 @@ fn run(
         }
         *language = app.language();
         if let Err(error) = perform(action, &mut app, &mut screen, paths, herdr) {
-            app.status(text::action_failed(language.error(&error)).get(*language));
+            app.status(text::action_failed(language.error(error.as_ref())).get(*language));
         }
     }
 }
@@ -140,7 +143,7 @@ fn perform(
                         .conversation(&key)
                         .localized_context(|| text::MISSING_CONVERSATION)?;
                     let opened = store.update(|state| {
-                        anyhow::ensure!(
+                        sheepdg::ensure!(
                             state.deleted_at(&key).is_none(),
                             text::ALREADY_TRASHED.diagnostic()
                         );
@@ -186,7 +189,7 @@ fn perform(
         }
         Action::AddFolder(input) => {
             let input = input.trim();
-            anyhow::ensure!(!input.is_empty(), text::PATH_REQUIRED.diagnostic());
+            sheepdg::ensure!(!input.is_empty(), text::PATH_REQUIRED.diagnostic());
             let folder = if input == "~" {
                 paths.home.clone()
             } else if let Some(relative) = input
@@ -197,10 +200,10 @@ fn perform(
             } else {
                 input.into()
             };
-            let folder = dunce::canonicalize(&folder)
+            let folder = sheepdg::canonicalize(&folder)
                 .localized_context(|| text::folder_unavailable(folder.display()))?;
-            anyhow::ensure!(folder.is_dir(), text::NOT_A_FOLDER.diagnostic());
-            anyhow::ensure!(
+            sheepdg::ensure!(folder.is_dir(), text::NOT_A_FOLDER.diagnostic());
+            sheepdg::ensure!(
                 !folder.starts_with(paths.incognito_folder()),
                 text::INCOGNITO_FOLDER.diagnostic()
             );
@@ -263,7 +266,7 @@ fn perform(
     let refresh = refresh(app, paths, herdr);
     app.open_terminal(opened, new_session);
     if let Err(error) = remember.map(|_| ()).and(refresh) {
-        app.append_status(text::refresh_failed(language.error(&error)).get(language));
+        app.append_status(text::refresh_failed(language.error(error.as_ref())).get(language));
     }
     Ok(())
 }

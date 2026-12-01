@@ -4,6 +4,8 @@ use std::{borrow::Cow, fmt};
 
 use serde::{Deserialize, Serialize};
 
+use crate::error::{Error, Result};
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub enum Language {
     #[default]
@@ -39,7 +41,7 @@ impl<T: Into<Cow<'static, str>>> Translation<T> {
         }
     }
 
-    pub(crate) fn caused_by(self, source: impl Into<anyhow::Error>) -> Diagnostic {
+    pub(crate) fn caused_by(self, source: impl Into<Error>) -> Diagnostic {
         Diagnostic {
             source: Some(source.into()),
             ..self.diagnostic()
@@ -51,7 +53,7 @@ impl<T: Into<Cow<'static, str>>> Translation<T> {
 #[derive(Debug)]
 pub struct Diagnostic {
     text: Translation<Cow<'static, str>>,
-    source: Option<anyhow::Error>,
+    source: Option<Error>,
 }
 
 impl fmt::Display for Diagnostic {
@@ -62,14 +64,15 @@ impl fmt::Display for Diagnostic {
 
 impl std::error::Error for Diagnostic {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.source.as_ref().map(|source| source.as_ref())
+        self.source
+            .as_deref()
+            .map(|source| source as &dyn std::error::Error)
     }
 }
 
 impl Language {
-    pub fn error(self, error: &anyhow::Error) -> String {
-        error
-            .chain()
+    pub fn error(self, error: &(dyn std::error::Error + 'static)) -> String {
+        std::iter::successors(Some(error), |cause| cause.source())
             .map(|cause| {
                 if let Some(diagnostic) = cause.downcast_ref::<Diagnostic>() {
                     diagnostic.text.clone().get(self).into_owned()
@@ -88,14 +91,14 @@ pub trait LocalizedContext<T> {
     fn localized_context<S: Into<Cow<'static, str>>>(
         self,
         message: impl FnOnce() -> Translation<S>,
-    ) -> anyhow::Result<T>;
+    ) -> Result<T>;
 }
 
-impl<T, E: Into<anyhow::Error>> LocalizedContext<T> for Result<T, E> {
+impl<T, E: Into<Error>> LocalizedContext<T> for std::result::Result<T, E> {
     fn localized_context<S: Into<Cow<'static, str>>>(
         self,
         message: impl FnOnce() -> Translation<S>,
-    ) -> anyhow::Result<T> {
+    ) -> Result<T> {
         self.map_err(|source| message().caused_by(source).into())
     }
 }
@@ -104,7 +107,7 @@ impl<T> LocalizedContext<T> for Option<T> {
     fn localized_context<S: Into<Cow<'static, str>>>(
         self,
         message: impl FnOnce() -> Translation<S>,
-    ) -> anyhow::Result<T> {
+    ) -> Result<T> {
         self.ok_or_else(|| message().diagnostic().into())
     }
 }

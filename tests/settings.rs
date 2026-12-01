@@ -22,11 +22,25 @@ fn paths_resolve_without_home_and_preserve_overrides() {
     // Run in a subprocess so other tests and the user's config are isolated.
     if let Some(mode) = env::var_os("SHEEPDG_TEST_PATHS") {
         let paths = Paths::from_env().unwrap();
-        let home = dirs::home_dir().unwrap();
+        assert!(paths.home.is_absolute());
+        #[cfg(windows)]
+        if mode == "platform" {
+            let config = paths.config_file.parent().unwrap();
+            assert!(paths.data_dir.is_absolute());
+            assert_eq!(config, paths.data_dir);
+            assert!(config.ends_with("sheepdg"));
+            return;
+        }
+        let home = env::home_dir().unwrap();
         let (config, data) = match mode.to_str().unwrap() {
             "xdg" => (home.join("config"), home.join("data")),
-            "fallback" => (home.join(".config"), home.join(".local").join("share")),
-            "platform" => (dirs::config_dir().unwrap(), dirs::data_dir().unwrap()),
+            #[cfg(target_os = "macos")]
+            "platform" => {
+                let support = home.join("Library/Application Support");
+                (support.clone(), support)
+            }
+            #[cfg(not(target_os = "macos"))]
+            "fallback" | "platform" => (home.join(".config"), home.join(".local/share")),
             _ => unreachable!(),
         };
         assert_eq!(paths.home, home);

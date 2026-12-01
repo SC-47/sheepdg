@@ -7,7 +7,7 @@ use std::{
     thread,
 };
 
-use anyhow::{bail, ensure, Result};
+use crate::{bail, ensure, error::Result};
 use serde_json::{json, Value};
 
 use crate::i18n::{text, LocalizedContext};

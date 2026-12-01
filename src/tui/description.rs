@@ -107,7 +107,7 @@ impl App {
                         }
                         Err(error) => {
                             self.description = None;
-                            self.status(self.language.error(&error));
+                            self.status(self.language.error(error.as_ref()));
                         }
                     }
                     return true;

@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::Result;
+use crate::error::Result;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 

@@ -1,4 +1,6 @@
 //! Synthetic hc and Claude processes for the PTY tests and screenshot fixtures.
+mod support;
+
 use std::{
     env,
     ffi::OsString,
@@ -10,8 +12,11 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
+use sheepdg::{
+    bail, ensure,
+    error::{Context, Result},
+};
 
 const DATA: u8 = 0;
 const CREDIT: u8 = 1;
@@ -119,7 +124,12 @@ fn connect(path: Option<&Path>) -> Result<()> {
 
     loop {
         let (channel, kind, payload) = receive(&mut reader)?;
-        ensure!(channel == TERMINAL);
+        ensure!(
+            channel == TERMINAL,
+            "Condition failed: `channel == TERMINAL` ({} vs {})",
+            channel,
+            TERMINAL,
+        );
         match kind {
             CREDIT => continue,
             CLOSE => break,
@@ -195,7 +205,11 @@ fn describe(args: Vec<OsString>) -> Result<()> {
     Ok(())
 }
 
-fn main() -> Result<()> {
+fn main() -> std::process::ExitCode {
+    support::exit(run())
+}
+
+fn run() -> Result<()> {
     let mut args = env::args_os().skip(1);
     match args.next().as_deref().and_then(|arg| arg.to_str()) {
         Some("connect") => connect(args.next().as_deref().map(Path::new)),

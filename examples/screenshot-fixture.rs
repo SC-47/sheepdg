@@ -1,4 +1,6 @@
 //! Create invented transcripts for the screenshot tapes.
+mod support;
+
 #[cfg(unix)]
 mod unix {
     use std::{
@@ -7,8 +9,11 @@ mod unix {
         path::Path,
     };
 
-    use anyhow::{ensure, Context, Result};
     use chrono::NaiveDate;
+    use sheepdg::{
+        ensure,
+        error::{Context, Result},
+    };
 
     struct Session {
         agent: Agent,
@@ -360,12 +365,10 @@ exec /usr/bin/env -i HOME="$root/home" PATH="$root/bin" TERM=xterm-256color \
     }
 }
 
-#[cfg(unix)]
-fn main() -> anyhow::Result<()> {
-    unix::run()
-}
-
-#[cfg(not(unix))]
-fn main() -> anyhow::Result<()> {
-    anyhow::bail!("the screenshot fixture requires Unix")
+fn main() -> std::process::ExitCode {
+    #[cfg(unix)]
+    let result = unix::run();
+    #[cfg(not(unix))]
+    let result = Err("the screenshot fixture requires Unix".into());
+    support::exit(result)
 }

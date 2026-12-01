@@ -5,7 +5,7 @@ use std::{
     process::Command,
 };
 
-use anyhow::{bail, ensure, Result};
+use crate::{bail, ensure, error::Result};
 use serde_json::Value;
 use tempfile::NamedTempFile;
 

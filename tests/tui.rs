@@ -411,8 +411,13 @@ fn language_shortcut_retranslates_an_existing_connection_error() {
 
     struct FailedConnection;
     impl StreamSource for FailedConnection {
-        fn connect(&self, _: &str, _: bool, _: Grid) -> anyhow::Result<Box<dyn TerminalStream>> {
-            anyhow::bail!("fixture")
+        fn connect(
+            &self,
+            _: &str,
+            _: bool,
+            _: Grid,
+        ) -> sheepdg::error::Result<Box<dyn TerminalStream>> {
+            sheepdg::bail!("fixture")
         }
     }
 
@@ -653,7 +658,7 @@ impl sheepdg::stream::StreamSource for PaintFixture {
         address: &str,
         observe: bool,
         _: sheepdg::stream::Grid,
-    ) -> anyhow::Result<Box<dyn sheepdg::stream::TerminalStream>> {
+    ) -> sheepdg::error::Result<Box<dyn sheepdg::stream::TerminalStream>> {
         assert_eq!(address, "t1");
         assert!(observe);
         Ok(Box::new(Observer(std::cell::Cell::new(false))))
@@ -669,7 +674,7 @@ impl sheepdg::stream::TerminalStream for Observer {
     fn resize(&self, _: sheepdg::stream::Grid) {
         panic!("resized an observer")
     }
-    fn poll(&self) -> anyhow::Result<Option<sheepdg::stream::Update>> {
+    fn poll(&self) -> sheepdg::error::Result<Option<sheepdg::stream::Update>> {
         Ok((!self.0.replace(true)).then(|| {
             sheepdg::stream::Update::Paint(
                 "\x1b[2J\x1b[1;32mClaude Code\x1b[m\r\n❯ Revise the draft"
@@ -687,10 +692,10 @@ fn full_text_groups_tool_and_thinking_matches_and_previews_the_hit() {
 
     struct NoHerdr;
     impl Herdr for NoHerdr {
-        fn live_terminals(&self) -> anyhow::Result<Vec<HcTerminal>> {
+        fn live_terminals(&self) -> sheepdg::error::Result<Vec<HcTerminal>> {
             Ok(vec![])
         }
-        fn start(&self, _: StartTerminal<'_>) -> anyhow::Result<OpenedTerminal> {
+        fn start(&self, _: StartTerminal<'_>) -> sheepdg::error::Result<OpenedTerminal> {
             unreachable!()
         }
     }

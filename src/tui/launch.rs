@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use anyhow::Result;
+use crate::error::Result;
 
 use crate::i18n::Language;
 use crate::{
@@ -59,7 +59,7 @@ pub fn start(
     };
     let key = (program == Program::Claude).then(|| crate::SessionKey {
         agent: Agent::Claude,
-        id: uuid::Uuid::new_v4().to_string(),
+        id: new_session_id(),
     });
     let argv = match &key {
         Some(key) => &[command, "--session-id", &key.id][..],
@@ -74,11 +74,46 @@ pub fn start(
     })
 }
 
+fn new_session_id() -> String {
+    // Claude expects a v4 UUID. This ID only needs to be unique.
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes)
+        .unwrap_or_else(|error| panic!("could not retrieve random bytes for uuid: {error}"));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let id = u128::from_be_bytes(bytes);
+    format!(
+        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+        id >> 96,
+        (id >> 80) as u16,
+        (id >> 64) as u16,
+        (id >> 48) as u16,
+        id & 0xffff_ffff_ffff,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Conversation, HcTerminal};
     use std::path::PathBuf;
+
+    #[test]
+    fn new_session_ids_have_v4_format_and_vary() {
+        let ids: std::collections::HashSet<_> = (0..32).map(|_| new_session_id()).collect();
+        assert_eq!(ids.len(), 32);
+        for id in ids {
+            assert_eq!(id.len(), 36);
+            for (index, byte) in id.bytes().enumerate() {
+                match index {
+                    8 | 13 | 18 | 23 => assert_eq!(byte, b'-'),
+                    14 => assert_eq!(byte, b'4'),
+                    19 => assert!(matches!(byte, b'8'..=b'9' | b'a'..=b'b')),
+                    _ => assert!(matches!(byte, b'0'..=b'9' | b'a'..=b'f')),
+                }
+            }
+        }
+    }
 
     struct FakeHerdr {
         live: Vec<HcTerminal>,

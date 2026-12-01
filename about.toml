@@ -9,7 +9,3 @@ accepted = [
     "Zlib",
 ]
 workarounds = ["chrono"]
-
-# Pulled in by dirs-sys. Keep this exception scoped to that crate.
-[option-ext]
-accepted = ["MPL-2.0"]

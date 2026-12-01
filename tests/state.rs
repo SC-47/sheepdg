@@ -97,7 +97,7 @@ fn store_preserves_snapshot_on_failed_update_and_rejects_bad_data() {
     let error = store
         .update::<()>(|state| {
             state.restore(&key(Agent::Claude));
-            anyhow::bail!("cancel update")
+            sheepdg::bail!("cancel update")
         })
         .unwrap_err();
     assert_eq!(error.to_string(), "cancel update");

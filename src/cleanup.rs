@@ -1,6 +1,6 @@
 use std::{collections::BTreeSet, io::Write};
 
-use anyhow::{ensure, Result};
+use crate::{ensure, error::Result};
 
 use crate::i18n::text;
 use crate::{
@@ -53,7 +53,7 @@ pub fn run(
                     writeln!(
                         out,
                         "{}",
-                        text::close_idle_failed(&terminal.address, language.error(&error))
+                        text::close_idle_failed(&terminal.address, language.error(error.as_ref()))
                             .get(language)
                     )?;
                     continue;
@@ -124,7 +124,8 @@ pub fn run(
                     writeln!(
                         out,
                         "{}",
-                        text::purge_failed(target, &key.id, language.error(&error)).get(language)
+                        text::purge_failed(target, &key.id, language.error(error.as_ref()))
+                            .get(language)
                     )?;
                     continue;
                 }

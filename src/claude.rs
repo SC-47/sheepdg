@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::Result;
+use crate::error::Result;
 
 use crate::{
     i18n::{text::read_path, LocalizedContext},

@@ -484,8 +484,8 @@ fn desktop_open_resume_and_new() {
             && !call.iter().any(|arg| arg == "--resume")
         {
             let id = call.last().unwrap().clone();
-            let uuid = uuid::Uuid::parse_str(&id).unwrap();
-            assert_eq!(uuid.get_version_num(), 4);
+            assert_eq!(id.len(), 36);
+            assert_eq!(id.as_bytes()[14], b'4');
             assert!(call.contains(&format!("session_id={id}")));
             assert_eq!(call[call.len() - 2], "--session-id");
             call.truncate(call.len() - 2);

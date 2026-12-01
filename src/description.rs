@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{bail, ensure, Result};
+use crate::{bail, ensure, error::Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

@@ -4,11 +4,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::Result;
+use crate::error::Result;
 use serde::Deserialize;
 use tempfile::NamedTempFile;
 
-use crate::i18n::{text, Language, LocalizedContext};
+use crate::{
+    i18n::{text, Language, LocalizedContext},
+    platform_paths,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Paths {
@@ -21,11 +24,12 @@ pub struct Paths {
 
 impl Paths {
     pub fn from_env() -> Result<Self> {
-        let home = dirs::home_dir()
+        let home = platform_paths::home_dir()
             .filter(|path| path.is_absolute())
             .localized_context(|| text::INVALID_HOME)?;
-        let config_dir = dirs::config_dir().localized_context(|| text::MISSING_CONFIG_DIR)?;
-        let data_dir = dirs::data_dir().localized_context(|| text::MISSING_DATA_DIR)?;
+        let (config, data) = platform_paths::base_dirs(&home);
+        let config_dir = config.localized_context(|| text::MISSING_CONFIG_DIR)?;
+        let data_dir = data.localized_context(|| text::MISSING_DATA_DIR)?;
         let mut paths = Self::new(home, &config_dir, &data_dir);
         for (name, path) in [
             ("CLAUDE_CONFIG_DIR", &mut paths.claude_home),
@@ -106,7 +110,7 @@ impl Config {
     }
 
     pub fn save_language(paths: &Paths, language: Language) -> Result<()> {
-        let path = match dunce::canonicalize(&paths.config_file) {
+        let path = match platform_paths::canonicalize(&paths.config_file) {
             Ok(path) => path,
             Err(error) if error.kind() == ErrorKind::NotFound => paths.config_file.clone(),
             Err(error) => {
