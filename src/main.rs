@@ -33,6 +33,17 @@ use sheepdg::{
 };
 
 fn main() -> ExitCode {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: these glibc options take integer values. Configure them
+    // before starting workers; the settings are local to this executable.
+    unsafe {
+        // The I/O workers need very little heap. A separate arena for each
+        // can fault in a whole huge page on its first small allocation.
+        libc::mallopt(libc::M_ARENA_MAX, 1);
+        // Keep large transient JSONL buffers out of the long-lived catalog
+        // heap even after previous large frees raise glibc's adaptive cutoff.
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024);
+    }
     let mut language = Language::default();
     let result = (|| {
         let paths = Paths::from_env()?;
