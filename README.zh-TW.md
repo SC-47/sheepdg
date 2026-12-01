@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/icon/sheepdg.svg" alt="sheepdg" width="128"></p>
+
 [English](README.md)
 
 # sheepdg
