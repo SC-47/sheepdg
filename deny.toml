@@ -3,7 +3,6 @@ db-urls = ["https://github.com/RustSec/advisory-db"]
 yanked = "warn"
 unmaintained = "all"
 ignore = [
-    { id = "RUSTSEC-2024-0436", reason = "paste is a transitive dependency of ratatui 0.29 with no patched release" },
     { id = "RUSTSEC-2026-0543", reason = "chrono has no maintained release; migrating date and time handling requires a separate change" },
 ]
 

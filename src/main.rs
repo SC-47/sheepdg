@@ -15,7 +15,10 @@ use crossterm::{
     execute,
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
 };
-use ratatui::{backend::CrosstermBackend, Terminal};
+use ratatui::{
+    backend::{Backend, CrosstermBackend},
+    Terminal,
+};
 use sheepdg::error::Result;
 use sheepdg::{
     cleanup,
@@ -316,7 +319,8 @@ impl Screen {
             EnableBracketedPaste,
             PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
         )?;
-        self.0.clear()?;
+        // The render buffers are already empty on startup. Clear the screen without a cursor query.
+        self.0.backend_mut().clear()?;
         Ok(())
     }
 
