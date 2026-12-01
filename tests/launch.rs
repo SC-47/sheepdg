@@ -556,7 +556,7 @@ fn catalog_follows_session_files_and_panes_without_input() {
     };
     write_claude("New conversation");
     tui.expect_screen_within("New conversation", timeout);
-    tui.send("/work\rj\r");
+    tui.send("/with spaces\rj\r");
     tui.expect_screen("EDIT t1");
     write_claude("Renamed conversation");
     tui.expect_screen_within("Renamed conversation", timeout);
@@ -602,7 +602,7 @@ fn catalog_follows_session_files_and_panes_without_input() {
     let screen = tui.parser.screen().contents();
     assert!(screen.contains("EDIT t1"));
     assert!(screen.contains("›   ● [Claude] Live Chat"));
-    assert!(screen.lines().nth(1).unwrap().contains("work"));
+    assert!(screen.lines().nth(1).unwrap().contains("with spaces"));
     tui.back_to_list();
     tui.quit();
 }
