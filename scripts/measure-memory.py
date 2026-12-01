@@ -122,6 +122,8 @@ esac
     hc.chmod(0o700)
     home = root / "home"
     seed_history(home, sessions)
+    active = home / ".claude/projects/fixture/fixture-0000.jsonl"
+    transcript = active.read_bytes()
     polls = home / "polls"
     polls.touch()
     terminal = dict(address="t1", state="live", agent="bash",
@@ -169,7 +171,9 @@ esac
                 # catalog displays the updated shell name only after handoff.
                 name = "AAAAA" if cycle % 2 else "BBBBB"
                 details.write_text(json.dumps(dict(terminal, name=name)))
-                (home / ".claude/projects/fixture/fixture-0000.jsonl").touch()
+                # Replace one active preview while keeping history size stable.
+                update = dict(type="assistant", message=dict(content=f"latest reply {name}"))
+                active.write_bytes(transcript + json.dumps(update).encode() + b"\n")
                 expect(master, name.encode())
                 sample(pid, f"reload-{cycle}")
                 if full_text:
