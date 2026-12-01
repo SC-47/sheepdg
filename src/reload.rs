@@ -31,6 +31,7 @@ impl CatalogReloader {
         let (outgoing, updates) = mpsc::sync_channel(0);
         thread::Builder::new()
             .name("catalog-reload".into())
+            .stack_size(1024 * 1024)
             .spawn(move || reload_loop(&paths, &hc, incoming, outgoing))?;
         let initial = updates.recv()?.catalog?;
         Ok((Self { requests, updates }, initial))
@@ -148,15 +149,18 @@ fn file_fingerprint(paths: &Paths) -> u64 {
 }
 
 fn transcript_metadata(directory: &Path, depth: usize, record: &mut impl FnMut(&Path)) {
-    for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        let path = entry.path();
-        if kind.is_dir() && depth > 1 {
-            transcript_metadata(&path, depth - 1, record);
-        } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "jsonl") {
-            record(&path);
+    let mut pending = vec![(directory.to_owned(), depth)];
+    while let Some((directory, depth)) = pending.pop() {
+        for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let path = entry.path();
+            if kind.is_dir() && depth > 1 {
+                pending.push((path, depth - 1));
+            } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "jsonl") {
+                record(&path);
+            }
         }
     }
 }

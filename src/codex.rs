@@ -303,17 +303,20 @@ fn read_threads(path: &Path) -> Result<BTreeMap<String, Thread>> {
 }
 
 fn rollout_files(directory: &Path, files: &mut BTreeSet<PathBuf>) -> Result<()> {
-    for entry in entries(directory)? {
-        let kind = entry.file_type()?;
-        let path = entry.path();
-        if kind.is_dir() {
-            rollout_files(&path, files)?;
-        } else if kind.is_file()
-            && path
-                .extension()
-                .is_some_and(|extension| extension == "jsonl")
-        {
-            files.insert(path);
+    let mut pending = vec![directory.to_owned()];
+    while let Some(directory) = pending.pop() {
+        for entry in entries(&directory)? {
+            let kind = entry.file_type()?;
+            let path = entry.path();
+            if kind.is_dir() {
+                pending.push(path);
+            } else if kind.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|extension| extension == "jsonl")
+            {
+                files.insert(path);
+            }
         }
     }
     Ok(())
