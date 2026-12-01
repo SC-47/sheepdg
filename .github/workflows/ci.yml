@@ -1,8 +1,11 @@
 name: CI
 
 on:
+  # Tags run these checks inside the release workflow instead.
   push:
+    branches: ["**"]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
