@@ -644,6 +644,7 @@ fn live_shells_share_folder_order_and_title_search() {
     for (query, count) in [
         ("build logs", 2),
         ("phone", 2),
+        ("zsh", 2),
         ("shells", 2),
         ("standalone", 2),
         ("private", 0),

@@ -337,10 +337,14 @@ impl App {
                     || (!self.full_text
                         && self.matcher.as_ref().is_some_and(|matcher| {
                             matcher.is_match(&folder.to_string_lossy())
-                                || [terminal.title.as_deref(), terminal.name.as_deref()]
-                                    .into_iter()
-                                    .flatten()
-                                    .any(|label| matcher.is_match(label))
+                                || [
+                                    terminal.title.as_deref(),
+                                    terminal.name.as_deref(),
+                                    terminal.agent.as_deref(),
+                                ]
+                                .into_iter()
+                                .flatten()
+                                .any(|label| matcher.is_match(label))
                         }))
             },
         );
