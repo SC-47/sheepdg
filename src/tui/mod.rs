@@ -526,6 +526,7 @@ impl App {
             }
         }
         self.view_selected = self.view_selected.min(self.view_len().saturating_sub(1));
+        crate::catalog::release_scan_pages();
     }
 
     pub fn full_text(&self) -> bool {

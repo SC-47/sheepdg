@@ -85,6 +85,16 @@ impl<'a> FolderGroup<'a> {
     }
 }
 
+pub(crate) fn release_scan_pages() {
+    // Transcript scans leave free pages between long-lived titles and
+    // previews. Return them when the scan or catalog replacement finishes.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim takes no pointers and glibc synchronizes arenas.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 impl Catalog {
     pub(crate) fn remember_folder(&mut self, folder: PathBuf) {
         self.state.remember_folder(folder);
@@ -134,13 +144,7 @@ impl Catalog {
             .collect();
         let mut catalog = Self::new(paths, config, state, conversations, Vec::new());
         catalog.search_text = search_text.map(crate::search::Index::new).transpose()?;
-        // Large transcript rows leave free pages between the small, long-lived
-        // titles and previews. Return those pages once per history scan.
-        #[cfg(all(target_os = "linux", target_env = "gnu"))]
-        // SAFETY: malloc_trim takes no pointers and glibc synchronizes arenas.
-        unsafe {
-            libc::malloc_trim(0);
-        }
+        release_scan_pages();
         Ok(catalog)
     }
 

@@ -89,6 +89,8 @@ impl Index {
                 }
             }
         }
+        drop(block);
+        crate::catalog::release_scan_pages();
         Ok(hits)
     }
 }
