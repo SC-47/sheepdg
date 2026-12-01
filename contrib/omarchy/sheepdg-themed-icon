@@ -1,0 +1,36 @@
+#!/bin/bash
+# Write the sheepdg dock icon in the active Omarchy theme's colors.
+# Usage: sheepdg-themed-icon [source.svg] [output.svg]
+set -euo pipefail
+
+here=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+SRC=${1:-${SHEEPDG_ICON_SRC:-$here/../../docs/icon/sheepdg.svg}}
+OUT=${2:-${SHEEPDG_ICON_OUT:-${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps/sheepdg.svg}}
+COLORS=${OMARCHY_COLORS:-$HOME/.local/state/omarchy/current/theme/colors.toml}
+
+[[ -f $COLORS && -f $SRC ]] || exit 0
+
+color() { sed -n "s/^$1 *= *\"\(#[0-9a-fA-F]\{6\}\)\".*/\1/p" "$COLORS" | head -1; }
+mark=$(color icon_mark); [[ -n $mark ]] || mark=$(color accent)
+shadow=$(color darker_background)
+[[ -n $mark ]] || exit 0
+
+mkdir -p "$(dirname "$OUT")"
+python3 - "$SRC" "$OUT.tmp" "$mark" "${shadow:-#000000}" <<'PY'
+import re, sys
+src, out, mark, shadow = sys.argv[1:]
+svg = open(src).read()
+svg = re.sub(r'\s*<rect id="bg"[^>]*/>', '', svg)
+m = re.search(r'<g id="mark" fill="#[0-9a-fA-F]{6}">(.*?)</g>\n</g>\n</g>', svg, re.S)
+if not m:
+    sys.exit("sheepdg-themed-icon: no #mark group in " + src)
+body = m.group(1)
+group = (f'<g id="shadow" fill="{shadow}" transform="translate(0 8)">{body}</g>\n'
+         f'<g id="mark" fill="{mark}">{body}</g>\n</g>\n</g>')
+open(out, "w").write(svg[:m.start()] + group + svg[m.end():])
+PY
+mv "$OUT.tmp" "$OUT"
+
+if command -v gtk-update-icon-cache >/dev/null; then
+  gtk-update-icon-cache -q -t -f "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor" 2>/dev/null || true
+fi

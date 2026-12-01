@@ -1,0 +1,4 @@
+#!/bin/bash
+# Omarchy theme-set hook: recolor the sheepdg dock icon. $1 is the theme slug.
+# Set SHEEPDG_REPO if the checkout is not at ~/Repositories/sheepdg.
+exec "${SHEEPDG_REPO:-$HOME/Repositories/sheepdg}/contrib/omarchy/sheepdg-themed-icon"
