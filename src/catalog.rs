@@ -133,7 +133,7 @@ impl Catalog {
             })
             .collect();
         let mut catalog = Self::new(paths, config, state, conversations, Vec::new());
-        catalog.search_text = search_text.map(crate::search::Index::new);
+        catalog.search_text = search_text.map(crate::search::Index::new).transpose()?;
         // Large transcript rows leave free pages between the small, long-lived
         // titles and previews. Return those pages once per history scan.
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -148,10 +148,13 @@ impl Catalog {
         self.search_text.is_some()
     }
 
-    pub(crate) fn search(&self, matcher: &crate::search::Matcher) -> BTreeMap<SessionKey, String> {
+    pub(crate) fn search(
+        &self,
+        matcher: &crate::search::Matcher,
+    ) -> std::io::Result<BTreeMap<SessionKey, String>> {
         self.search_text
             .as_ref()
-            .map_or_else(BTreeMap::new, |index| index.find(matcher))
+            .map_or_else(|| Ok(BTreeMap::new()), |index| index.find(matcher))
     }
 
     pub fn new(

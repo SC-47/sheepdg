@@ -109,7 +109,7 @@ fn find(
             text::DESCRIPTION_CANCELED.diagnostic()
         );
         let matcher = search::matcher(phrase, false)?;
-        let excerpts = catalog.search(&matcher);
+        let excerpts = catalog.search(&matcher)?;
         for entry in &entries {
             let key = entry.conversation.key();
             let hit = excerpts

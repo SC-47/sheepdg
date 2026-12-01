@@ -1,11 +1,18 @@
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    ops::Range,
+    sync::Mutex,
+};
 
 use regex::{Regex, RegexBuilder};
 
 use crate::SessionKey;
 
 pub(crate) struct Index {
-    documents: BTreeMap<SessionKey, String>,
+    file: Mutex<File>,
+    documents: Vec<(SessionKey, Range<u64>)>,
 }
 
 pub(crate) struct Matcher {
@@ -41,18 +48,48 @@ impl Matcher {
 }
 
 impl Index {
-    pub(crate) fn new(documents: BTreeMap<SessionKey, String>) -> Self {
-        Self { documents }
+    pub(crate) fn new(documents: BTreeMap<SessionKey, String>) -> io::Result<Self> {
+        // The snapshot lives only as long as this catalog. tempfile creates
+        // a private file that is removed automatically, including on exit.
+        let mut file = tempfile::tempfile()?;
+        let mut ranges = Vec::with_capacity(documents.len());
+        let mut start = 0;
+        for (key, text) in documents {
+            file.write_all(text.as_bytes())?;
+            let end = start + text.len() as u64;
+            ranges.push((key, start..end));
+            start = end;
+        }
+        Ok(Self {
+            file: Mutex::new(file),
+            documents: ranges,
+        })
     }
 
-    pub(crate) fn find(&self, matcher: &Matcher) -> BTreeMap<SessionKey, String> {
-        self.documents
-            .iter()
-            .filter_map(|(key, content)| {
-                let hit = matcher.document_snippet(content)?;
-                Some((key.clone(), hit))
-            })
-            .collect()
+    pub(crate) fn find(&self, matcher: &Matcher) -> io::Result<BTreeMap<SessionKey, String>> {
+        let mut file = self.file.lock().unwrap();
+        let mut reader = BufReader::new(&mut *file);
+        let mut hits = BTreeMap::new();
+        let mut block = String::new();
+        for (key, range) in &self.documents {
+            reader.seek(SeekFrom::Start(range.start))?;
+            let mut document = (&mut reader).take(range.end - range.start);
+            while document.limit() > 0 {
+                block.clear();
+                // End each batch at a line boundary so regex anchors, UTF-8
+                // and snippet context are independent of the batch size.
+                while block.len() < 64 * 1024 && document.limit() > 0 {
+                    if document.read_line(&mut block)? == 0 {
+                        return Err(io::ErrorKind::UnexpectedEof.into());
+                    }
+                }
+                if let Some(hit) = matcher.document_snippet(&block) {
+                    hits.insert(key.clone(), hit);
+                    break;
+                }
+            }
+        }
+        Ok(hits)
     }
 }
 
@@ -108,10 +145,11 @@ mod tests {
                 "Échec Exact!\nÉchec Exact?\nÉCHEC EXACT?\n".into(),
             ),
             (codex.clone(), "first line\nÉCHEC Exact?\n".into()),
-        ]));
+        ]))
+        .unwrap();
         let phrase = matcher("échec exact?", false).unwrap();
         assert_eq!(
-            index.find(&phrase),
+            index.find(&phrase).unwrap(),
             BTreeMap::from([
                 (claude.clone(), "Échec Exact?".into()),
                 (codex.clone(), "ÉCHEC Exact?".into()),
@@ -119,7 +157,7 @@ mod tests {
         );
         let regex = matcher(r"^échec\s+ex.ct[!?]$", true).unwrap();
         assert_eq!(
-            index.find(&regex),
+            index.find(&regex).unwrap(),
             BTreeMap::from([
                 (claude, "Échec Exact!".into()),
                 (codex, "ÉCHEC Exact?".into())
@@ -127,6 +165,7 @@ mod tests {
         );
         assert!(index
             .find(&matcher("first line\nÉCHEC", false).unwrap())
+            .unwrap()
             .is_empty());
     }
 
@@ -139,8 +178,12 @@ mod tests {
         let line = format!("{}ÉCHEC\tsuite", "界".repeat(40));
         let index = Index::new(BTreeMap::from([(
             key.clone(),
-            format!("other\r\n{line}\r\néchec again\nlast\r"),
-        )]));
+            format!(
+                "{}\r\n{line}\r\néchec again\nlast\r",
+                "界".repeat(24 * 1024)
+            ),
+        )]))
+        .unwrap();
         for (query, regex, expected) in [
             (
                 "échec",
@@ -153,7 +196,7 @@ mod tests {
             ("\r\néchec", false, None),
             ("^$", true, None),
         ] {
-            let hits = index.find(&matcher(query, regex).unwrap());
+            let hits = index.find(&matcher(query, regex).unwrap()).unwrap();
             assert_eq!(hits.get(&key), expected.as_ref(), "{query:?}");
         }
     }

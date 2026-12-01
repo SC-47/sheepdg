@@ -432,7 +432,14 @@ impl App {
             .matcher
             .as_ref()
             .filter(|_| self.full_text)
-            .map_or_else(BTreeMap::new, |matcher| self.catalog.search(matcher));
+            .map_or_else(
+                || Ok(BTreeMap::new()),
+                |matcher| self.catalog.search(matcher),
+            )
+            .unwrap_or_else(|error| {
+                self.status = Some(text::action_failed(error).get(self.language));
+                BTreeMap::new()
+            });
     }
 
     pub fn selected(&self) -> Option<Row<'_>> {
