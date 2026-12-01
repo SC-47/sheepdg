@@ -169,7 +169,7 @@ cargo about generate --locked --fail about.hbs --output-file THIRD-PARTY-LICENSE
 
 ### 重新產生截圖
 
-請安裝 VHS、ttyd、FFmpeg、VHS 支援的 Chromium 系瀏覽器、Python 3 和 Maple Mono NF CN 字型。在儲存庫根目錄執行：
+請安裝 VHS、ttyd、FFmpeg、VHS 支援的 Chromium 系瀏覽器、Rust 和 Maple Mono NF CN 字型。在儲存庫根目錄執行：
 
 ```sh
 scripts/screenshots.sh

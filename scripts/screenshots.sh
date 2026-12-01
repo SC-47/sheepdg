@@ -4,7 +4,7 @@ set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 repo=$PWD
 vhs=$(command -v vhs)
-cargo build --locked --target-dir "$repo/target"
+cargo build --locked --bin sheepdg --example fixture-peer --example screenshot-fixture --target-dir "$repo/target"
 capture_dir=$(mktemp -d "$repo/target/vhs.XXXXXXXX")
 trap 'rm -rf -- "$capture_dir"' EXIT
 trap 'exit 130' INT
@@ -12,7 +12,7 @@ trap 'exit 143' TERM
 
 for language in en zh-TW; do
     fixture_dir="$capture_dir/$language"
-    python3 -I scripts/screenshot-fixture.py "$fixture_dir" "$language"
+    "$repo/target/debug/examples/screenshot-fixture" "$fixture_dir" "$language"
     ln -s "$repo/target/debug/sheepdg" "$fixture_dir/sheepdg"
 
     for tape in "$repo"/docs/tapes/*.tape; do

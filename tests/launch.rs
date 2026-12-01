@@ -7,7 +7,11 @@ use std::{
     io::{Read, Write},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver},
+    process::Command,
+    sync::{
+        mpsc::{self, Receiver},
+        OnceLock,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -15,6 +19,29 @@ use std::{
 use portable_pty::{native_pty_system, Child, CommandBuilder, PtySize};
 use serde_json::json;
 use tempfile::{tempdir_in, TempDir};
+
+fn fixture_peer() -> &'static Path {
+    static PEER: OnceLock<PathBuf> = OnceLock::new();
+    PEER.get_or_init(|| {
+        // Cargo does not build examples for a targeted `cargo test --test launch`.
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let target = repo.join("target");
+        let status = Command::new(env!("CARGO"))
+            .current_dir(repo)
+            .args([
+                "build",
+                "--locked",
+                "--example",
+                "fixture-peer",
+                "--target-dir",
+            ])
+            .arg(&target)
+            .status()
+            .expect("build the fixture peer");
+        assert!(status.success(), "fixture peer build failed");
+        target.join("debug/examples/fixture-peer")
+    })
+}
 
 struct Fixture {
     dir: TempDir,
@@ -100,16 +127,11 @@ impl Fixture {
         )
         .unwrap();
 
-        fs::write(
-            home.join("stream.py"),
-            include_str!("../scripts/fixture-stream.py"),
-        )
-        .unwrap();
         let fake = home.join("bin/hc");
         fs::write(
             &fake,
             r#"#!/bin/sh
-if [ "$1" = connect ]; then exec "$FIXTURE_PYTHON" -I "$HOME/stream.py"; fi
+if [ "$1" = connect ]; then exec "$FIXTURE_PEER" connect; fi
 printf '%s\t' "$@" >> "$HOME/hc.log"
 printf '\n' >> "$HOME/hc.log"
 case "$1" in
@@ -176,11 +198,7 @@ printf '%s\n' "$*" >> "$HOME/codex.log"
         let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_sheepdg"));
         command.cwd(self.dir.path().canonicalize().unwrap());
         command.env_clear();
-        let python = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-            .map(|dir| dir.join("python3"))
-            .find(|path| path.is_file())
-            .expect("Python 3 for the fake hc connect peer");
-        command.env("FIXTURE_PYTHON", python);
+        command.env("FIXTURE_PEER", fixture_peer());
         command.env("TERM", "xterm-256color");
         command.env("TZ", "Asia/Taipei");
         // Only fixture commands are on PATH. In particular, there is no rg.
@@ -759,36 +777,10 @@ fn description_search_expands_phrases_ranks_history_and_opens_a_result() {
     fs::create_dir(&claude).unwrap();
     fs::write(
         claude.join("claude"),
-        "#!/bin/sh\nexec \"$FIXTURE_PYTHON\" -I \"$HOME/description.py\" \"$@\"\n",
+        "#!/bin/sh\nexec \"$FIXTURE_PEER\" describe \"$@\"\n",
     )
     .unwrap();
     fs::set_permissions(claude.join("claude"), fs::Permissions::from_mode(0o700)).unwrap();
-    fs::write(
-        fixture.home.join("description.py"),
-        r#"import json, sys, time
-args = sys.argv[1:]
-assert "-p" in args and "--no-session-persistence" in args
-assert args[args.index("--tools") + 1] == ""
-prompt = sys.stdin.read()
-if "Generate search phrases" in prompt:
-    assert "half remembered database" in prompt or "cancel me" in prompt
-    if "cancel me" in prompt:
-        time.sleep(10)
-    result = ["older-claude-needle", "OLDER-CODEX-NEEDLE", "database connection pool"]
-else:
-    assert "older-claude-needle" in prompt and "OLDER-CODEX-NEEDLE" in prompt
-    assert "Private stash" not in prompt
-    candidates = json.loads(prompt.split("Candidates:\n", 1)[1])
-    by_title = {candidate["title"]: candidate["number"] for candidate in candidates}
-    result = [
-        {"number": by_title["Codex Notes"], "reason": "Confirmed the database issue in Codex."},
-        {"number": 999, "reason": "Invented candidate"},
-        {"number": by_title["Claude Draft"], "reason": "Claude investigated the same symptom."},
-    ]
-print(json.dumps({"result": json.dumps(result)}))
-"#,
-    )
-    .unwrap();
     let private = fixture.home.join("Projects/chat/incognito");
     fs::write(
         fixture.home.join("claude/projects/work/private.jsonl"),

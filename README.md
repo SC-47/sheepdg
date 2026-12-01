@@ -169,7 +169,7 @@ cargo about generate --locked --fail about.hbs --output-file THIRD-PARTY-LICENSE
 
 ### Regenerate screenshots
 
-Install VHS, ttyd, FFmpeg, a Chromium-based browser supported by VHS, Python 3, and the Maple Mono NF CN font. From the repository root, run:
+Install VHS, ttyd, FFmpeg, a Chromium-based browser supported by VHS, Rust, and the Maple Mono NF CN font. From the repository root, run:
 
 ```sh
 scripts/screenshots.sh
