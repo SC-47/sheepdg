@@ -95,15 +95,20 @@ struct TerminalList {
     terminals: Vec<TerminalSummary>,
 }
 
-#[derive(Deserialize)]
-struct TerminalSummary {
+#[derive(Deserialize, Eq, PartialEq)]
+pub(crate) struct TerminalSummary {
     address: String,
     state: String,
     agent: Option<String>,
     cwd: Option<PathBuf>,
     name: Option<String>,
+    title: Option<String>,
+    created_ms: Option<i64>,
+    #[serde(default)]
+    labels: BTreeMap<String, String>,
 }
 
+#[derive(Clone)]
 pub struct HcClient {
     pub(crate) executable: OsString,
 }
@@ -122,15 +127,36 @@ impl HcClient {
     }
 
     pub fn live_terminals(&self) -> Result<Vec<HcTerminal>> {
-        let list: TerminalList = serde_json::from_value(self.request(&["ls", "--all", "--json"])?)
+        self.terminal_details(&self.terminal_summaries(true)?)
+    }
+
+    pub(crate) fn terminal_summaries(&self, all: bool) -> Result<Vec<TerminalSummary>> {
+        let args = if all {
+            &["ls", "--all", "--json"][..]
+        } else {
+            &["ls", "--json"][..]
+        };
+        let list: TerminalList = serde_json::from_value(self.request(args)?)
             .localized_context(|| text::INVALID_TERMINAL_LIST)?;
+        let mut live = list.terminals;
+        live.retain(|row| row.state == "live");
+        // The list can arrive in a different order as panes become active.
+        live.sort_unstable_by(|a, b| a.address.cmp(&b.address));
+        Ok(live)
+    }
+
+    pub(crate) fn terminal_details(
+        &self,
+        summaries: &[TerminalSummary],
+    ) -> Result<Vec<HcTerminal>> {
         let mut terminals = Vec::new();
-        for summary in list.terminals.into_iter().filter(|row| row.state == "live") {
+        for summary in summaries {
             if let Some(mut terminal) = self.live_terminal(&summary.address)? {
-                terminal.agent = terminal.agent.or(summary.agent);
+                terminal.agent = terminal.agent.or_else(|| summary.agent.clone());
                 if terminal.is_shell() {
-                    terminal.cwd = terminal.cwd.or(summary.cwd);
-                    terminal.name = terminal.name.or(summary.name);
+                    terminal.cwd = terminal.cwd.or_else(|| summary.cwd.clone());
+                    terminal.name = terminal.name.or_else(|| summary.name.clone());
+                    terminal.title = terminal.title.or_else(|| summary.title.clone());
                 }
                 terminals.push(terminal);
             }

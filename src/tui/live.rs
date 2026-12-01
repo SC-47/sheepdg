@@ -164,6 +164,23 @@ impl App {
         self.focus_terminal(opened);
     }
 
+    pub fn select_opened_shell(&mut self, address: &str) {
+        if self
+            .opened
+            .as_ref()
+            .is_none_or(|opened| opened.address != address)
+        {
+            return;
+        }
+        let index = self.rows().iter().position(
+            |row| matches!(row, Row::Shell { terminal, .. } if terminal.address == address),
+        );
+        if let Some(index) = index {
+            self.selected = index;
+            self.opened = None;
+        }
+    }
+
     pub(super) fn focus_terminal(&mut self, opened: OpenedTerminal) {
         let rows = self.rows();
         let target = rows

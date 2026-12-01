@@ -1,8 +1,10 @@
 use std::{
+    collections::VecDeque,
     env,
     io::{self, Stdout},
-    path::Path,
+    path::{Path, PathBuf},
     process::ExitCode,
+    time::Duration,
 };
 
 #[cfg(unix)]
@@ -24,9 +26,10 @@ use sheepdg::{
     cleanup,
     i18n::{text, LocalizedContext},
     now_ms,
+    reload::CatalogReloader,
     trash::{move_to_trash, purge_trash, CodexCli},
     tui::{launch, Action, App, FolderAction, LaunchTarget},
-    Catalog, Config, HcClient, Herdr, Language, Paths, Store,
+    Config, HcClient, Herdr, Language, Paths, Store,
 };
 
 fn main() -> ExitCode {
@@ -48,11 +51,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(
-    paths: &Paths,
-    herdr: &(impl Herdr + sheepdg::stream::StreamSource),
-    language: &mut Language,
-) -> Result<()> {
+fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
         [] => {}
@@ -83,29 +82,40 @@ fn run(
         }
         _ => sheepdg::bail!(text::USAGE.diagnostic()),
     }
-    let mut app =
-        App::new(Catalog::load(paths, herdr)?, paths.home.clone()).with_language(*language);
+    let (worker, catalog) = CatalogReloader::start(paths.clone(), herdr.clone())?;
+    let mut reload = RefreshQueue {
+        worker,
+        pending: VecDeque::new(),
+    };
+    let mut app = App::new(catalog, paths.home.clone()).with_language(*language);
     let mut screen = Screen::new()?;
     loop {
         let area = (ratatui::layout::Position::ORIGIN, screen.0.size()?).into();
         app.sync_stream(herdr, area);
         screen.0.draw(|frame| app.draw(frame))?;
         let action = loop {
-            if app.streaming() || app.description_working() {
-                let (changed, action) = app.poll_stream();
-                let description_changed = app.poll_description();
-                if description_changed {
-                    app.sync_stream(herdr, area);
-                }
-                if action.is_some() {
-                    break action;
-                }
-                if changed || description_changed {
-                    screen.0.draw(|frame| app.draw(frame))?;
-                }
-                if !event::poll(std::time::Duration::from_millis(16))? {
-                    continue;
-                }
+            let catalog_changed = reload.poll(&mut app);
+            if catalog_changed && reload.pending.is_empty() && app.needs_index() {
+                break Some(Action::Index);
+            }
+            let (stream_changed, action) = app.poll_stream();
+            if action.is_some() {
+                break action;
+            }
+            let description_changed = app.poll_description();
+            if catalog_changed || description_changed {
+                app.sync_stream(herdr, area);
+            }
+            if catalog_changed || stream_changed || description_changed {
+                screen.0.draw(|frame| app.draw(frame))?;
+            }
+            let wait = if app.streaming() || app.description_working() {
+                Duration::from_millis(16)
+            } else {
+                Duration::from_millis(100)
+            };
+            if !event::poll(wait)? {
+                continue;
             }
             break match event::read()? {
                 Event::Key(key) if key.kind != KeyEventKind::Release => app.key_event(key),
@@ -122,7 +132,7 @@ fn run(
             return Ok(());
         }
         *language = app.language();
-        if let Err(error) = perform(action, &mut app, &mut screen, paths, herdr) {
+        if let Err(error) = perform(action, &mut app, &mut reload, paths, herdr) {
             app.status(text::action_failed(language.error(error.as_ref())).get(*language));
         }
     }
@@ -131,7 +141,7 @@ fn run(
 fn perform(
     action: Action,
     app: &mut App,
-    screen: &mut Screen,
+    reload: &mut RefreshQueue,
     paths: &Paths,
     herdr: &impl Herdr,
 ) -> Result<()> {
@@ -175,9 +185,10 @@ fn perform(
         }
         Action::CloseShell(address) => {
             herdr.kill(&address)?;
-            refresh(app, paths, herdr)?;
-            app.status(text::SHELL_CLOSED.get(language).into());
-            return Ok(());
+            return reload.request(
+                app,
+                AfterRefresh::Status(text::SHELL_CLOSED.get(language).into()),
+            );
         }
         Action::SaveWidth(percent) => {
             return Store::new(paths).update(|state| {
@@ -193,20 +204,18 @@ fn perform(
         Action::OpenLink(target) => return app.open_link(herdr, &target),
         Action::Index => {
             app.status(text::INDEXING.get(language).into());
-            screen.0.draw(|frame| app.draw(frame))?;
-            let result = refresh(app, paths, herdr);
-            app.clear_status();
-            if result.is_err() {
+            if let Err(error) = reload.request(app, AfterRefresh::Index) {
                 app.disable_full_text();
+                return Err(error);
             }
-            return result;
+            return Ok(());
         }
         Action::Rename(key, title) => {
             Store::new(paths).update(|state| {
                 state.rename(&key, Some(title.trim()));
                 Ok(())
             })?;
-            return refresh(app, paths, herdr);
+            return reload.request(app, AfterRefresh::None);
         }
         Action::AddFolder(input) => {
             sheepdg::ensure!(
@@ -231,9 +240,7 @@ fn perform(
                 text::INCOGNITO_FOLDER.diagnostic()
             );
             remember_folder(paths, &folder)?;
-            refresh(app, paths, herdr)?;
-            app.select_folder(&folder);
-            return Ok(());
+            return reload.request(app, AfterRefresh::SelectFolder(folder));
         }
         Action::Folder(folder, change) => {
             let message = Store::new(paths).update(|state| {
@@ -255,32 +262,30 @@ fn perform(
                     }
                 })
             })?;
-            refresh(app, paths, herdr)?;
-            app.status(message.get(language).into());
-            return Ok(());
+            return reload.request(app, AfterRefresh::Status(message.get(language).into()));
         }
         Action::Trash(key, close) => {
             move_to_trash(paths, herdr, &key, close)?;
-            refresh(app, paths, herdr)?;
-            app.status(text::MOVED_TO_TRASH.get(language).into());
-            return Ok(());
+            return reload.request(
+                app,
+                AfterRefresh::Status(text::MOVED_TO_TRASH.get(language).into()),
+            );
         }
         Action::Restore(key) => {
             Store::new(paths).update(|state| {
                 state.restore(&key);
                 Ok(())
             })?;
-            refresh(app, paths, herdr)?;
-            app.status(text::RESTORED.get(language).into());
-            return Ok(());
+            return reload.request(
+                app,
+                AfterRefresh::Status(text::RESTORED.get(language).into()),
+            );
         }
         Action::Purge(key, close) => {
             purge_trash(paths, herdr, &CodexCli, &key, close)?;
-            refresh(app, paths, herdr)?;
-            app.status(text::PURGED.get(language).into());
-            return Ok(());
+            return reload.request(app, AfterRefresh::Status(text::PURGED.get(language).into()));
         }
-        Action::Refresh => return refresh(app, paths, herdr),
+        Action::Refresh => return reload.request(app, AfterRefresh::None),
         Action::Quit => return Ok(()),
     };
     let remember = folder
@@ -288,8 +293,9 @@ fn perform(
         .map(|folder| remember_folder(paths, folder))
         .transpose();
 
-    let refresh = refresh(app, paths, herdr);
+    let after = AfterRefresh::Launch(opened.address.clone());
     app.open_terminal(opened, new_session);
+    let refresh = reload.request(app, after);
     if let Err(error) = remember.map(|_| ()).and(refresh) {
         app.append_status(text::refresh_failed(language.error(error.as_ref())).get(language));
     }
@@ -303,9 +309,67 @@ fn remember_folder(paths: &Paths, folder: &Path) -> Result<()> {
     })
 }
 
-fn refresh(app: &mut App, paths: &Paths, herdr: &impl Herdr) -> Result<()> {
-    app.replace_catalog(Catalog::load_with_text(paths, herdr, app.full_text())?);
-    Ok(())
+enum AfterRefresh {
+    None,
+    Index,
+    Launch(String),
+    SelectFolder(PathBuf),
+    Status(String),
+}
+
+struct RefreshQueue {
+    worker: CatalogReloader,
+    pending: VecDeque<AfterRefresh>,
+}
+
+impl RefreshQueue {
+    fn request(&mut self, app: &App, after: AfterRefresh) -> Result<()> {
+        self.worker.request(app.full_text())?;
+        self.pending.push_back(after);
+        Ok(())
+    }
+
+    fn poll(&mut self, app: &mut App) -> bool {
+        let Some(update) = self.worker.poll() else {
+            return false;
+        };
+        if !update.requested {
+            // An automatic load can predate an action that mutated the catalog.
+            if self.pending.is_empty() {
+                if let Ok(catalog) = update.catalog {
+                    app.update_catalog(catalog);
+                    return true;
+                }
+            }
+            return false;
+        }
+        let after = self.pending.pop_front().expect("requested refresh");
+        match update.catalog {
+            Ok(catalog) => {
+                app.replace_catalog(catalog);
+                match after {
+                    AfterRefresh::None => {}
+                    AfterRefresh::Index => app.clear_status(),
+                    AfterRefresh::Launch(address) => app.select_opened_shell(&address),
+                    AfterRefresh::SelectFolder(folder) => app.select_folder(&folder),
+                    AfterRefresh::Status(message) => app.status(message),
+                }
+            }
+            Err(error) => {
+                let message = app.language().error(error.as_ref());
+                if matches!(after, AfterRefresh::Index) {
+                    app.disable_full_text();
+                }
+                match after {
+                    AfterRefresh::Launch(_) => {
+                        app.append_status(text::refresh_failed(message).get(app.language()));
+                    }
+                    _ => app.status(text::action_failed(message).get(app.language())),
+                }
+            }
+        }
+        true
+    }
 }
 
 struct Screen(Terminal<CrosstermBackend<Stdout>>);

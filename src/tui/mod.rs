@@ -467,19 +467,66 @@ impl App {
         });
     }
 
-    pub fn replace_catalog(&mut self, mut catalog: Catalog) {
+    pub fn replace_catalog(&mut self, catalog: Catalog) {
         if self.live.as_ref().is_some_and(|p| p.failed()) {
             self.live = None;
         }
+        self.update_catalog(catalog);
+    }
+
+    pub fn update_catalog(&mut self, mut catalog: Catalog) {
+        let active = (self.focus == Focus::Terminal)
+            .then(|| self.selected_terminal())
+            .flatten();
+        let previous = self
+            .selected()
+            .map(|row| (row.id(), row.folder().to_owned()));
+        let old_index = self.selected;
+        let offset = self.list.offset();
         if self.catalog.interactive_only() != catalog.interactive_only() {
             catalog.toggle_interactive_only();
         }
-        self.update_search(|app| app.catalog = catalog);
+        self.catalog = catalog;
+        self.update_matches();
+        let position = previous.and_then(|(id, folder)| {
+            let find = |app: &Self| app.rows().iter().position(|row| id.matches(row));
+            find(self).or_else(|| {
+                // A new conversation can push the selected one under "More".
+                if !matches!(id, RowId::Conversation(_)) || !self.expanded.insert(folder.clone()) {
+                    return None;
+                }
+                let position = find(self);
+                if position.is_none() {
+                    self.expanded.remove(&folder);
+                }
+                position
+            })
+        });
+        self.selected = position.unwrap_or(0);
+        if position.is_none() {
+            self.preview_back = 0;
+        } else if matches!(self.view, View::Conversations) && offset != 0 {
+            *self.list.offset_mut() = self
+                .selected
+                .saturating_sub(old_index.saturating_sub(offset));
+        }
+        if let Some(active) = active {
+            if self
+                .selected_terminal()
+                .is_none_or(|target| target.address != active.address)
+            {
+                self.opened = Some(active);
+            }
+        }
         self.view_selected = self.view_selected.min(self.view_len().saturating_sub(1));
     }
 
     pub fn full_text(&self) -> bool {
         self.full_text
+    }
+
+    pub fn needs_index(&self) -> bool {
+        self.full_text && !self.catalog.indexed()
     }
 
     pub fn disable_full_text(&mut self) {
@@ -667,7 +714,7 @@ impl App {
             }
             Shortcut::FullText => {
                 self.update_search(|app| app.full_text = !app.full_text);
-                if self.full_text && !self.catalog.indexed() {
+                if self.needs_index() {
                     return Some(Action::Index);
                 }
             }
@@ -1132,7 +1179,46 @@ fn agent_name(agent: Agent, language: Language) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Config, Paths, State};
+    use crate::{Config, Conversation, Paths, State};
+
+    #[test]
+    fn catalog_update_keeps_the_selected_conversation_visible_at_its_screen_row() {
+        let home = PathBuf::from("/fixture");
+        let paths = Paths::new(home.clone(), &home, &home);
+        let catalog = |count| {
+            let conversations = (1..=count)
+                .map(|n: i64| Conversation {
+                    agent: Agent::Claude,
+                    id: n.to_string(),
+                    folder: home.join("work"),
+                    native_title: None,
+                    agent_title: None,
+                    first_message: None,
+                    created_at_ms: n,
+                    updated_at_ms: n,
+                    interactive: true,
+                    preview: Vec::new(),
+                })
+                .collect();
+            Catalog::new(
+                &paths,
+                Config::default(),
+                State::default(),
+                conversations,
+                vec![],
+            )
+        };
+        let mut app = App::new(catalog(5), home.clone());
+        app.selected = 5;
+        *app.list.offset_mut() = 3;
+
+        app.update_catalog(catalog(6));
+
+        assert!(
+            matches!(app.selected(), Some(Row::Conversation { entry }) if entry.conversation.id == "1")
+        );
+        assert_eq!(app.selected - app.list.offset(), 2);
+    }
 
     #[test]
     fn shortcuts_work_with_single_keys_and_search_treats_them_as_text() {

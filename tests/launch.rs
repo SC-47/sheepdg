@@ -135,12 +135,19 @@ if [ "$1" = connect ]; then
   if [ -f "$HOME/link-terminal.json" ]; then exec "$FIXTURE_PEER" connect-links; fi
   exec "$FIXTURE_PEER" connect
 fi
-printf '%s\t' "$@" >> "$HOME/hc.log"
-printf '\n' >> "$HOME/hc.log"
+IFS='	'
+printf '%s\n' "$*" >> "$HOME/hc.log"
+unset IFS
 case "$1" in
   ls)
+    if [ "$2" = "--all" ] && [ -f "$HOME/slow-list" ]; then
+      > "$HOME/listing"
+      /bin/sleep 3
+    fi
     if [ -f "$HOME/shell.json" ]; then
-      printf '{"terminals":[{"address":"t1","state":"live"},{"address":"t26","state":"live","agent":"bash","cwd":"%s/work with spaces","name":"bash"}]}\n' "$HOME"
+      printf '{"terminals":[{"address":"t1","state":"live"},'
+      /bin/cat "$HOME/shell.json"
+      printf ']}\n'
     elif [ -f "$HOME/killed" ]; then
       echo '{"terminals":[]}'
     elif [ -f "$HOME/pending" ]; then
@@ -311,7 +318,11 @@ impl Tui {
     }
 
     fn expect_screen(&mut self, text: &str) {
-        let until = Instant::now() + Duration::from_secs(5);
+        self.expect_screen_within(text, Duration::from_secs(5));
+    }
+
+    fn expect_screen_within(&mut self, text: &str, timeout: Duration) {
+        let until = Instant::now() + timeout;
         while !self.parser.screen().contents().contains(text) {
             self.read_output(until, text);
         }
@@ -470,16 +481,9 @@ fn desktop_open_resume_and_new() {
             Some(run_args(&fixture.work, "bash-2", "bash", None, &["bash"])),
         ),
     ];
-    let listing = [
-        vec!["ls".into(), "--all".into(), "--json".into()],
-        vec!["get".into(), "--json".into(), "t1".into()],
-    ];
-    let mut expected_calls: Vec<Vec<String>> = listing.to_vec();
-    for (index, (keys, name, run)) in expected.into_iter().enumerate() {
+    let mut expected_calls = Vec::new();
+    for (keys, name, run) in expected {
         tui.send(keys);
-        if index < 3 {
-            expected_calls.extend(listing.clone());
-        }
         if name == "bash-2" {
             expected_calls.push(run_args(&fixture.work, "bash", "bash", None, &["bash"]));
         }
@@ -496,9 +500,7 @@ fn desktop_open_resume_and_new() {
             .contents()
             .contains("Folders and conversations"));
         tui.back_to_list();
-        expected_calls.extend(listing.clone());
         if name == "bash-2" {
-            expected_calls.push(vec!["get".into(), "--json".into(), "t99".into()]);
             tui.send("j");
             tui.expect_screen("VIEW t1");
             tui.send("k");
@@ -506,12 +508,13 @@ fn desktop_open_resume_and_new() {
         }
     }
     tui.quit();
-    let mut actual = fixture.calls();
+    let mut actual = fixture
+        .calls()
+        .into_iter()
+        .filter(|call| call[0] == "run")
+        .collect::<Vec<_>>();
     for call in &mut actual {
-        if call.first().is_some_and(|verb| verb == "run")
-            && call.iter().any(|arg| arg == "claude")
-            && !call.iter().any(|arg| arg == "--resume")
-        {
+        if call.iter().any(|arg| arg == "claude") && !call.iter().any(|arg| arg == "--resume") {
             let id = call.last().unwrap().clone();
             assert_eq!(id.len(), 36);
             assert_eq!(id.as_bytes()[14], b'4');
@@ -530,6 +533,97 @@ fn desktop_open_resume_and_new() {
     }
     assert_eq!(actual, expected_calls);
     assert!(fixture.paths.data_dir.join("state.json").is_file());
+}
+
+#[test]
+fn catalog_follows_session_files_and_panes_without_input() {
+    let fixture = Fixture::new();
+    let mut tui = fixture.start();
+    let timeout = Duration::from_secs(2);
+
+    let transcript = fixture.home.join("claude/projects/work/added.jsonl");
+    let write_claude = |title| {
+        fs::write(
+            &transcript,
+            format!(
+                "{}\n{}\n",
+                json!({"type":"custom-title", "customTitle":title, "sessionId":"added"}),
+                json!({"type":"user","sessionId":"added","cwd":fixture.work,"entrypoint":"cli",
+                    "timestamp":"2025-01-01T00:00:00Z","message":{"content":"new turn"}}),
+            ),
+        )
+        .unwrap();
+    };
+    write_claude("New conversation");
+    tui.expect_screen_within("New conversation", timeout);
+    tui.send("/work\rj\r");
+    tui.expect_screen("EDIT t1");
+    write_claude("Renamed conversation");
+    tui.expect_screen_within("Renamed conversation", timeout);
+
+    let rollout = fixture
+        .home
+        .join("codex/sessions/2025/01/01/rollout-new.jsonl");
+    fs::create_dir_all(rollout.parent().unwrap()).unwrap();
+    fs::write(
+        rollout,
+        format!(
+            "{}\n{}\n",
+            json!({"type":"session_meta","payload":{"id":"added-codex","cwd":fixture.work,
+                "source":"cli","timestamp":"2025-01-01T00:00:00Z"}}),
+            json!({"type":"event_msg","payload":{"type":"user_message","message":"New Codex"}}),
+        ),
+    )
+    .unwrap();
+    tui.expect_screen_within("New Codex", timeout);
+
+    let shell = fixture.home.join("shell.json");
+    let write_shell = |title| {
+        let pending = shell.with_extension("tmp");
+        fs::write(
+            &pending,
+            json!({"address":"t26","state":"live","agent":"bash","cwd":fixture.work,
+                "name":"bash","title":title})
+            .to_string(),
+        )
+        .unwrap();
+        fs::rename(pending, &shell).unwrap();
+    };
+    write_shell("New shell");
+    tui.expect_screen_within("New shell · t26", timeout);
+    write_shell("Renamed shell");
+    tui.expect_screen_within("Renamed shell · t26", timeout);
+    fs::remove_file(shell).unwrap();
+    let until = Instant::now() + timeout;
+    while tui.parser.screen().contents().contains("Renamed shell") {
+        tui.read_output(until, "shell to disappear");
+    }
+
+    let screen = tui.parser.screen().contents();
+    assert!(screen.contains("EDIT t1"));
+    assert!(screen.contains("›   ● [Claude] Live Chat"));
+    assert!(screen.lines().nth(1).unwrap().contains("work"));
+    tui.back_to_list();
+    tui.quit();
+}
+
+#[test]
+fn input_remains_responsive_during_a_slow_manual_refresh() {
+    let fixture = Fixture::new();
+    let mut tui = fixture.start();
+    let slow_list = fixture.home.join("slow-list");
+    fs::write(&slow_list, "").unwrap();
+    tui.send("r");
+    let until = Instant::now() + Duration::from_secs(2);
+    while !fixture.home.join("listing").exists() {
+        assert!(Instant::now() < until, "hc listing did not start");
+        thread::sleep(Duration::from_millis(10));
+    }
+    fs::remove_file(slow_list).unwrap();
+
+    tui.send("/Claude Draft\r");
+    tui.expect_screen_within("› Claude Draft", Duration::from_secs(2));
+    tui.quit();
 }
 
 #[test]

@@ -95,11 +95,19 @@ impl Catalog {
     }
 
     pub fn load_with_text(paths: &Paths, hc: &impl Herdr, index_text: bool) -> Result<Self> {
-        let mut catalog = Self::load_history(paths, index_text)?;
-        let mut terminals = hc.live_terminals()?;
+        let catalog = Self::load_history(paths, index_text)?;
+        catalog.with_live_terminals(paths, hc, hc.live_terminals()?)
+    }
+
+    pub(crate) fn with_live_terminals(
+        mut self,
+        paths: &Paths,
+        hc: &impl Herdr,
+        mut terminals: Vec<HcTerminal>,
+    ) -> Result<Self> {
         crate::codex::link_live_threads(&paths.codex_home, hc, &mut terminals)?;
-        catalog.set_terminals(terminals);
-        Ok(catalog)
+        self.set_terminals(terminals);
+        Ok(self)
     }
 
     pub(crate) fn load_history(paths: &Paths, index_text: bool) -> Result<Self> {
