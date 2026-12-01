@@ -1,0 +1,20 @@
+---
+source: tests/tui.rs
+expression: "screen(&mut app, 100, 16)"
+---
+Add folder
+┌ ~/project ───────────────────────────────────────────────────────────────────────────────────────┐
+│› Alpha                                                                                           │
+│  beta                                                                                            │
+│  gamma                                                                                           │
+│  zeta                                                                                            │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+A Add current folder  Space/a Add selected  p/: Type path  Esc Clear/close
+j/k/↑/↓ Move  l/→/Enter Open  h/←/Backspace Parent  g/G Top/bottom
+/ Filter  . Toggle hidden  ~ Home  Ctrl+d/Ctrl+u Half page

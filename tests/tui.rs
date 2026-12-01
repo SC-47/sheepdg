@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{fs, path::PathBuf};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{backend::TestBackend, Terminal};
@@ -126,6 +126,197 @@ fn ctrl(app: &mut App, key: char) {
         app.key_event(KeyEvent::new(KeyCode::Char(key), KeyModifiers::CONTROL)),
         None
     );
+}
+
+fn folder_browser_fixture(language: Language, selected: bool) -> (App, tempfile::TempDir) {
+    let fixture = tempfile::tempdir_in(".").unwrap();
+    let home = fs::canonicalize(fixture.path()).unwrap();
+    for folder in [
+        ".hidden",
+        "project/.git",
+        "project/Alpha",
+        "project/beta/child",
+        "project/gamma",
+        "project/zeta",
+    ] {
+        fs::create_dir_all(home.join(folder)).unwrap();
+    }
+    fs::write(home.join("project/notes.txt"), "").unwrap();
+    let paths = Paths::new(home.clone(), &home, &home);
+    let mut state = State::default();
+    if selected {
+        state.remember_folder(home.join("project"));
+    }
+    let catalog = Catalog::new(&paths, Config::default(), state, vec![], vec![]);
+    let mut app = App::new(catalog, home).with_language(language);
+    press(&mut app, "m1".chars().map(KeyCode::Char));
+    (app, fixture)
+}
+
+#[test]
+fn folder_browser_english() {
+    let (mut app, _fixture) = folder_browser_fixture(Language::English, true);
+    insta::assert_snapshot!(screen(&mut app, 100, 16));
+}
+
+#[test]
+fn folder_browser_traditional_chinese() {
+    let (mut app, _fixture) = folder_browser_fixture(Language::TraditionalChinese, true);
+    press(&mut app, "./GIT".chars().map(KeyCode::Char));
+    press(&mut app, [KeyCode::Enter]);
+    insta::assert_snapshot!(screen(&mut app, 100, 16));
+}
+
+#[test]
+fn folder_browser_navigates_and_adds_the_highlighted_directory() {
+    let (mut app, fixture) = folder_browser_fixture(Language::English, true);
+    let project = fs::canonicalize(fixture.path()).unwrap().join("project");
+    let rendered = screen(&mut app, 100, 16);
+    assert!(rendered.find("Alpha").unwrap() < rendered.find("beta").unwrap());
+    assert!(!rendered.contains(".git"));
+    assert!(!rendered.contains("notes.txt"));
+
+    press(&mut app, [KeyCode::Down, KeyCode::Right]);
+    assert!(screen(&mut app, 100, 16).contains("child"));
+    press(&mut app, [KeyCode::Backspace]);
+    press(&mut app, "Gggjl".chars().map(KeyCode::Char));
+    assert!(screen(&mut app, 100, 16).contains("child"));
+    press(&mut app, "h.".chars().map(KeyCode::Char));
+    assert_eq!(
+        app.key(KeyCode::Char(' ')),
+        Some(Action::AddFolder(project.join(".git")))
+    );
+    assert!(!screen(&mut app, 100, 16).contains("Add current folder"));
+}
+
+#[test]
+fn folder_browser_search_moves_from_the_cursor_and_wraps_without_filtering() {
+    let (mut app, _fixture) = folder_browser_fixture(Language::English, true);
+    press(&mut app, "nNj/".chars().map(KeyCode::Char));
+    app.paste("TA");
+    let rendered = screen(&mut app, 100, 16);
+    assert_eq!(rendered.lines().last(), Some("/TA"));
+    assert!(rendered.contains("› beta"));
+    assert!(rendered.contains("Alpha"));
+    press(&mut app, [KeyCode::Enter]);
+    let rendered = screen(&mut app, 100, 16);
+    assert!(rendered.contains("› zeta"));
+    assert!(rendered.contains("Alpha"));
+    assert!(rendered.contains("gamma"));
+    assert!(!rendered.contains("/TA"));
+
+    press(&mut app, [KeyCode::Char('n')]);
+    assert!(screen(&mut app, 100, 16).contains("› beta"));
+    press(&mut app, [KeyCode::Char('N')]);
+    assert!(screen(&mut app, 100, 16).contains("› zeta"));
+    press(&mut app, [KeyCode::Char('N')]);
+    assert!(screen(&mut app, 100, 16).contains("› beta"));
+
+    press(&mut app, "/gamma".chars().map(KeyCode::Char));
+    press(&mut app, [KeyCode::Esc]);
+    assert!(screen(&mut app, 100, 16).contains("› beta"));
+    press(&mut app, "lnhn".chars().map(KeyCode::Char));
+    assert!(screen(&mut app, 100, 16).contains("› beta"));
+
+    press(&mut app, "/missing".chars().map(KeyCode::Char));
+    press(&mut app, [KeyCode::Enter, KeyCode::Char('n')]);
+    assert!(screen(&mut app, 100, 16).contains("› beta"));
+    press(&mut app, [KeyCode::Esc]);
+    assert!(!screen(&mut app, 100, 16).contains("Add current folder"));
+}
+
+#[test]
+fn folder_browser_requires_two_consecutive_g_keys_to_jump_to_top() {
+    let (mut app, _fixture) = folder_browser_fixture(Language::English, true);
+    press(&mut app, "Gg".chars().map(KeyCode::Char));
+    assert!(screen(&mut app, 100, 16).contains("› zeta"));
+    press(&mut app, [KeyCode::Char('g')]);
+    assert!(screen(&mut app, 100, 16).contains("› Alpha"));
+    press(&mut app, "Ggkg".chars().map(KeyCode::Char));
+    assert!(screen(&mut app, 100, 16).contains("› gamma"));
+    press(&mut app, [KeyCode::Char('g')]);
+    assert!(screen(&mut app, 100, 16).contains("› Alpha"));
+    press(&mut app, "Ggxg".chars().map(KeyCode::Char));
+    assert!(screen(&mut app, 100, 16).contains("› zeta"));
+}
+
+#[test]
+fn folder_browser_jumps_to_home_and_adds_current_or_typed_path() {
+    let (mut app, fixture) = folder_browser_fixture(Language::English, false);
+    let home = fs::canonicalize(fixture.path()).unwrap();
+    press(&mut app, [KeyCode::Enter, KeyCode::Left, KeyCode::Enter]);
+    press(&mut app, [KeyCode::Char('~')]);
+    assert_eq!(
+        app.key(KeyCode::Char('A')),
+        Some(Action::AddFolder(home.clone()))
+    );
+
+    press(&mut app, "m1p".chars().map(KeyCode::Char));
+    app.paste("project");
+    assert_eq!(
+        app.key(KeyCode::Enter),
+        Some(Action::AddFolder(home.join("project")))
+    );
+
+    press(&mut app, "m1/zz".chars().map(KeyCode::Char));
+    press(&mut app, [KeyCode::Esc]);
+    assert!(screen(&mut app, 100, 16).contains("Add current folder"));
+    press(&mut app, [KeyCode::Esc]);
+    assert!(!screen(&mut app, 100, 16).contains("Add current folder"));
+}
+
+#[test]
+fn folder_browser_scrolls_by_half_of_its_visible_list() {
+    let (mut app, fixture) = folder_browser_fixture(Language::English, false);
+    let home = fs::canonicalize(fixture.path()).unwrap();
+    for index in 0..20 {
+        fs::create_dir(home.join(format!("dir-{index:02}"))).unwrap();
+    }
+    press(&mut app, [KeyCode::Char('~')]);
+    screen(&mut app, 100, 16);
+    ctrl(&mut app, 'd');
+    ctrl(&mut app, 'd');
+    ctrl(&mut app, 'u');
+    assert_eq!(
+        app.key(KeyCode::Char('a')),
+        Some(Action::AddFolder(home.join("dir-05")))
+    );
+}
+
+#[test]
+fn folder_browser_handles_a_directory_that_cannot_be_listed() {
+    let (mut app, fixture) = folder_browser_fixture(Language::English, false);
+    fixture.close().unwrap();
+    press(
+        &mut app,
+        [KeyCode::Char('~'), KeyCode::Enter, KeyCode::Char('a')],
+    );
+    assert!(screen(&mut app, 100, 16).contains("Unable to read this folder"));
+}
+
+#[test]
+fn added_folder_can_be_selected_after_catalog_refresh() {
+    let (mut app, fixture) = folder_browser_fixture(Language::English, true);
+    let home = fs::canonicalize(fixture.path()).unwrap();
+    let project = home.join("project");
+    let Some(Action::AddFolder(added)) = app.key(KeyCode::Char('a')) else {
+        panic!("expected the highlighted folder to be added");
+    };
+    let added = sheepdg::canonicalize(&added).unwrap();
+    let paths = Paths::new(home.clone(), &home, &home);
+    let mut state = State::default();
+    state.toggle_pin(project.clone());
+    state.remember_folder(added.clone());
+    app.replace_catalog(Catalog::new(
+        &paths,
+        Config::default(),
+        state,
+        vec![],
+        vec![],
+    ));
+    assert!(matches!(app.selected(), Some(Row::Folder(folder)) if folder == project));
+    app.select_folder(&added);
+    assert!(matches!(app.selected(), Some(Row::Folder(folder)) if folder == added));
 }
 
 fn selected_index(app: &App) -> usize {
@@ -400,9 +591,98 @@ fn pinned_folders_lead_in_pin_order_and_the_first_row_is_selected() {
 fn running_conversation() {
     let mut app = app(2, true, false);
     press(&mut app, [KeyCode::Down]);
-    app.sync_stream(&PaintFixture, ratatui::layout::Rect::new(0, 0, 80, 16));
+    app.sync_stream(
+        &PaintFixture {
+            address: "t1",
+            paint: "\x1b[2J\x1b[1;32mClaude Code\x1b[m\r\n❯ Revise the draft",
+        },
+        ratatui::layout::Rect::new(0, 0, 80, 16),
+    );
     assert!(app.poll_stream().0);
     insta::assert_snapshot!(screen(&mut app, 80, 16));
+}
+
+#[test]
+fn live_shells_share_folder_order_and_title_search() {
+    let home = PathBuf::from("/fixture");
+    let paths = Paths::new(home.clone(), &home, &home);
+    let mut state = State::default();
+    state.toggle_pin(home.join("shells"));
+    state.hidden_folders.insert(home.join("hidden"));
+    let history = app(1, false, false);
+    let Row::Conversation { entry } = &history.rows()[1] else {
+        panic!("expected fixture conversation");
+    };
+    let terminals = [
+        r#"{"address":"t26","agent":"bash","state":"live","name":"bash","cwd":"/fixture/farm"}"#,
+        r#"{"address":"t27","agent":"zsh","state":"live","name":"phone","title":"Build logs","cwd":"/fixture/shells"}"#,
+        r#"{"address":"t28","agent":"fish","state":"live","name":"private","cwd":"/fixture/Projects/chat/incognito"}"#,
+        r#"{"address":"t29","agent":"sh","state":"live","name":"private child","cwd":"/fixture/Projects/chat/incognito/sub"}"#,
+        r#"{"address":"t30","agent":"bash","state":"finished","name":"finished","cwd":"/fixture/farm"}"#,
+        r#"{"address":"t31","agent":"claude-code","state":"live","name":"external agent","cwd":"/fixture/farm"}"#,
+        r#"{"address":"t32","agent":"bash","state":"live","name":"hidden","cwd":"/fixture/hidden"}"#,
+        r#"{"address":"t33","agent":"fish","state":"live","name":"fish","cwd":"/fixture/standalone"}"#,
+    ]
+    .map(|json| serde_json::from_str(json).unwrap())
+    .to_vec();
+    let mut app = App::new(
+        Catalog::new(
+            &paths,
+            Config::default(),
+            state,
+            vec![entry.conversation.clone()],
+            terminals,
+        ),
+        home,
+    );
+    let list = screen(&mut app, 100, 14);
+    assert!(list.contains("● [Shell] Build logs · t27"));
+    assert_eq!(app.rows().len(), 7);
+    insta::assert_snapshot!(list);
+    press(&mut app, [KeyCode::Char('a')]);
+    assert_eq!(app.rows().len(), 7);
+    for (query, count) in [
+        ("build logs", 2),
+        ("phone", 2),
+        ("shells", 2),
+        ("standalone", 2),
+        ("private", 0),
+        ("hidden", 0),
+    ] {
+        press(&mut app, [KeyCode::Char('/')]);
+        app.paste(query);
+        press(&mut app, [KeyCode::Enter]);
+        assert_eq!(app.rows().len(), count, "{query}");
+        press(&mut app, [KeyCode::Esc]);
+    }
+    assert_eq!(app.key(KeyCode::Char('f')), Some(Action::Index));
+    press(&mut app, [KeyCode::Char('/')]);
+    app.paste("Build logs");
+    press(&mut app, [KeyCode::Enter]);
+    assert!(app.rows().is_empty());
+    press(
+        &mut app,
+        [
+            KeyCode::Esc,
+            KeyCode::Char('f'),
+            KeyCode::Down,
+            KeyCode::Enter,
+        ],
+    );
+    let mut app = app.with_language(Language::TraditionalChinese);
+    app.sync_stream(
+        &PaintFixture {
+            address: "t27",
+            paint: "\x1b[2J\x1b[H❯ ",
+        },
+        ratatui::layout::Rect::new(0, 0, 110, 15),
+    );
+    assert!(app.poll_stream().0);
+    let menu = screen(&mut app, 110, 15);
+    assert!(menu.contains("2  關閉終端機"));
+    insta::assert_snapshot!("traditional_chinese_shell_menu", menu);
+    press(&mut app, [KeyCode::Char('2')]);
+    assert!(screen(&mut app, 110, 15).contains("確認關閉終端機"));
 }
 
 #[test]
@@ -650,7 +930,10 @@ fn divider_drag_and_keys_resize_and_preserve_both_panes() {
     }
 }
 
-struct PaintFixture;
+struct PaintFixture {
+    address: &'static str,
+    paint: &'static str,
+}
 
 impl sheepdg::stream::StreamSource for PaintFixture {
     fn connect(
@@ -659,13 +942,13 @@ impl sheepdg::stream::StreamSource for PaintFixture {
         observe: bool,
         _: sheepdg::stream::Grid,
     ) -> sheepdg::error::Result<Box<dyn sheepdg::stream::TerminalStream>> {
-        assert_eq!(address, "t1");
+        assert_eq!(address, self.address);
         assert!(observe);
-        Ok(Box::new(Observer(std::cell::Cell::new(false))))
+        Ok(Box::new(Observer(std::cell::Cell::new(Some(self.paint)))))
     }
 }
 
-struct Observer(std::cell::Cell<bool>);
+struct Observer(std::cell::Cell<Option<&'static str>>);
 
 impl sheepdg::stream::TerminalStream for Observer {
     fn input(&self, _: Vec<u8>) {
@@ -675,13 +958,10 @@ impl sheepdg::stream::TerminalStream for Observer {
         panic!("resized an observer")
     }
     fn poll(&self) -> sheepdg::error::Result<Option<sheepdg::stream::Update>> {
-        Ok((!self.0.replace(true)).then(|| {
-            sheepdg::stream::Update::Paint(
-                "\x1b[2J\x1b[1;32mClaude Code\x1b[m\r\n❯ Revise the draft"
-                    .as_bytes()
-                    .to_vec(),
-            )
-        }))
+        Ok(self
+            .0
+            .take()
+            .map(|paint| sheepdg::stream::Update::Paint(paint.as_bytes().to_vec())))
     }
 }
 

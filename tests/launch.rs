@@ -136,15 +136,23 @@ printf '%s\t' "$@" >> "$HOME/hc.log"
 printf '\n' >> "$HOME/hc.log"
 case "$1" in
   ls)
-    if [ -f "$HOME/killed" ]; then
+    if [ -f "$HOME/shell.json" ]; then
+      printf '{"terminals":[{"address":"t1","state":"live"},{"address":"t26","state":"live","agent":"bash","cwd":"%s/work with spaces","name":"bash"}]}\n' "$HOME"
+    elif [ -f "$HOME/killed" ]; then
       echo '{"terminals":[]}'
     elif [ -f "$HOME/pending" ]; then
       echo '{"terminals":[{"address":"t1","state":"live"},{"address":"t99","state":"live"}]}'
+    elif [ -f "$HOME/launched-shell.json" ]; then
+      printf '{"terminals":[{"address":"t1","state":"live"},{"address":"t99","state":"live","agent":"bash","cwd":"%s/work with spaces","name":"bash-2"}]}\n' "$HOME"
     else
       echo '{"terminals":[{"address":"t1","state":"live"}]}'
     fi ;;
   get)
-    if [ "$3" = t99 ]; then
+    if [ "$3" = t26 ]; then
+      /bin/cat "$HOME/shell.json"
+    elif [ "$3" = t99 ] && [ -f "$HOME/launched-shell.json" ]; then
+      /bin/cat "$HOME/launched-shell.json"
+    elif [ "$3" = t99 ]; then
       read launch < "$HOME/pending"
       printf '{"address":"t99","state":"live","cwd":"%s/work with spaces","labels":{"sheepdg":"1","agent":"codex","launch_ms":"%s"}}\n' "$HOME" "$launch"
     else
@@ -155,9 +163,18 @@ case "$1" in
       echo '{"error":{"kind":"name_taken"}}' >&2
       exit 1
     fi
+    if [ "$9" = bash-2 ]; then
+      echo '{"address":"t99","state":"live","labels":{"sheepdg":"1","agent":"bash"}}' > "$HOME/launched-shell.json"
+    fi
     echo '{"address":"t99","state":"live"}' ;;
   label) echo '{}' ;;
-  kill) > "$HOME/killed"; echo '{}' ;;
+  kill)
+    if [ "$3" = t26 ]; then
+      /bin/rm -- "$HOME/shell.json"
+    else
+      > "$HOME/killed"
+    fi
+    echo '{}' ;;
   *) exit 2 ;;
 esac
 "#,
@@ -475,6 +492,13 @@ fn desktop_open_resume_and_new() {
             .contains("Folders and conversations"));
         tui.back_to_list();
         expected_calls.extend(listing.clone());
+        if name == "bash-2" {
+            expected_calls.push(vec!["get".into(), "--json".into(), "t99".into()]);
+            tui.send("j");
+            tui.expect_screen("VIEW t1");
+            tui.send("k");
+            tui.expect_screen("VIEW t99");
+        }
     }
     tui.quit();
     let mut actual = fixture.calls();
@@ -586,13 +610,13 @@ fn add_pin_hide_and_unhide_folder() {
     let added = fixture.home.join("手動加入");
     fs::create_dir(&added).unwrap();
     let mut tui = fixture.start();
-    tui.send("m1~/missing\r");
+    tui.send("m1~pmissing\r");
     tui.expect_screen("Folder does not exist");
-    tui.send("m1~/手動加入\r");
+    tui.send("m1~/手動加入\ra");
     tui.expect_screen("~/手動加入");
-    tui.send("/手動加入\r\r2");
-    tui.expect_screen("Folder pinned");
     tui.send("\r2");
+    tui.expect_screen("Folder pinned");
+    tui.send("/手動加入\r\r2");
     tui.expect_screen("Folder unpinned");
     tui.send("\r3");
     tui.expect_screen("No matching conversations");
@@ -738,12 +762,61 @@ fn observe_focus_input_resize_and_switch_in_place() {
 }
 
 #[test]
+fn shell_focus_and_close_use_the_live_terminal() {
+    let fixture = Fixture::new();
+    let shell = fixture.home.join("shell.json");
+    let mut tui = fixture.start();
+    fs::write(
+        &shell,
+        json!({
+            "address": "t26", "state": "live", "agent": "bash",
+            "cwd": fixture.work, "name": "bash", "title": "Scratch",
+        })
+        .to_string(),
+    )
+    .unwrap();
+    tui.send("r");
+    tui.expect_screen("Scratch · t26");
+    tui.send("jj");
+    tui.expect_screen("VIEW t26");
+    tui.send("cpo");
+    tui.expect_screen("EDIT t26");
+    tui.back_to_list();
+    tui.expect_screen("VIEW t26");
+    tui.send("\r1");
+    tui.expect_screen("EDIT t26");
+    tui.back_to_list();
+    tui.expect_screen("VIEW t26");
+    tui.send("\x1b[<0;55;6M");
+    tui.expect_screen("EDIT t26");
+    tui.back_to_list();
+    tui.send("\r2");
+    tui.expect_screen("Confirm close terminal");
+    assert!(shell.exists());
+    tui.send("0");
+    tui.send("\r2");
+    tui.expect_screen("Confirm close terminal");
+    assert!(!fixture.calls().iter().any(|call| call[0] == "kill"));
+    tui.send("1");
+    tui.expect_screen("Terminal closed");
+    assert!(!tui.parser.screen().contents().contains("Scratch · t26"));
+    assert!(!shell.exists());
+    let kills: Vec<_> = fixture
+        .calls()
+        .into_iter()
+        .filter(|call| call[0] == "kill")
+        .collect();
+    assert_eq!(kills, [vec!["kill", "--json", "t26"]]);
+    tui.quit();
+}
+
+#[test]
 fn tui_reads_traditional_chinese_from_config() {
     let fixture = Fixture::new();
     fs::write(&fixture.paths.config_file, "language = \"zh-TW\"\n").unwrap();
     let mut tui = fixture.start();
     tui.expect_screen("資料夾與對話");
-    tui.send("m1/nonexistent\r");
+    tui.send("m1pnonexistent\r");
     tui.expect_screen("操作失敗：資料夾不存在或無法開啟");
     tui.quit();
 }
@@ -755,7 +828,7 @@ fn tui_switches_language_and_saves_it_for_the_next_launch() {
     tui.expect_screen("Ctrl+L Language");
     tui.send("\x0c"); // Ctrl+L
     tui.expect_screen("已切換為繁體中文");
-    tui.send("m1/nonexistent\r");
+    tui.send("m1pnonexistent\r");
     tui.expect_screen("操作失敗：資料夾不存在或無法開啟");
     tui.quit();
 

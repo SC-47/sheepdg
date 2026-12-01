@@ -19,6 +19,7 @@ pub struct Catalog {
     state: State,
     conversations: Vec<Conversation>,
     live: BTreeMap<SessionKey, HcTerminal>,
+    shells: Vec<HcTerminal>,
     search_text: Option<crate::search::Index>,
 }
 
@@ -47,6 +48,7 @@ pub struct FolderGroup<'a> {
     pub pinned: bool,
     pub recent_rank: Option<usize>,
     conversations: Vec<ListedConversation<'a>>,
+    pub shells: Vec<&'a HcTerminal>,
 }
 
 impl<'a> FolderGroup<'a> {
@@ -66,13 +68,20 @@ impl<'a> FolderGroup<'a> {
         self.conversations
             .iter()
             .map(|row| row.conversation.updated_at_ms)
+            .chain(
+                self.shells
+                    .iter()
+                    .filter_map(|terminal| terminal.created_ms),
+            )
             .max()
     }
 
     fn has_running(&self) -> bool {
-        self.conversations
-            .first()
-            .is_some_and(ListedConversation::running)
+        !self.shells.is_empty()
+            || self
+                .conversations
+                .first()
+                .is_some_and(ListedConversation::running)
     }
 }
 
@@ -85,7 +94,7 @@ impl Catalog {
         let mut catalog = Self::load_history(paths, index_text)?;
         let mut terminals = hc.live_terminals()?;
         crate::codex::link_live_threads(&paths.codex_home, hc, &mut terminals)?;
-        catalog.live = Self::live_by_key(terminals);
+        catalog.set_terminals(terminals);
         Ok(catalog)
     }
 
@@ -133,29 +142,43 @@ impl Catalog {
         conversations: Vec<Conversation>,
         terminals: Vec<HcTerminal>,
     ) -> Self {
-        Self {
+        let mut catalog = Self {
             incognito: paths.incognito_folder(),
             interactive_only: config.interactive_only,
             state,
             conversations,
-            live: Self::live_by_key(terminals),
+            live: BTreeMap::new(),
+            shells: Vec::new(),
             search_text: None,
-        }
+        };
+        catalog.set_terminals(terminals);
+        catalog
     }
 
-    fn live_by_key(terminals: Vec<HcTerminal>) -> BTreeMap<SessionKey, HcTerminal> {
-        let mut live = BTreeMap::<SessionKey, HcTerminal>::new();
+    fn set_terminals(&mut self, terminals: Vec<HcTerminal>) {
+        self.live.clear();
+        self.shells.clear();
         for terminal in terminals {
-            if let Some(key) = terminal.session_key() {
-                if live.get(&key).is_none_or(|existing| {
+            let key = terminal.session_key();
+            if terminal
+                .shell_folder()
+                .is_some_and(|folder| self.visible_folder(folder))
+            {
+                if key.is_none() {
+                    self.shells.push(terminal);
+                    continue;
+                }
+                self.shells.push(terminal.clone());
+            }
+            if let Some(key) = key {
+                if self.live.get(&key).is_none_or(|existing| {
                     (terminal.created_ms, &terminal.address)
                         > (existing.created_ms, &existing.address)
                 }) {
-                    live.insert(key, terminal);
+                    self.live.insert(key, terminal);
                 }
             }
         }
-        live
     }
 
     fn visible_folder(&self, folder: &Path) -> bool {
@@ -241,14 +264,26 @@ impl Catalog {
     }
 
     pub fn groups(&self) -> Vec<FolderGroup<'_>> {
-        self.groups_matching(|_, _| true)
+        self.groups_matching(|_, _| true, |_, _| true)
     }
 
     pub(crate) fn groups_matching(
         &self,
         include: impl Fn(&Path, Option<&ListedConversation<'_>>) -> bool,
+        include_shell: impl Fn(&Path, &HcTerminal) -> bool,
     ) -> Vec<FolderGroup<'_>> {
-        let mut groups = BTreeMap::<&Path, Vec<ListedConversation<'_>>>::new();
+        let mut groups = BTreeMap::<&Path, FolderGroup<'_>>::new();
+        let group = |folder| FolderGroup {
+            folder,
+            pinned: self.pinned(folder),
+            recent_rank: self
+                .state
+                .recent_folders
+                .iter()
+                .position(|recent| recent == folder),
+            conversations: Vec::new(),
+            shells: Vec::new(),
+        };
         for folder in self
             .state
             .pinned_folders
@@ -256,7 +291,7 @@ impl Catalog {
             .chain(&self.state.recent_folders)
         {
             if self.visible_folder(folder) && include(folder, None) {
-                groups.entry(folder).or_default();
+                groups.entry(folder).or_insert_with(|| group(folder));
             }
         }
         for entry in self.history() {
@@ -264,14 +299,30 @@ impl Catalog {
             if (!self.interactive_only || conversation.interactive)
                 && include(&conversation.folder, Some(&entry))
             {
-                groups.entry(&conversation.folder).or_default().push(entry);
+                groups
+                    .entry(&conversation.folder)
+                    .or_insert_with(|| group(&conversation.folder))
+                    .conversations
+                    .push(entry);
+            }
+        }
+        for terminal in &self.shells {
+            if let Some(folder) = terminal
+                .shell_folder()
+                .filter(|folder| include_shell(folder, terminal))
+            {
+                groups
+                    .entry(folder)
+                    .or_insert_with(|| group(folder))
+                    .shells
+                    .push(terminal);
             }
         }
 
         let mut folders: Vec<_> = groups
-            .into_iter()
-            .map(|(folder, mut conversations)| {
-                conversations.sort_by_key(|row| {
+            .into_values()
+            .map(|mut group| {
+                group.conversations.sort_by_key(|row| {
                     (
                         Reverse(row.running()),
                         Reverse(row.conversation.updated_at_ms),
@@ -279,16 +330,10 @@ impl Catalog {
                         &row.conversation.id,
                     )
                 });
-                FolderGroup {
-                    folder,
-                    pinned: self.pinned(folder),
-                    recent_rank: self
-                        .state
-                        .recent_folders
-                        .iter()
-                        .position(|recent| recent == folder),
-                    conversations,
-                }
+                group
+                    .shells
+                    .sort_by_key(|terminal| (Reverse(terminal.created_ms), &terminal.address));
+                group
             })
             .collect();
         folders.sort_by_key(|group| {

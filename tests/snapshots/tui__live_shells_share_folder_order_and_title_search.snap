@@ -1,0 +1,18 @@
+---
+source: tests/tui.rs
+expression: list
+---
+sheepdg  ·  Interactive only
+Search scope: Title / folder
+┌ Folders and conversations ─────────────┐┌ Preview ───────────────────────────────────────────────┐
+│› ~/shells ◆                            ││Select a conversation to see recent messages            │
+│    ● [Shell] Build logs · t27          ││                                                        │
+│  ~/farm                                ││                                                        │
+│    ● [Shell] bash · t26                ││                                                        │
+│    [Claude] Chat 1                     ││                                                        │
+│  ~/standalone                          ││                                                        │
+│    ● [Shell] fish · t33                ││                                                        │
+│                                        ││                                                        │
+└────────────────────────────────────────┘└────────────────────────────────────────────────────────┘
+↑↓ Move  Enter Open  Space Menu  c New  / Search  f Scope  a Filter  r Refresh
+F12 Back to list  ? Help  Ctrl+L Language  < > Resize  p View  m Manage  q Quit

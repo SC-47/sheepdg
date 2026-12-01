@@ -8,10 +8,12 @@ use ratatui::{layout::Rect, widgets::ListState, Frame};
 
 use crate::i18n::{text, Language};
 use crate::search::Matcher;
-use crate::{Agent, Catalog, ListedConversation, SessionKey};
+use crate::{Agent, Catalog, HcTerminal, ListedConversation, OpenedTerminal, SessionKey};
+use browser::FolderBrowser;
 use description::Description;
 use keys::Shortcut;
 
+mod browser;
 mod description;
 mod input;
 mod keys;
@@ -55,8 +57,9 @@ impl Program {
 #[derive(Debug, Eq, PartialEq)]
 pub enum Action {
     Launch(LaunchTarget),
+    CloseShell(String),
     Rename(SessionKey, String),
-    AddFolder(String),
+    AddFolder(PathBuf),
     Folder(PathBuf, FolderAction),
     Trash(SessionKey, bool),
     Restore(SessionKey),
@@ -94,6 +97,10 @@ pub enum Row<'a> {
     Conversation {
         entry: ListedConversation<'a>,
     },
+    Shell {
+        folder: &'a Path,
+        terminal: &'a HcTerminal,
+    },
     More {
         folder: &'a Path,
         count: usize,
@@ -106,14 +113,25 @@ impl Row<'_> {
         match self {
             Self::Folder(folder) => RowId::Folder(folder.to_path_buf()),
             Self::Conversation { entry } => RowId::Conversation(entry.conversation.key()),
+            Self::Shell { terminal, .. } => RowId::Shell(terminal.address.clone()),
             Self::More { folder, .. } => RowId::More(folder.to_path_buf()),
         }
     }
 
     fn folder(&self) -> &Path {
         match self {
-            Self::Folder(folder) | Self::More { folder, .. } => folder,
+            Self::Folder(folder) | Self::Shell { folder, .. } | Self::More { folder, .. } => folder,
             Self::Conversation { entry } => &entry.conversation.folder,
+        }
+    }
+
+    fn address(&self) -> Option<&str> {
+        match self {
+            Self::Conversation { entry } => {
+                entry.terminal.map(|terminal| terminal.address.as_str())
+            }
+            Self::Shell { terminal, .. } => Some(&terminal.address),
+            _ => None,
         }
     }
 }
@@ -121,6 +139,7 @@ impl Row<'_> {
 enum RowId {
     Folder(PathBuf),
     Conversation(SessionKey),
+    Shell(String),
     More(PathBuf),
 }
 
@@ -133,6 +152,7 @@ impl RowId {
             (Self::Conversation(key), Row::Conversation { entry }) => {
                 key.agent == entry.conversation.agent && key.id == entry.conversation.id
             }
+            (Self::Shell(address), Row::Shell { terminal, .. }) => *address == terminal.address,
             _ => false,
         }
     }
@@ -140,9 +160,12 @@ impl RowId {
 
 enum Menu {
     Conversation(SessionKey, String, bool),
+    Shell(OpenedTerminal),
+    ConfirmCloseShell(OpenedTerminal),
     Folder(PathBuf),
     New(PathBuf),
     Input(InputKind, TextInput),
+    BrowseFolders(FolderBrowser),
     Manage,
     Trashed(SessionKey, String, bool),
     ConfirmDelete(SessionKey, String, bool, DeleteKind),
@@ -298,18 +321,35 @@ impl App {
         }
         let mut rows = Vec::new();
         let query_empty = self.query.trim().is_empty();
-        let groups = self.catalog.groups_matching(|folder, entry| {
-            query_empty
-                || self.matcher.as_ref().is_some_and(|matcher| {
-                    matcher.is_match(&folder.to_string_lossy())
-                        || entry.is_some_and(|row| {
-                            row.title.is_some_and(|title| matcher.is_match(title))
-                                || (self.full_text && self.contains_text(row, matcher))
-                        })
-                })
-        });
+        let groups = self.catalog.groups_matching(
+            |folder, entry| {
+                query_empty
+                    || self.matcher.as_ref().is_some_and(|matcher| {
+                        matcher.is_match(&folder.to_string_lossy())
+                            || entry.is_some_and(|row| {
+                                row.title.is_some_and(|title| matcher.is_match(title))
+                                    || (self.full_text && self.contains_text(row, matcher))
+                            })
+                    })
+            },
+            |folder, terminal| {
+                query_empty
+                    || (!self.full_text
+                        && self.matcher.as_ref().is_some_and(|matcher| {
+                            matcher.is_match(&folder.to_string_lossy())
+                                || [terminal.title.as_deref(), terminal.name.as_deref()]
+                                    .into_iter()
+                                    .flatten()
+                                    .any(|label| matcher.is_match(label))
+                        }))
+            },
+        );
         for group in groups {
             rows.push(Row::Folder(group.folder));
+            rows.extend(group.shells.iter().map(|terminal| Row::Shell {
+                folder: group.folder,
+                terminal,
+            }));
             rows.extend(
                 group
                     .visible()
@@ -393,6 +433,17 @@ impl App {
         self.rows().into_iter().nth(self.selected)
     }
 
+    pub fn select_folder(&mut self, folder: &Path) {
+        let position = self
+            .rows()
+            .iter()
+            .position(|row| matches!(row, Row::Folder(path) if *path == folder));
+        if let Some(position) = position {
+            self.selected = position;
+            self.preview_back = 0;
+        }
+    }
+
     fn preserve_selection(&mut self, update: impl FnOnce(&mut Self)) {
         let previous = self.selected().map(|row| row.id());
         update(self);
@@ -470,6 +521,9 @@ impl App {
         if self.help_scroll.is_some() {
             self.help_key(shortcut);
             return None;
+        }
+        if matches!(self.menu, Some(Menu::BrowseFolders(_))) {
+            return self.browser_key(event, shortcut);
         }
         if shortcut == Some(Shortcut::Focus) {
             self.focus = Focus::List;
@@ -608,17 +662,20 @@ impl App {
                 }
             }
             Shortcut::Menu => self.activate(),
-            Shortcut::Enter | Shortcut::Open => {
-                if let Some(Row::Conversation { entry }) = self.selected() {
+            Shortcut::Enter | Shortcut::Open => match self.selected() {
+                Some(Row::Conversation { entry }) => {
                     return self.request_launch(LaunchTarget::Open(entry.conversation.key()));
                 }
-                if shortcut == Shortcut::Enter {
-                    self.activate();
+                Some(Row::Shell { terminal, .. }) if shortcut == Shortcut::Open => {
+                    self.focus_terminal(shell_target(terminal));
                 }
-            }
+                _ if shortcut == Shortcut::Enter => self.activate(),
+                _ => {}
+            },
             Shortcut::New => {
                 self.menu = self
                     .selected()
+                    .filter(|row| !matches!(row, Row::Shell { .. }))
                     .map(|row| Menu::New(row.folder().to_path_buf()));
             }
             _ => {}
@@ -635,7 +692,7 @@ impl App {
                 if let Some(Menu::Input(kind, input)) = self.menu.take() {
                     return Some(match kind {
                         InputKind::Rename(session) => Action::Rename(session, input.value),
-                        InputKind::AddFolder => Action::AddFolder(input.value),
+                        InputKind::AddFolder => Action::AddFolder(input.value.trim().into()),
                     });
                 }
             }
@@ -713,7 +770,7 @@ impl App {
             return;
         }
         let matches = |index: usize| match &rows[index] {
-            Row::Conversation { .. } => true,
+            Row::Conversation { .. } | Row::Shell { .. } => true,
             Row::Folder(path) => self
                 .matcher
                 .as_ref()
@@ -745,6 +802,7 @@ impl App {
         if self.help_scroll.is_some()
             || self.focus == Focus::Preview
             || matches!(self.description, Some(Description::Input(_)))
+            || matches!(self.menu, Some(Menu::BrowseFolders(_)))
         {
             return None;
         }
@@ -856,6 +914,8 @@ impl App {
             input.insert(text);
         } else if let Some(Menu::Input(_, input)) = &mut self.menu {
             input.insert(text);
+        } else if let Some(Menu::BrowseFolders(browser)) = &mut self.menu {
+            browser.paste(text);
         } else if self.editing {
             self.update_search(|app| app.query.extend(text.chars().filter(|c| !c.is_control())));
         }
@@ -870,6 +930,9 @@ impl App {
                     row_title(&entry, self.language).to_owned(),
                     entry.running(),
                 ));
+            }
+            Some(Row::Shell { terminal, .. }) => {
+                self.menu = Some(Menu::Shell(shell_target(terminal)))
             }
             Some(Row::More {
                 folder, expanded, ..
@@ -890,6 +953,19 @@ impl App {
             (_, KeyCode::Esc | KeyCode::Char('0')) => self.menu = None,
             (Menu::Conversation(session, ..), KeyCode::Char('1')) => {
                 return self.request_launch(LaunchTarget::Open(session.clone()));
+            }
+            (Menu::Shell(terminal), KeyCode::Char('1')) => {
+                let terminal = terminal.clone();
+                self.menu = None;
+                self.focus_terminal(terminal);
+            }
+            (Menu::Shell(terminal), KeyCode::Char('2')) => {
+                self.menu = Some(Menu::ConfirmCloseShell(terminal.clone()));
+            }
+            (Menu::ConfirmCloseShell(terminal), KeyCode::Char('1')) => {
+                let action = Action::CloseShell(terminal.address.clone());
+                self.menu = None;
+                return Some(action);
             }
             (Menu::Conversation(session, title, _), KeyCode::Char('2')) => {
                 self.menu = Some(Menu::Input(
@@ -933,10 +1009,13 @@ impl App {
             (Menu::Conversation(..), KeyCode::Char('5'))
             | (Menu::Folder(_), KeyCode::Char('4')) => self.menu = Some(Menu::Manage),
             (Menu::Manage, KeyCode::Char('1')) => {
-                self.menu = Some(Menu::Input(
-                    InputKind::AddFolder,
-                    TextInput::new(String::new()),
-                ));
+                let row = self.selected();
+                let directory = row
+                    .as_ref()
+                    .map(Row::folder)
+                    .filter(|path| path.is_dir())
+                    .unwrap_or(&self.home);
+                self.menu = Some(Menu::BrowseFolders(FolderBrowser::new(directory)));
             }
             (Menu::Manage, KeyCode::Char('2')) => self.open_view(View::HiddenFolders),
             (Menu::Manage, KeyCode::Char('3')) => self.open_view(View::Trash),
@@ -1009,6 +1088,13 @@ impl App {
         let mut list = std::mem::take(&mut self.list);
         self.render(frame, &mut list);
         self.list = list;
+    }
+}
+
+fn shell_target(terminal: &HcTerminal) -> OpenedTerminal {
+    OpenedTerminal {
+        name: terminal.shell_label(),
+        address: terminal.address.clone(),
     }
 }
 

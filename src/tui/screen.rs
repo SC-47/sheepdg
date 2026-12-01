@@ -8,8 +8,8 @@ use ratatui::{
     Frame,
 };
 
-use super::keys::Shortcut;
 use super::{agent_name, row_title, App, DeleteKind, Focus, InputKind, Menu, Program, Row, View};
+use super::{browser::FolderBrowser, keys::Shortcut};
 use crate::i18n::text;
 use crate::Role;
 
@@ -91,6 +91,10 @@ impl App {
 
     pub(super) fn render(&mut self, frame: &mut Frame<'_>, list_state: &mut ListState) {
         let area = frame.area();
+        if let Some(Menu::BrowseFolders(browser)) = &mut self.menu {
+            Self::render_browser(frame, area, browser, self.language, &self.home);
+            return;
+        }
         let [header, body, footer] = self.regions(area);
         let (list, preview) = self.split_panes(body);
         self.page_height = usize::from(body.height.saturating_sub(2));
@@ -273,7 +277,7 @@ impl App {
                 text::NO_HIDDEN_FOLDERS.get(self.language),
                 self.catalog
                     .hidden_folders()
-                    .map(|folder| ListItem::new(self.folder_name(folder)))
+                    .map(|folder| ListItem::new(Self::folder_name(folder, &self.home)))
                     .collect(),
             ),
             View::Trash => (
@@ -392,8 +396,8 @@ impl App {
         back
     }
 
-    fn folder_name(&self, folder: &Path) -> String {
-        match folder.strip_prefix(&self.home) {
+    fn folder_name(folder: &Path, home: &Path) -> String {
+        match folder.strip_prefix(home) {
             Ok(relative) if relative.as_os_str().is_empty() => "~".into(),
             Ok(relative) => format!("~/{}", relative.display()),
             Err(_) => folder.display().to_string(),
@@ -403,7 +407,7 @@ impl App {
     fn row_label(&self, row: &Row<'_>) -> String {
         match row {
             Row::Folder(folder) => {
-                let name = self.folder_name(folder);
+                let name = Self::folder_name(folder, &self.home);
                 if self.catalog.pinned(folder) {
                     format!("{name} ◆")
                 } else {
@@ -419,6 +423,11 @@ impl App {
                     .next()
                     .unwrap_or_default(),
             ),
+            Row::Shell { terminal, .. } => format!(
+                "  ● [{}] {}",
+                text::SHELL.get(self.language),
+                terminal.shell_label(),
+            ),
             Row::More {
                 count, expanded, ..
             } => {
@@ -431,9 +440,84 @@ impl App {
         }
     }
 
+    fn render_browser(
+        frame: &mut Frame<'_>,
+        area: Rect,
+        browser: &mut FolderBrowser,
+        language: crate::i18n::Language,
+        home: &Path,
+    ) {
+        let keys = if browser.filtering {
+            text::BROWSER_FILTER_KEYS
+        } else {
+            text::BROWSER_HINT
+        };
+        let hints = Paragraph::new(key_hints(keys.get(language))).wrap(Wrap { trim: true });
+        let hint_height = hints
+            .line_count(area.width)
+            .min(usize::from(area.height.saturating_sub(4)));
+        let [header, body, footer] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Min(0),
+            Constraint::Length(hint_height as u16),
+        ])
+        .areas(area);
+        frame.render_widget(
+            Line::from(text::ADD_FOLDER.get(language).trim()).bold(),
+            header,
+        );
+        frame.render_widget(hints, footer);
+
+        let path = Self::folder_name(&browser.directory, home).replace(char::is_control, "�");
+        let block = Block::bordered().title(format!(" {path} "));
+        let mut list_area = block.inner(body);
+        frame.render_widget(block, body);
+        if (browser.filtering || !browser.query.value.is_empty()) && list_area.height > 0 {
+            let label = format!("{} /", text::BROWSER_FILTER.get(language));
+            let query = if browser.filtering {
+                let width = list_area
+                    .width
+                    .saturating_sub(Line::from(&*label).width() as u16);
+                browser.query.display(width)
+            } else {
+                browser.query.value.clone()
+            };
+            frame.render_widget(
+                Line::from(format!("{label}{query}")).yellow(),
+                Rect {
+                    height: 1,
+                    ..list_area
+                },
+            );
+            list_area.y += 1;
+            list_area.height -= 1;
+        }
+
+        browser.page_height = usize::from(list_area.height);
+        let entries = browser.entries();
+        if entries.len() == 0 {
+            let message = if browser.unreadable {
+                text::BROWSER_UNREADABLE
+            } else if browser.query.value.is_empty() {
+                text::BROWSER_EMPTY
+            } else {
+                text::BROWSER_NO_MATCH
+            };
+            frame.render_widget(Line::from(message.get(language)).yellow(), list_area);
+        } else {
+            let list = List::new(
+                entries.map(|name| name.to_string_lossy().replace(char::is_control, "�")),
+            )
+            .highlight_symbol("› ")
+            .highlight_style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD));
+            frame.render_stateful_widget(list, list_area, &mut browser.list);
+        }
+    }
+
     fn render_menu(&self, frame: &mut Frame<'_>, area: Rect, menu: &Menu) {
         let width = 46.min(area.width);
         let (title, context, mut lines) = match menu {
+            Menu::BrowseFolders(_) => return,
             Menu::Conversation(_, title, running) => {
                 let label = if *running {
                     text::CONNECT_OPTION.get(self.language)
@@ -452,9 +536,25 @@ impl App {
                     ],
                 )
             }
+            Menu::Shell(terminal) => (
+                text::SHELL_MENU.get(self.language),
+                terminal.name.clone(),
+                vec![
+                    Line::from(text::FOCUS_SHELL_OPTION.get(self.language)),
+                    Line::from(text::CLOSE_SHELL_OPTION.get(self.language)),
+                ],
+            ),
+            Menu::ConfirmCloseShell(terminal) => (
+                text::CONFIRM_CLOSE_SHELL.get(self.language),
+                terminal.name.clone(),
+                vec![
+                    Line::from(text::CLOSE_SHELL_WARNING.get(self.language)).fg(Color::Yellow),
+                    Line::from(text::CONFIRM_OPTION.get(self.language)),
+                ],
+            ),
             Menu::Folder(folder) => (
                 text::FOLDER_MENU.get(self.language),
-                self.folder_name(folder),
+                Self::folder_name(folder, &self.home),
                 vec![
                     Line::from(text::NEW_OPTION.get(self.language)),
                     Line::from(if self.catalog.pinned(folder) {
@@ -518,7 +618,7 @@ impl App {
             ),
             Menu::New(folder) => (
                 text::NEW_CONVERSATION.get(self.language),
-                self.folder_name(folder),
+                Self::folder_name(folder, &self.home),
                 Program::ALL
                     .iter()
                     .enumerate()

@@ -172,7 +172,7 @@ pub mod text {
         KEY_PREVIOUS => "Jump to the previous search match, wrapping at the start", "跳到上一筆搜尋結果，到頂後從尾端繼續";
         KEY_ENTER => "Open, select, confirm text, or close the full-width preview", "開啟、選取、確認輸入，或關閉全寬預覽";
         KEY_MENU => "Open the row menu or expand or collapse more rows", "開啟該列選單，或展開、收起更多列";
-        KEY_OPEN => "Open the selected conversation", "開啟所選對話";
+        KEY_OPEN => "Open the selected conversation or focus the selected shell", "開啟所選對話或將焦點移至所選的命令列終端機";
         KEY_NEW => "Open the new-conversation menu", "開啟新對話選單";
         KEY_PREVIEW => "Toggle the full-width preview", "切換全寬預覽";
         KEY_SEARCH => "Search titles and folders, or full text when enabled", "搜尋標題與資料夾，或在啟用全文搜尋時搜尋全文";
@@ -226,6 +226,13 @@ pub mod text {
         CONNECT_OPTION => "1  Connect to running session", "1  連接執行中的對話";
         RESUME_OPTION => "1  Resume conversation", "1  繼續對話";
         CONVERSATION_MENU => " Conversation actions ", " 對話操作 ";
+        SHELL => "Shell", "命令列";
+        SHELL_MENU => " Shell actions ", " 命令列操作 ";
+        FOCUS_SHELL_OPTION => "1  Focus terminal", "1  切換至終端機";
+        CLOSE_SHELL_OPTION => "2  Close terminal…", "2  關閉終端機…";
+        CONFIRM_CLOSE_SHELL => " Confirm close terminal ", " 確認關閉終端機 ";
+        CLOSE_SHELL_WARNING => "Running commands will stop", "執行中的指令將停止";
+        SHELL_CLOSED => "Terminal closed", "終端機已關閉";
         RENAME_OPTION => "2  Rename", "2  改名";
         TRASH_OPTION => "3  Move to Trash", "3  移至垃圾桶";
         PREVIEW_OPTION => "4  Preview", "4  預覽";
@@ -251,6 +258,12 @@ pub mod text {
         OPEN_TRASH_OPTION => "3  Trash", "3  垃圾桶";
         ADD_FOLDER => " Add folder ", " 新增資料夾 ";
         ADD_FOLDER_HINT => "Enter the path to an existing folder", "輸入現有資料夾的路徑";
+        BROWSER_HINT => "A Add current folder  Space/a Add selected  p/: Type path  Esc Clear/close\nj/k/↑/↓ Move  l/→/Enter Open  h/←/Backspace Parent  g/G Top/bottom\n/ Filter  . Toggle hidden  ~ Home  Ctrl+d/Ctrl+u Half page", "A 新增目前資料夾　Space/a 新增所選　p/: 輸入路徑　Esc 清除／關閉\nj/k/↑/↓ 移動　l/→/Enter 進入　h/←/Backspace 上層　g/G 頂端／底端\n/ 篩選　. 切換隱藏項目　~ 家目錄　Ctrl+d/Ctrl+u 翻半頁";
+        BROWSER_FILTER_KEYS => "Enter Apply filter  Esc Clear filter", "Enter 套用篩選　Esc 清除篩選";
+        BROWSER_FILTER => "Filter", "篩選";
+        BROWSER_EMPTY => "No subdirectories", "沒有子資料夾";
+        BROWSER_NO_MATCH => "No matching subdirectories", "找不到符合條件的子資料夾";
+        BROWSER_UNREADABLE => "Unable to read this folder", "無法讀取此資料夾";
         RENAME => " Rename ", " 改名 ";
         RENAME_HINT => "Clear to restore original title", "清空可恢復原本的標題";
         NEW_CONVERSATION => " New conversation ", " 開新對話 ";

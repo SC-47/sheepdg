@@ -7,7 +7,7 @@ use ratatui::{
     Frame,
 };
 
-use super::{input, App, Focus, Row, View};
+use super::{input, shell_target, App, Focus, Row, View};
 use crate::i18n::{text, Language};
 use crate::{
     stream::{Grid, StreamSource, TerminalStream, Update},
@@ -41,8 +41,10 @@ impl App {
         if let Some(opened) = &self.opened {
             return Some(opened.clone());
         }
-        let Row::Conversation { entry } = self.selected()? else {
-            return None;
+        let entry = match self.selected()? {
+            Row::Shell { terminal, .. } => return Some(shell_target(terminal)),
+            Row::Conversation { entry } => entry,
+            _ => return None,
         };
         let terminal = entry.terminal?;
         if self.focus == Focus::List
@@ -61,7 +63,7 @@ impl App {
     }
 
     pub fn open_terminal(&mut self, opened: OpenedTerminal, new_session: bool) {
-        // A new shell or incognito session can have no catalog row. Keep its
+        // A new or incognito session can have no catalog row. Keep its
         // viewer associated with the launch folder until selection changes.
         if new_session {
             let folder = self.selected().map(|row| row.folder().to_owned());
@@ -76,13 +78,16 @@ impl App {
     }
 
     pub(super) fn focus_terminal(&mut self, opened: OpenedTerminal) {
-        if let Some(i) = self.rows().iter().position(|r| {
-            matches!(r, Row::Conversation { entry }
-            if entry.terminal.is_some_and(|t| t.address == opened.address))
-        }) {
-            self.selected = i;
+        let rows = self.rows();
+        let target = rows
+            .iter()
+            .enumerate()
+            .find(|(_, row)| row.address() == Some(&opened.address));
+        let is_shell = matches!(target, Some((_, Row::Shell { .. })));
+        if let Some((index, _)) = target {
+            self.selected = index;
         }
-        self.opened = Some(opened);
+        self.opened = (!is_shell).then_some(opened);
         self.focus = Focus::Terminal;
     }
 

@@ -23,7 +23,9 @@ pub struct HcStatus {
 pub struct HcTerminal {
     pub address: String,
     pub state: String,
+    pub agent: Option<String>,
     pub name: Option<String>,
+    pub title: Option<String>,
     #[serde(default)]
     pub labels: BTreeMap<String, String>,
     pub cwd: Option<PathBuf>,
@@ -34,6 +36,30 @@ pub struct HcTerminal {
 }
 
 impl HcTerminal {
+    fn is_shell(&self) -> bool {
+        matches!(self.agent.as_deref(), Some("bash" | "zsh" | "fish" | "sh"))
+    }
+
+    pub(crate) fn shell_folder(&self) -> Option<&Path> {
+        self.cwd
+            .as_deref()
+            .filter(|_| self.state == "live" && self.is_shell())
+    }
+
+    pub(crate) fn shell_label(&self) -> String {
+        let label = [
+            self.title.as_deref(),
+            self.name.as_deref(),
+            self.agent.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(|text| text.lines().next())
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or_default();
+        format!("{label} · {}", self.address)
+    }
+
     pub fn session_key(&self) -> Option<SessionKey> {
         if self.state != "live" || self.labels.get("sheepdg")?.as_str() != "1" {
             return None;
@@ -60,6 +86,9 @@ struct TerminalList {
 struct TerminalSummary {
     address: String,
     state: String,
+    agent: Option<String>,
+    cwd: Option<PathBuf>,
+    name: Option<String>,
 }
 
 pub struct HcClient {
@@ -84,7 +113,12 @@ impl HcClient {
             .localized_context(|| text::INVALID_TERMINAL_LIST)?;
         let mut terminals = Vec::new();
         for summary in list.terminals.into_iter().filter(|row| row.state == "live") {
-            if let Some(terminal) = self.live_terminal(&summary.address)? {
+            if let Some(mut terminal) = self.live_terminal(&summary.address)? {
+                terminal.agent = terminal.agent.or(summary.agent);
+                if terminal.is_shell() {
+                    terminal.cwd = terminal.cwd.or(summary.cwd);
+                    terminal.name = terminal.name.or(summary.name);
+                }
                 terminals.push(terminal);
             }
         }

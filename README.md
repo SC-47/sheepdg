@@ -80,10 +80,10 @@ sheepdg shows two panes. The conversation list is on the left. The right pane pr
 | ↑ or `k`, ↓ or `j` | Move up or down in a list or scroll the full-width preview. |
 | `gg` / `G` | Jump to the first or last row, or to the top or bottom of the full-width preview. Any other key cancels a pending `g`. |
 | Ctrl+D / Ctrl+U | Move down or up half a page in a list or scroll half a page in the full-width preview. |
-| Enter | Open the selected conversation or folder menu, expand or collapse **More…**, or open Manage when the list is empty. |
+| Enter | Open the selected conversation, show the folder or shell menu, expand or collapse **More…**, or open Manage when the list is empty. |
 | Space | Open the selected row's menu or expand or collapse **More…**. |
-| `o` | Open the selected conversation directly. |
-| `c` | Open the new-conversation menu for the selected row's folder. |
+| `o` | Open the selected conversation or focus the selected shell terminal. |
+| `c` | Open the new-conversation menu from a folder or conversation row. |
 | `p` | Open the selected conversation's full-width preview. |
 | Ctrl+E or `]`, Ctrl+Y or `[` | Scroll the preview down or up one line. |
 | `/` | Search titles and folder paths. Type or paste a query. Backspace removes its last character. Enter keeps the filter and returns to navigation. Esc clears it. |
@@ -101,26 +101,42 @@ sheepdg shows two panes. The conversation list is on the left. The right pane pr
 | `?` | Open keyboard help. Scroll with ↑/↓ or Ctrl+D/Ctrl+U. Press Esc, `q`, or `?` to close. |
 | `q` | Quit outside help and text entry. |
 
-In Rename and Add Folder, type or paste text. Use ←/→ or Home/End to move the cursor, and Backspace/Delete to edit. Enter saves and Esc cancels. An empty rename restores the original title.
+In Rename and in the folder browser's path prompt, type or paste text. Use ←/→ or Home/End to move the cursor, and Backspace/Delete to edit. Enter saves and Esc cancels. An empty rename restores the original title.
 
 Full-text and regex matching run locally without requiring ripgrep. Description search uses `claude -p` to suggest several phrases, searches Claude Code and Codex history locally, and sends the shortlisted titles and excerpts to Claude for ranking. It shows up to five conversations, with a reason in each preview. Hidden folders, Trash, and incognito are excluded.
 
 ### Numbered menus
 
-Use Enter on a folder or conversation and press the number for the action.
+Open a row's menu and press the number for the action.
 
 | Menu | Choices |
 | --- | --- |
 | Conversation | **1** Open or resume · **2** Rename · **3** Move to Trash · **4** Preview · **5** Manage |
+| Shell | **1** Focus terminal · **2** Close terminal after confirmation |
 | Folder | **1** New conversation · **2** Pin or unpin · **3** Hide · **4** Manage |
 | New conversation | **1** Claude · **2** Codex · **3** Incognito Claude · **4** Incognito Codex · **5** Bash |
-| Manage | **1** Add an existing folder by path · **2** Hidden Folders · **3** Trash |
+| Manage | **1** Browse for a folder to add · **2** Hidden Folders · **3** Trash |
+
+The folder browser starts in the selected row's folder, or in your home directory if that folder is unavailable. It lists subdirectories and hides dot directories by default.
+
+| Keys | Folder browser |
+| --- | --- |
+| `j`/`k` or ↑/↓ | Move the highlight. |
+| `l`, →, or Enter | Open the highlighted folder. |
+| `h`, ←, or Backspace | Go to the parent folder. |
+| `g`/`G`, Ctrl-D/Ctrl-U | Jump to the top/bottom or move down/up by half a page. |
+| `/`, Enter, Esc | Type a case-insensitive filter and press Enter to apply it. Esc clears the filter, or closes the browser when no filter is active. |
+| `.`, `~` | Toggle dot directories or jump home. |
+| Space or `a`, `A` | Add the highlighted folder with Space or `a`. Add the current folder with `A`. |
+| `p` or `:` | Edit a path prefilled with the current folder and a trailing separator. |
 | Trash | Select a row and press Enter. **1** Restore · **2** Permanently delete |
 | Confirmation | **1** Confirm · **0** Cancel |
 
 Pinned folders (◆) appear first, in the order you pinned them. sheepdg pins `~/Projects/chat` by default and remembers folders you add or use. In Hidden Folders, press Enter on a folder to unhide it.
 
-Incognito options require the `claude-incognito` and `codex-incognito` commands on Herdr's path. They always launch in `~/Projects/chat/incognito`. Create that directory before using them. sheepdg hides that folder, its subfolders, and their conversations from the main list and search. The wrappers control what the agents record.
+Live bash, zsh, fish, and sh terminals from Herdr appear with ● under their working folders in both list modes. Select a shell to watch it, then click its pane or press `o` to focus it. Title and folder search matches shell titles, names, and paths. Full-text and description search cover conversations only.
+
+Incognito options require the `claude-incognito` and `codex-incognito` commands on Herdr's path. They always launch in `~/Projects/chat/incognito`. Create that directory before using them. sheepdg hides that folder, its subfolders, and their conversations and shells from the main list and search. The wrappers control what the agents record.
 
 ## Config and data
 
@@ -147,6 +163,8 @@ codex_days = 30
 ## Trash and cleanup
 
 Trash shows deletion dates in your local time zone. Moving a conversation to Trash requires confirmation. For a running conversation, confirmation first closes its matched Herdr terminals. The agent records stay on disk. Restore returns the conversation to the catalog. You can also permanently delete it from Trash after confirming.
+
+Closing a shell from its menu ends the terminal immediately after confirmation. Trash holds conversations only, and cleanup leaves unlabelled shells alone.
 
 Permanent deletion removes the Trash entry and any sheepdg rename after the agent records are deleted.
 

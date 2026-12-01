@@ -159,6 +159,12 @@ fn perform(
                 ),
             }
         }
+        Action::CloseShell(address) => {
+            herdr.kill(&address)?;
+            refresh(app, paths, herdr)?;
+            app.status(text::SHELL_CLOSED.get(language).into());
+            return Ok(());
+        }
         Action::SaveWidth(percent) => {
             return Store::new(paths).update(|state| {
                 state.list_width_percent = Some(percent);
@@ -188,17 +194,19 @@ fn perform(
             return refresh(app, paths, herdr);
         }
         Action::AddFolder(input) => {
-            let input = input.trim();
-            sheepdg::ensure!(!input.is_empty(), text::PATH_REQUIRED.diagnostic());
-            let folder = if input == "~" {
+            sheepdg::ensure!(
+                !input.as_os_str().is_empty(),
+                text::PATH_REQUIRED.diagnostic()
+            );
+            let folder = if input.as_os_str() == "~" {
                 paths.home.clone()
-            } else if let Some(relative) = input
-                .strip_prefix('~')
-                .and_then(|rest| rest.strip_prefix(std::path::is_separator))
-            {
-                paths.home.join(relative)
             } else {
-                input.into()
+                input
+                    .to_str()
+                    .and_then(|path| path.strip_prefix('~'))
+                    .and_then(|rest| rest.strip_prefix(std::path::is_separator))
+                    .map(|relative| paths.home.join(relative))
+                    .unwrap_or(input)
             };
             let folder = sheepdg::canonicalize(&folder)
                 .localized_context(|| text::folder_unavailable(folder.display()))?;
@@ -208,7 +216,9 @@ fn perform(
                 text::INCOGNITO_FOLDER.diagnostic()
             );
             remember_folder(paths, &folder)?;
-            return refresh(app, paths, herdr);
+            refresh(app, paths, herdr)?;
+            app.select_folder(&folder);
+            return Ok(());
         }
         Action::Folder(folder, change) => {
             let message = Store::new(paths).update(|state| {

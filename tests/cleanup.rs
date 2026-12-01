@@ -140,6 +140,15 @@ impl Fixture {
             .to_string(),
         )
         .unwrap();
+        fs::write(
+            home.join("t8"),
+            json!({
+                "address": "t8", "state": "live", "agent": "bash", "cwd": home,
+                "status": {"state":"idle"}, "status_ms": now - 26 * HOUR,
+            })
+            .to_string(),
+        )
+        .unwrap();
         executable(
             &bin.join("hc"),
             r#"#!/bin/sh
@@ -147,7 +156,7 @@ case "$1" in
   ls)
     printf '{"terminals":['
     added=
-    for f in "$HOME"/t[1-7]; do
+    for f in "$HOME"/t[1-8]; do
       [ -f "$f" ] || continue
       printf '%s{"address":"%s","state":"live"}' "$added" "${f##*/}"
       added=,
@@ -269,6 +278,20 @@ fn cleanup_dry_run_and_apply_respect_default_retention() {
     for name in ["new-trash", "live-trash", "ordinary-claude"] {
         assert!(expired.with_file_name(format!("{name}.jsonl")).exists());
     }
+}
+
+#[test]
+fn cleanup_preserves_unlabelled_live_shells() {
+    let fixture = Fixture::new();
+    let shell = fixture.paths.home.join("t8");
+    let before = fs::read(&shell).unwrap();
+    let report = fixture.run(true);
+    assert!(!String::from_utf8(report.stdout).unwrap().contains("t8"));
+    fixture.run(false);
+    assert_eq!(fs::read(shell).unwrap(), before);
+    assert!(!fs::read_to_string(fixture.paths.home.join("hc-kill.log"))
+        .unwrap()
+        .contains("t8"));
 }
 
 #[test]
