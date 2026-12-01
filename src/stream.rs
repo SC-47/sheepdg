@@ -4,7 +4,6 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError},
-    thread,
 };
 
 use crate::{bail, ensure, error::Result};
@@ -72,7 +71,8 @@ impl StreamSource for HcClient {
         let attach = json!({"terminal":address, "cols":size.cols, "rows":size.rows,
             "observe":observe, "resize_notifications":observe});
         let credits = commands.clone();
-        thread::Builder::new()
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
             .spawn(move || {
                 let mut process = match command.spawn().localized_context(|| text::RUN_CONNECT) {
                     Ok(process) => process,
@@ -137,7 +137,7 @@ impl Drop for ConnectChild {
         // This also cancels a stalled handshake or a blocked pipe write.
         if let Some(mut child) = self.0.take() {
             let _ = child.kill();
-            thread::spawn(move || child.wait());
+            crate::worker::reap(child);
         }
     }
 }
@@ -226,7 +226,7 @@ fn pump(
         );
     }
     let failures = events.clone();
-    thread::spawn(move || {
+    crate::worker::spawn(128 * 1024, move || {
         for (kind, bytes) in commands {
             for chunk in bytes.chunks(64 * 1024) {
                 if let Err(e) = write_frame(&mut out, stream, kind, chunk) {

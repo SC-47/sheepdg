@@ -42,7 +42,8 @@ impl Job {
         let process = Arc::new(Mutex::new(Process::default()));
         let (send, updates) = mpsc::channel();
         let running = Arc::clone(&process);
-        thread::spawn(move || {
+        // History parsing and regex compilation need room for nested input.
+        crate::worker::spawn(1024 * 1024, move || {
             let result = find(&paths, &description, &running, &send);
             let _ = send.send(Update::Done(result));
         });
@@ -56,7 +57,7 @@ impl Drop for Job {
         process.canceled = true;
         if let Some(mut child) = process.child.take() {
             let _ = child.kill();
-            thread::spawn(move || child.wait());
+            crate::worker::reap(child);
         }
     }
 }

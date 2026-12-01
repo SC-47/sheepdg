@@ -6,6 +6,7 @@ mod description;
 mod model;
 mod search;
 mod source;
+mod worker;
 
 pub use claude::read_claude;
 pub use codex::read_codex;

@@ -77,8 +77,8 @@ pub(super) fn open(target: &str, cwd: impl FnOnce() -> Option<PathBuf>) -> Resul
             Ok(())
         });
     }
-    if let Ok(mut child) = command.spawn() {
-        std::thread::spawn(move || child.wait());
+    if let Ok(child) = command.spawn() {
+        crate::worker::reap(child);
     }
     Ok(())
 }
