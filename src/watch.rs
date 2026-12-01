@@ -12,6 +12,8 @@ use crate::{HcClient, Paths};
 /// Why the reload loop woke up.
 pub(crate) enum Wake {
     Request(bool),
+    /// Sent only where session files can be watched (Linux).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Files,
     Panes,
 }
