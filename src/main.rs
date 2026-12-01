@@ -120,8 +120,10 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
             if catalog_changed || stream_changed || description_changed {
                 screen.0.draw(|frame| app.draw(frame))?;
             }
+            // Keys wake the loop at once; this only paces terminal output,
+            // which needs no more than about 30 frames a second.
             let wait = if app.streaming() || app.description_working() {
-                Duration::from_millis(16)
+                Duration::from_millis(33)
             } else {
                 Duration::from_millis(100)
             };
