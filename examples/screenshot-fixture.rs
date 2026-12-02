@@ -134,7 +134,7 @@ mod unix {
         let steplore = repositories.join("steplore");
         let bopopin = repositories.join("bopopin");
         for folder in [
-            chat.join("incognito"),
+            chat.clone(),
             ferristep.clone(),
             steplore.clone(),
             bopopin.clone(),

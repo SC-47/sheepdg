@@ -742,8 +742,8 @@ fn live_shells_share_folder_order_and_title_search() {
     let terminals = [
         r#"{"address":"t26","agent":"bash","state":"live","name":"bash","cwd":"/fixture/farm"}"#,
         r#"{"address":"t27","agent":"zsh","state":"live","name":"phone","title":"Build logs","cwd":"/fixture/shells"}"#,
-        r#"{"address":"t28","agent":"fish","state":"live","name":"private","cwd":"/fixture/Projects/chat/incognito"}"#,
-        r#"{"address":"t29","agent":"sh","state":"live","name":"private child","cwd":"/fixture/Projects/chat/incognito/sub"}"#,
+        r#"{"address":"t28","agent":"fish","state":"live","name":"private","cwd":"/fixture/sheepdg/incognito"}"#,
+        r#"{"address":"t29","agent":"sh","state":"live","name":"private child","cwd":"/fixture/sheepdg/incognito/sub"}"#,
         r#"{"address":"t30","agent":"bash","state":"finished","name":"finished","cwd":"/fixture/farm"}"#,
         r#"{"address":"t31","agent":"claude-code","state":"live","name":"external agent","cwd":"/fixture/farm"}"#,
         r#"{"address":"t32","agent":"bash","state":"live","name":"hidden","cwd":"/fixture/hidden"}"#,

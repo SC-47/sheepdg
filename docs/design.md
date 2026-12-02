@@ -17,7 +17,7 @@ sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code 和 Codex 對話�
 - Claude Code：`$CLAUDE_CONFIG_DIR`（預設 `~/.claude`）。對話在 `projects/<路徑非英數字元換成 ->/<uuid>.jsonl`，輸入歷史在 `history.jsonl`（有 `project`、`sessionId`）。resume：在該資料夾執行 `claude --resume <uuid>`。
 - Codex：`$CODEX_HOME`（預設 `~/.codex`）。threads 在最新的 `state_*.sqlite`（有 `cwd` 等欄位），另有 `sessions/`、`archived_sessions/`、`session_index.jsonl`、`history.jsonl`。resume：`codex resume <id>`。刪除：`codex delete --force <id>`。
 - 測試使用合成的對話紀錄。
-- 無痕資料夾 `~/Projects/chat/incognito`、其子資料夾及其中的對話不會出現在清單或搜尋結果。
+- 無痕資料夾（sheepdg 狀態資料夾內的 `incognito`）、其子資料夾及其中的對話不會出現在清單或搜尋結果。
 
 ## 清單
 
@@ -32,10 +32,10 @@ sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code 和 Codex 對話�
 
 ## 資料夾
 
-- 釘選 + 自動記住最近用過的。預設釘選 `~/Projects/chat`。釘選的資料夾依釘選順序排在清單最前面，開啟清單時選取第一列。
+- 釘選 + 自動記住最近用過的。預設不釘選任何資料夾。釘選的資料夾依釘選順序排在清單最前面，開啟清單時選取第一列。
 - 資料夾可以從清單隱藏（取消隱藏要有辦法做）。
 - 在資料夾開新對話可選：Claude、Codex、無痕 Claude（`claude-incognito`）、無痕 Codex（`codex-incognito`）、bash。
-  無痕兩個不管選哪個資料夾，腳本都固定在 `~/Projects/chat/incognito` 跑。
+  無痕兩個不管選哪個資料夾，腳本都固定在 sheepdg 狀態資料夾內的 `incognito` 跑，資料夾不存在時自動建立。
 
 ## 操作
 

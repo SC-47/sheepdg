@@ -58,7 +58,6 @@ impl Fixture {
         let paths = common::cli_paths(&home);
         for folder in [
             work.clone(),
-            home.join("Projects/chat/incognito"),
             home.join("claude/projects/work"),
             home.join("codex/sessions"),
             paths.config_file.parent().unwrap().to_path_buf(),
@@ -412,9 +411,10 @@ fn run_args(
 #[test]
 fn desktop_open_resume_and_new() {
     let fixture = Fixture::new();
+    assert!(!fixture.paths.incognito_folder().exists());
     let mut tui = fixture.start();
     let expected = [
-        ("jj\r", "live-chat", None),
+        ("j\r", "live-chat", None),
         (
             "jo",
             "claude-draft",
@@ -457,7 +457,7 @@ fn desktop_open_resume_and_new() {
             "\r13",
             "claude-incognito",
             Some(run_args(
-                &fixture.home.join("Projects/chat/incognito"),
+                &fixture.paths.incognito_folder(),
                 "claude-incognito",
                 "claude-incognito",
                 None,
@@ -468,7 +468,7 @@ fn desktop_open_resume_and_new() {
             "\r14",
             "codex-incognito",
             Some(run_args(
-                &fixture.home.join("Projects/chat/incognito"),
+                &fixture.paths.incognito_folder(),
                 "codex-incognito",
                 "codex-incognito",
                 None,
@@ -535,6 +535,7 @@ fn desktop_open_resume_and_new() {
     }
     assert_eq!(actual, expected_calls);
     assert!(fixture.paths.data_dir.join("state.json").is_file());
+    assert!(fixture.paths.incognito_folder().is_dir());
 }
 
 #[test]
@@ -693,14 +694,14 @@ fn refresh_links_newest_unclaimed_codex_thread_in_the_launch_folder() {
 fn rename_persists_and_empty_input_restores_the_agent_title() {
     let fixture = Fixture::new();
     let mut tui = fixture.start();
-    tui.send("jj 2");
+    tui.send("j 2");
     tui.expect_screen("Rename");
     tui.send(&format!("{}新標題\r", "\x7f".repeat("Live Chat".len())));
     tui.expect_screen("● [Claude] 新標題");
     tui.quit();
 
     let mut tui = fixture.start_with_title("新標題");
-    tui.send("jj 2\x7f\x7f\x7f\r");
+    tui.send("j 2\x7f\x7f\x7f\r");
     tui.expect_screen("● [Claude] Live Chat");
     tui.quit();
 }
@@ -772,7 +773,7 @@ fn trash_running_conversation_then_restore_and_permanently_delete() {
     .unwrap();
 
     let mut tui = fixture.start();
-    tui.send("jj 30");
+    tui.send("j 30");
     tui.expect_screen("● [Claude] Live Chat");
     assert!(!fixture.calls().iter().any(|call| call[0] == "kill"));
     tui.send(" 31");
@@ -820,7 +821,7 @@ fn trash_permanent_codex_delete_invokes_the_fake_cli() {
 fn observe_focus_input_resize_and_switch_in_place() {
     let fixture = Fixture::new();
     let mut tui = fixture.start();
-    tui.send("jj");
+    tui.send("j");
     tui.expect_screen("VIEW t1 56x18");
     tui.send(">");
     tui.expect_screen("VIEW t1 56x18"); // the observer keeps its remote grid
@@ -857,7 +858,7 @@ fn observe_focus_input_resize_and_switch_in_place() {
             .unwrap();
     assert_eq!(state["list_width_percent"], 60);
     let mut tui = fixture.start();
-    tui.send("jj");
+    tui.send("j");
     tui.expect_screen("VIEW t1 38x18");
     tui.quit();
 }
@@ -882,7 +883,7 @@ fn link_opens_in_the_current_directory_after_an_attach_repaint() {
     fs::set_permissions(&opener, fs::Permissions::from_mode(0o700)).unwrap();
 
     let mut tui = fixture.start();
-    tui.send("jj");
+    tui.send("j");
     tui.expect_screen("OPEN LINK");
     tui.send("\x1b[<0;55;6M\x1b[<0;55;6m");
     tui.expect_screen("LINK READY");
@@ -931,7 +932,7 @@ fn shell_focus_and_close_use_the_live_terminal() {
     .unwrap();
     tui.send("r");
     tui.expect_screen("Scratch · t26");
-    tui.send("jj");
+    tui.send("j");
     tui.expect_screen("VIEW t26");
     tui.send("cpo");
     tui.expect_screen("EDIT t26");
@@ -1008,7 +1009,7 @@ fn description_search_expands_phrases_ranks_history_and_opens_a_result() {
     )
     .unwrap();
     fs::set_permissions(claude.join("claude"), fs::Permissions::from_mode(0o700)).unwrap();
-    let private = fixture.home.join("Projects/chat/incognito");
+    let private = fixture.paths.incognito_folder();
     fs::write(
         fixture.home.join("claude/projects/work/private.jsonl"),
         format!(
