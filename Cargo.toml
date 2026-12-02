@@ -1,6 +1,6 @@
 [package]
 name = "sheepdg"
-version = "0.4.3"
+version = "0.4.4"
 edition = "2021"
 description = "A terminal interface for managing Claude Code and Codex conversations in Herdr"
 repository = "https://github.com/SC-47/sheepdg"
