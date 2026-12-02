@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     process::Command,
@@ -60,6 +60,9 @@ impl HcTerminal {
     }
 
     pub(crate) fn shell_label(&self) -> String {
+        if let Some(agent) = self.live_incognito_agent() {
+            return format!("{agent} · {}", self.address);
+        }
         let label = [
             self.title.as_deref(),
             self.name.as_deref(),
@@ -78,8 +81,8 @@ impl HcTerminal {
             return None;
         }
         let agent = match self.labels.get("agent")?.as_str() {
-            "claude" => Agent::Claude,
-            "codex" => Agent::Codex,
+            "claude" | "claude-incognito" => Agent::Claude,
+            "codex" | "codex-incognito" => Agent::Codex,
             _ => return None,
         };
         let id = self.labels.get("session_id")?;
@@ -87,6 +90,38 @@ impl HcTerminal {
             agent,
             id: id.clone(),
         })
+    }
+
+    pub(crate) fn live_incognito_agent(&self) -> Option<&str> {
+        if self.state != "live" || self.labels.get("sheepdg")?.as_str() != "1" {
+            return None;
+        }
+        let agent = self.labels.get("agent")?.as_str();
+        matches!(agent, "claude-incognito" | "codex-incognito").then_some(agent)
+    }
+
+    pub(crate) fn pending_launch(&self) -> Option<(Agent, i64)> {
+        if self.state != "live"
+            || self.labels.get("sheepdg")?.as_str() != "1"
+            || self.session_key().is_some()
+        {
+            return None;
+        }
+        let agent = discoverable_agent(self.labels.get("agent")?)?;
+        let launched = self
+            .labels
+            .get("launch_ms")
+            .and_then(|time| time.parse().ok())
+            .or(self.created_ms)?;
+        Some((agent, launched))
+    }
+}
+
+fn discoverable_agent(label: &str) -> Option<Agent> {
+    match label {
+        "codex" | "codex-incognito" => Some(Agent::Codex),
+        "claude-incognito" => Some(Agent::Claude),
+        _ => None,
     }
 }
 
@@ -145,8 +180,9 @@ impl HcClient {
         Ok(live)
     }
 
-    /// Fetches each pane's details. A pane whose summary is unchanged since the
-    /// details in `known` were fetched reuses them instead of running `hc get`.
+    /// Reuses details from `known` when a pane's summary is unchanged. Pending
+    /// launches still need `hc get` because the foreground directory can
+    /// change without changing the summary.
     pub(crate) fn terminal_details(
         &self,
         summaries: &[TerminalSummary],
@@ -155,7 +191,10 @@ impl HcClient {
         let previous = std::mem::take(known);
         let mut terminals = Vec::new();
         for summary in summaries {
-            if let Some((_, terminal)) = previous.iter().find(|(old, _)| old == summary) {
+            if let Some((_, terminal)) = previous
+                .iter()
+                .find(|(old, terminal)| old == summary && terminal.pending_launch().is_none())
+            {
                 known.push((summary.clone(), terminal.clone()));
                 terminals.push(terminal.clone());
                 continue;
@@ -271,8 +310,9 @@ impl Herdr for HcClient {
         let base = terminal_name(terminal.name, terminal.agent);
         let agent = format!("agent={}", terminal.agent);
         let session_label = terminal.session.map(|key| format!("session_id={}", key.id));
-        let launch_label = (terminal.agent == "codex" && terminal.session.is_none())
-            .then(|| format!("launch_ms={}", now_ms()));
+        let launch_label = (discoverable_agent(terminal.agent).is_some()
+            && terminal.session.is_none())
+        .then(|| format!("launch_ms={}", now_ms()));
         for attempt in 1..=100 {
             let name = if attempt == 1 {
                 base.clone()
@@ -340,8 +380,10 @@ impl Herdr for HcClient {
     }
 
     fn label_session(&self, address: &str, id: &str) -> Result<()> {
-        self.request(&["label", "--json", address, &format!("session_id={id}")])?;
-        Ok(())
+        match self.request(&["label", "--json", address, &format!("session_id={id}")]) {
+            Err(error) if is_error(&error, "not_found") => Ok(()),
+            result => result.map(|_| ()),
+        }
     }
 
     fn kill(&self, address: &str) -> Result<()> {
@@ -352,10 +394,65 @@ impl Herdr for HcClient {
     }
 }
 
+pub(crate) fn link_live_threads(
+    hc: &impl Herdr,
+    terminals: &mut [HcTerminal],
+    links: Vec<(usize, String)>,
+) -> Result<()> {
+    for (index, id) in links {
+        let terminal = &mut terminals[index];
+        hc.label_session(&terminal.address, &id)?;
+        terminal.labels.insert("session_id".into(), id);
+    }
+    Ok(())
+}
+
+pub(crate) fn match_pending_threads<'a>(
+    terminals: &[HcTerminal],
+    agent: Agent,
+    threads: impl Iterator<Item = (&'a str, &'a Path, i64)> + Clone,
+) -> Vec<(usize, String)> {
+    let mut claimed: BTreeSet<_> = terminals
+        .iter()
+        .filter(|terminal| terminal.state == "live")
+        .filter_map(|terminal| terminal.labels.get("session_id").map(String::as_str))
+        .collect();
+    let mut pending: Vec<_> = terminals
+        .iter()
+        .enumerate()
+        .filter_map(|(index, terminal)| {
+            let (pending_agent, launched) = terminal.pending_launch()?;
+            if pending_agent != agent {
+                return None;
+            }
+            Some((launched, &terminal.address, index, terminal.current_dir()?))
+        })
+        .collect();
+    // Assign the newest launch first so it cannot lose its thread to an older launch.
+    pending.sort_unstable_by(|a, b| b.cmp(a));
+    let mut links = Vec::new();
+    for (launched, _, index, cwd) in pending {
+        let candidate = threads
+            .clone()
+            .filter(|(id, folder, created)| {
+                *folder == cwd && *created >= launched && !claimed.contains(id)
+            })
+            .map(|(id, _, created)| (created, id))
+            .max();
+        if let Some((_, id)) = candidate {
+            links.push((index, id.to_owned()));
+            claimed.insert(id);
+        }
+    }
+    links
+}
+
 pub(crate) fn find_live(terminals: Vec<HcTerminal>, key: &SessionKey) -> Option<HcTerminal> {
     terminals
         .into_iter()
-        .filter(|terminal| terminal.session_key().as_ref() == Some(key))
+        .filter(|terminal| {
+            terminal.state == "live" && terminal.labels.get("session_id") == Some(&key.id)
+        })
         .max_by(|a, b| (a.created_ms, &a.address).cmp(&(b.created_ms, &b.address)))
 }
 

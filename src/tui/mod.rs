@@ -339,14 +339,17 @@ impl App {
                     || (!self.full_text
                         && self.matcher.as_ref().is_some_and(|matcher| {
                             matcher.is_match(&folder.to_string_lossy())
-                                || [
-                                    terminal.title.as_deref(),
-                                    terminal.name.as_deref(),
-                                    terminal.agent.as_deref(),
-                                ]
-                                .into_iter()
-                                .flatten()
-                                .any(|label| matcher.is_match(label))
+                                || match terminal.live_incognito_agent() {
+                                    Some(agent) => matcher.is_match(agent),
+                                    None => [
+                                        terminal.title.as_deref(),
+                                        terminal.name.as_deref(),
+                                        terminal.agent.as_deref(),
+                                    ]
+                                    .into_iter()
+                                    .flatten()
+                                    .any(|label| matcher.is_match(label)),
+                                }
                         }))
             },
         );
@@ -735,7 +738,9 @@ impl App {
                 Some(Row::Conversation { entry }) => {
                     return self.request_launch(LaunchTarget::Open(entry.conversation.key()));
                 }
-                Some(Row::Shell { terminal, .. }) if shortcut == Shortcut::Open => {
+                Some(Row::Shell { terminal, .. })
+                    if shortcut == Shortcut::Open || terminal.live_incognito_agent().is_some() =>
+                {
                     self.focus_terminal(shell_target(terminal));
                 }
                 _ if shortcut == Shortcut::Enter => self.activate(),

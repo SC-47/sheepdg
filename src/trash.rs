@@ -11,8 +11,8 @@ use tempfile::NamedTempFile;
 
 use crate::i18n::{text, LocalizedContext};
 use crate::{
-    codex::link_live_threads, now_ms, source::entries, Agent, HcTerminal, Herdr, Paths, SessionKey,
-    Store,
+    codex::pending_thread_links, hc::link_live_threads, now_ms, source::entries, Agent, HcTerminal,
+    Herdr, Paths, SessionKey, Store,
 };
 
 pub trait CodexDelete {
@@ -73,7 +73,8 @@ pub fn purge_trash(
 fn close_live(paths: &Paths, hc: &impl Herdr, key: &SessionKey, close: bool) -> Result<()> {
     let mut terminals = hc.live_terminals()?;
     if key.agent == Agent::Codex {
-        link_live_threads(&paths.codex_home, hc, &mut terminals)?;
+        let links = pending_thread_links(&paths.codex_home, &terminals)?;
+        link_live_threads(hc, &mut terminals, links)?;
     }
     let matching: Vec<_> = terminals
         .iter()

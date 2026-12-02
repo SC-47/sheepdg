@@ -175,10 +175,60 @@ mod tests {
             "t-live"
         );
 
+        let external = serde_json::from_str::<HcTerminal>(
+            r#"{"address":"t-external","state":"live","labels":{"session_id":"old"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            open(
+                &FakeHerdr {
+                    live: vec![external]
+                },
+                &entry
+            )
+            .unwrap()
+            .address,
+            "t-external"
+        );
+
         entry.terminal = Some(&live);
         assert_eq!(
             open(&FakeHerdr { live: vec![] }, &entry).unwrap().address,
             "t-new"
         );
+    }
+
+    #[test]
+    fn opening_claude_focuses_a_live_terminal_with_the_session_id() {
+        let session = Conversation {
+            agent: Agent::Claude,
+            id: "old".into(),
+            folder: "/fixture/work".into(),
+            native_title: None,
+            agent_title: None,
+            first_message: None,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+            interactive: true,
+            preview: Vec::new(),
+        };
+        let entry = ListedConversation {
+            conversation: &session,
+            title: None,
+            terminal: None,
+        };
+        for labels in [
+            serde_json::json!({"sheepdg":"1", "agent":"claude-incognito", "session_id":"old"}),
+            serde_json::json!({"session_id":"old"}),
+        ] {
+            let terminal = serde_json::from_value(serde_json::json!({
+                "address":"t-live", "state":"live", "labels":labels
+            }))
+            .unwrap();
+            let herdr = FakeHerdr {
+                live: vec![terminal],
+            };
+            assert_eq!(open(&herdr, &entry).unwrap().address, "t-live");
+        }
     }
 }

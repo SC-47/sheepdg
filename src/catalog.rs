@@ -8,8 +8,10 @@ use std::{
 use crate::error::Result;
 
 use crate::{
-    claude::read_claude_with_text, codex::read_codex_with_text, Config, Conversation, HcTerminal,
-    Herdr, Paths, SessionKey, State, Store,
+    claude::read_claude_with_text,
+    codex::read_codex_with_text,
+    hc::{link_live_threads, match_pending_threads},
+    Agent, Config, Conversation, HcTerminal, Herdr, Paths, SessionKey, State, Store,
 };
 
 const FOLDER_LIMIT: usize = 5;
@@ -116,8 +118,48 @@ impl Catalog {
         hc: &impl Herdr,
         mut terminals: Vec<HcTerminal>,
     ) -> Result<Self> {
-        crate::codex::link_live_threads(&paths.codex_home, hc, &mut terminals)?;
+        let links: Vec<_> = [Agent::Claude, Agent::Codex]
+            .into_iter()
+            .flat_map(|agent| {
+                match_pending_threads(
+                    &terminals,
+                    agent,
+                    self.conversations
+                        .iter()
+                        .filter(move |row| row.agent == agent)
+                        .map(|row| (row.id.as_str(), row.folder.as_path(), row.created_at_ms)),
+                )
+            })
+            .collect();
+        let newly_linked_private = links.iter().filter_map(|(index, id)| {
+            let terminal = &terminals[*index];
+            terminal.live_incognito_agent()?;
+            let (agent, _) = terminal.pending_launch()?;
+            Some(SessionKey {
+                agent,
+                id: id.clone(),
+            })
+        });
+        let private: Vec<_> = terminals
+            .iter()
+            .filter(|terminal| terminal.live_incognito_agent().is_some())
+            .filter_map(HcTerminal::session_key)
+            .chain(newly_linked_private)
+            .filter(|key| !self.state.incognito(key))
+            .collect();
+        if !private.is_empty() {
+            Store::new(paths).update(|state| {
+                for key in &private {
+                    state.remember_incognito(key);
+                }
+                Ok(())
+            })?;
+        }
+        link_live_threads(hc, &mut terminals, links)?;
         self.set_terminals(terminals);
+        if let Some(index) = &mut self.search_text {
+            index.hide_incognito(&self.state);
+        }
         Ok(self)
     }
 
@@ -237,10 +279,12 @@ impl Catalog {
         self.shells.clear();
         for terminal in terminals {
             let key = terminal.session_key();
-            if terminal
-                .shell_folder()
-                .is_some_and(|folder| self.visible_folder(folder))
-            {
+            if let Some(key) = &key {
+                if terminal.live_incognito_agent().is_some() {
+                    self.state.remember_incognito(key);
+                }
+            }
+            if self.terminal_row_folder(&terminal).is_some() {
                 if key.is_none() {
                     self.shells.push(terminal);
                     continue;
@@ -258,13 +302,25 @@ impl Catalog {
         }
     }
 
+    fn terminal_row_folder<'a>(&'a self, terminal: &'a HcTerminal) -> Option<&'a Path> {
+        if terminal.live_incognito_agent().is_some() {
+            return Some(&self.incognito);
+        }
+        terminal
+            .shell_folder()
+            .filter(|folder| self.visible_folder(folder))
+    }
+
     fn visible_folder(&self, folder: &Path) -> bool {
         !folder.starts_with(&self.incognito) && !self.state.hidden_folders.contains(folder)
     }
 
     fn listed<'a>(&'a self, conversation: &'a Conversation) -> Option<ListedConversation<'a>> {
         let key = conversation.key();
-        if !self.visible_folder(&conversation.folder) || self.state.deleted_at(&key).is_some() {
+        if !self.visible_folder(&conversation.folder)
+            || self.state.deleted_at(&key).is_some()
+            || self.state.incognito(&key)
+        {
             return None;
         }
         Some(ListedConversation {
@@ -301,6 +357,7 @@ impl Catalog {
         let mut rows: Vec<_> = self
             .state
             .trashed_sessions()
+            .filter(|(key, _)| !self.state.incognito(key))
             .map(|(key, deleted_at)| {
                 let conversation = self
                     .conversations
@@ -384,8 +441,8 @@ impl Catalog {
             }
         }
         for terminal in &self.shells {
-            if let Some(folder) = terminal
-                .shell_folder()
+            if let Some(folder) = self
+                .terminal_row_folder(terminal)
                 .filter(|folder| include_shell(folder, terminal))
             {
                 groups
@@ -447,6 +504,76 @@ impl HistoryCache {
 mod tests {
     use super::*;
     use crate::search::matcher;
+
+    #[test]
+    fn wrapper_cwd_links_private_codex_threads_without_hiding_the_folder() {
+        use std::{cell::RefCell, fs};
+
+        struct FakeHerdr {
+            terminals: Vec<HcTerminal>,
+            labels: RefCell<Vec<(String, String)>>,
+        }
+
+        impl Herdr for FakeHerdr {
+            fn live_terminals(&self) -> Result<Vec<HcTerminal>> {
+                Ok(self.terminals.clone())
+            }
+
+            fn start(&self, _: crate::StartTerminal<'_>) -> Result<crate::OpenedTerminal> {
+                panic!("unexpected launch")
+            }
+
+            fn label_session(&self, address: &str, id: &str) -> Result<()> {
+                self.labels.borrow_mut().push((address.into(), id.into()));
+                Ok(())
+            }
+        }
+
+        let root = tempfile::tempdir_in(".").unwrap();
+        let home = root.path().canonicalize().unwrap();
+        let paths = Paths::new(home.clone(), &home, &home);
+        let rollouts = paths.codex_home.join("sessions");
+        fs::create_dir_all(&rollouts).unwrap();
+        let work = home.join("wrapper-work");
+        for (id, started, prompt) in [
+            ("public", "2026-01-01T00:00:00Z", "public needle"),
+            ("private", "2026-01-01T00:00:02Z", "private needle"),
+        ] {
+            let meta = serde_json::json!({"type":"session_meta","payload":{
+                "id":id,"cwd":work,"source":"cli","timestamp":started
+            }});
+            let message = serde_json::json!({"type":"event_msg","payload":{
+                "type":"user_message","message":prompt
+            }});
+            fs::write(
+                rollouts.join(format!("{id}.jsonl")),
+                format!("{meta}\n{message}\n"),
+            )
+            .unwrap();
+        }
+        let hc = FakeHerdr {
+            terminals: vec![serde_json::from_value(serde_json::json!({
+                "address":"t1","state":"live","created_ms":1_767_225_601_000_i64,
+                "cwd":paths.incognito_folder(), "foreground":{"cwd":work},
+                "labels":{"sheepdg":"1","agent":"codex-incognito"}
+            }))
+            .unwrap()],
+            labels: RefCell::default(),
+        };
+        let live = Catalog::load_with_text(&paths, &hc, true).unwrap();
+        assert_eq!(*hc.labels.borrow(), [("t1".into(), "private".into())]);
+        // History-only searches must respect privacy after the terminal has gone.
+        let closed = Catalog::load_history(&paths, true).unwrap();
+        for catalog in [live, closed] {
+            let ids: Vec<_> = catalog
+                .history()
+                .map(|row| row.conversation.id.as_str())
+                .collect();
+            assert_eq!(ids, ["public"]);
+            let hits = catalog.search(&matcher("needle", false).unwrap()).unwrap();
+            assert_eq!(hits.into_values().collect::<Vec<_>>(), ["public needle"]);
+        }
+    }
 
     #[test]
     fn reload_shares_unchanged_rows_and_refreshes_older_indexed_messages() {

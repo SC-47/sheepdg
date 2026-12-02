@@ -163,7 +163,9 @@ case "$1" in
       /bin/cat "$HOME/launched-shell.json"
     elif [ "$3" = t99 ]; then
       read launch < "$HOME/pending"
-      printf '{"address":"t99","state":"live","cwd":"%s/work with spaces","labels":{"sheepdg":"1","agent":"codex","launch_ms":"%s"}}\n' "$HOME" "$launch"
+      session=
+      if [ -f "$HOME/pending-label" ]; then read session < "$HOME/pending-label"; fi
+      printf '{"address":"t99","state":"live","cwd":"%s/work with spaces","labels":{"sheepdg":"1","agent":"codex","launch_ms":"%s","session_id":"%s"}}\n' "$HOME" "$launch" "$session"
     elif [ -f "$HOME/link-terminal.json" ]; then
       /bin/cat "$HOME/link-terminal.json"
     else
@@ -178,7 +180,9 @@ case "$1" in
       echo '{"address":"t99","state":"live","labels":{"sheepdg":"1","agent":"bash"}}' > "$HOME/launched-shell.json"
     fi
     echo '{"address":"t99","state":"live"}' ;;
-  label) echo '{}' ;;
+  label)
+    if [ "$3" = t99 ]; then printf '%s\n' "${4#session_id=}" > "$HOME/pending-label"; fi
+    echo '{}' ;;
   kill)
     if [ "$3" = t26 ]; then
       /bin/rm -- "$HOME/shell.json"
@@ -529,7 +533,14 @@ fn desktop_open_resume_and_new() {
                 .unwrap();
             call.drain(label - 1..=label);
         }
-        if let Some(label) = call.iter().position(|arg| arg.starts_with("launch_ms=")) {
+        if matches!(
+            call.last().map(String::as_str),
+            Some("codex" | "codex-incognito" | "claude-incognito")
+        ) {
+            let label = call
+                .iter()
+                .position(|arg| arg.starts_with("launch_ms="))
+                .unwrap();
             call.drain(label - 1..=label);
         }
     }
@@ -683,11 +694,15 @@ fn refresh_links_newest_unclaimed_codex_thread_in_the_launch_folder() {
     }
     tui.send("r");
     tui.expect_screen("● [Codex] newest");
+    tui.send("j\r");
+    tui.expect_screen("EDIT t99");
+    tui.back_to_list();
     tui.quit();
-    assert!(fixture
-        .calls()
+    let calls = fixture.calls();
+    assert!(calls
         .iter()
         .any(|call| call == &["label", "--json", "t99", "session_id=newest"]));
+    assert_eq!(calls.iter().filter(|call| call[0] == "run").count(), 1);
 }
 
 #[test]

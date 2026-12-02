@@ -5,7 +5,8 @@ use ratatui::{backend::TestBackend, layout::Rect, widgets::Block, Terminal};
 use sheepdg::{
     stream::{Grid, StreamSource, TerminalStream, Update},
     tui::{Action, App, LaunchTarget, Program, Row},
-    Agent, Catalog, Config, Conversation, HcTerminal, Language, Message, Paths, Role, State,
+    Agent, Catalog, Config, Conversation, HcTerminal, Herdr, Language, Message, OpenedTerminal,
+    Paths, Role, StartTerminal, State,
 };
 
 fn app(sessions: usize, running: bool, second_folder: bool) -> App {
@@ -811,6 +812,136 @@ fn live_shells_share_folder_order_and_title_search() {
     insta::assert_snapshot!("traditional_chinese_shell_menu", menu);
     press(&mut app, [KeyCode::Char('2')]);
     assert!(screen(&mut app, 110, 15).contains("確認關閉終端機"));
+}
+
+#[test]
+fn live_incognito_terminals_are_focusable_without_listing_their_conversations() {
+    struct FakeHerdr(Vec<HcTerminal>);
+
+    impl Herdr for FakeHerdr {
+        fn live_terminals(&self) -> sheepdg::error::Result<Vec<HcTerminal>> {
+            Ok(self.0.clone())
+        }
+
+        fn start(&self, _: StartTerminal<'_>) -> sheepdg::error::Result<OpenedTerminal> {
+            panic!("unexpected launch")
+        }
+
+        fn label_session(&self, address: &str, id: &str) -> sheepdg::error::Result<()> {
+            assert_eq!((address, id), ("t2", "private-claude"));
+            Ok(())
+        }
+    }
+
+    let fixture = tempfile::tempdir_in(".").unwrap();
+    let home = fixture.path().canonicalize().unwrap();
+    let paths = Paths::new(home.clone(), &home, &home);
+    let incognito = paths.incognito_folder();
+    let work = home.join("work");
+    let claude_work = home.join("wrapper-work");
+    let codex = paths.codex_home.join("sessions");
+    let claude = paths.claude_home.join("projects/incognito");
+    fs::create_dir_all(&codex).unwrap();
+    fs::create_dir_all(&claude).unwrap();
+    let meta = serde_json::json!({"type":"session_meta","payload":{
+        "id":"private-codex","cwd":work,"source":"cli","timestamp":"2026-01-01T00:00:00Z"
+    }});
+    fs::write(
+        codex.join("private.jsonl"),
+        format!(
+            "{meta}\n{}\n",
+            serde_json::json!({"type":"event_msg","payload":{
+                "type":"user_message","message":"secret needle"
+            }})
+        ),
+    )
+    .unwrap();
+    fs::write(
+        claude.join("private-claude.jsonl"),
+        format!(
+            "{}\n",
+            serde_json::json!({"type":"user","sessionId":"private-claude",
+                "cwd":claude_work,"entrypoint":"cli","timestamp":"2026-01-01T00:00:00Z",
+                "message":{"content":"secret needle"}
+            })
+        ),
+    )
+    .unwrap();
+    let terminals: Vec<HcTerminal> = [
+        serde_json::json!({"address":"t1","state":"live","name":"codex-incognito",
+        "title":"secret needle","cwd":incognito,"foreground":{"cwd":work},"labels":{
+            "sheepdg":"1","agent":"codex-incognito","session_id":"private-codex",
+            "launch_ms":"1767225600000"
+        }}),
+        serde_json::json!({"address":"t2","state":"live","name":"claude-incognito",
+            "cwd":incognito,"foreground":{"cwd":claude_work},
+            "labels":{"sheepdg":"1","agent":"claude-incognito","launch_ms":"1767225600000"}}),
+    ]
+    .map(|json| serde_json::from_value(json).unwrap())
+    .into();
+    let live = Catalog::load_with_text(&paths, &FakeHerdr(terminals.clone()), true).unwrap();
+    let mut app = App::new(live, home);
+    assert!(app
+        .rows()
+        .iter()
+        .all(|row| !matches!(row, Row::Conversation { .. })));
+    assert!(!screen(&mut app, 100, 14).contains("secret needle"));
+    press(&mut app, [KeyCode::Char('/')]);
+    app.paste("secret needle");
+    press(&mut app, [KeyCode::Enter]);
+    assert!(app.rows().is_empty());
+    press(&mut app, [KeyCode::Esc]);
+
+    for (address, name, id) in [
+        ("t1", "codex-incognito", "private-codex"),
+        ("t2", "claude-incognito", "private-claude"),
+    ] {
+        let index = app
+            .rows()
+            .iter()
+            .position(|row| {
+                matches!(row, Row::Shell { folder, terminal }
+                    if *folder == incognito
+                        && terminal.address == address
+                        && terminal.session_key().is_some_and(|key| key.id == id))
+            })
+            .unwrap_or_else(|| panic!("missing live row for {name}"));
+        let list = screen(&mut app, 100, 14);
+        assert!(list
+            .lines()
+            .any(|line| line.contains('●') && line.contains(name)));
+        press(&mut app, [KeyCode::Char('g'), KeyCode::Char('g')]);
+        press(&mut app, std::iter::repeat_n(KeyCode::Down, index));
+        press(&mut app, [KeyCode::Enter]);
+        app.sync_stream(
+            &PaintFixture {
+                address,
+                edit_paint: &[Some("\x18\x1b[!p\x1b[?9001l")],
+                ..Default::default()
+            },
+            Rect::new(0, 0, 100, 14),
+        );
+        let focused = screen(&mut app, 100, 14);
+        assert!(focused.contains(&format!("Input · {name}")), "{focused}");
+        press(&mut app, [KeyCode::F(12)]);
+    }
+
+    let assert_no_text_matches = |app: &mut App| {
+        press(app, [KeyCode::Char('f'), KeyCode::Char('/')]);
+        app.paste("secret needle");
+        press(app, [KeyCode::Enter]);
+        assert!(app.rows().is_empty());
+        press(app, [KeyCode::Esc, KeyCode::Char('f')]);
+    };
+    assert_no_text_matches(&mut app);
+
+    let mut finished = FakeHerdr(terminals);
+    for terminal in &mut finished.0 {
+        terminal.state = "finished".into();
+    }
+    app.replace_catalog(Catalog::load_with_text(&paths, &finished, true).unwrap());
+    assert!(app.rows().is_empty());
+    assert_no_text_matches(&mut app);
 }
 
 #[test]

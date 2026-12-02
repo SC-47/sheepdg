@@ -21,9 +21,29 @@ pub struct State {
     pub list_width_percent: Option<u16>,
     pub recent_folders: Vec<PathBuf>,
     trash: BTreeMap<Agent, BTreeMap<String, i64>>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    incognito_codex: BTreeSet<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    incognito_claude: BTreeSet<String>,
 }
 
 impl State {
+    pub(crate) fn incognito(&self, key: &SessionKey) -> bool {
+        let ids = match key.agent {
+            Agent::Claude => &self.incognito_claude,
+            Agent::Codex => &self.incognito_codex,
+        };
+        ids.contains(&key.id)
+    }
+
+    pub(crate) fn remember_incognito(&mut self, key: &SessionKey) {
+        let ids = match key.agent {
+            Agent::Claude => &mut self.incognito_claude,
+            Agent::Codex => &mut self.incognito_codex,
+        };
+        ids.insert(key.id.clone());
+    }
+
     pub fn rename_for(&self, key: &SessionKey) -> Option<&str> {
         self.renames
             .get(&key.agent)?

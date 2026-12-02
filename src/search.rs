@@ -74,6 +74,7 @@ impl<'a> IndexBuilder<'a> {
         if folder.is_none_or(|path| {
             path.starts_with(&self.incognito) || self.state.hidden_folders.contains(path)
         }) || self.state.deleted_at(&key).is_some()
+            || self.state.incognito(&key)
         {
             // A newer copy of a session may move out of the visible catalog.
             self.documents.remove(&key);
@@ -97,6 +98,10 @@ impl<'a> IndexBuilder<'a> {
 }
 
 impl Index {
+    pub(crate) fn hide_incognito(&mut self, state: &State) {
+        self.documents.retain(|(key, _)| !state.incognito(key));
+    }
+
     pub(crate) fn find(&self, matcher: &Matcher) -> io::Result<BTreeMap<SessionKey, String>> {
         let mut file = self.file.lock().unwrap();
         let mut reader = BufReader::new(&mut *file);

@@ -95,7 +95,7 @@ fn find(
     );
     let phrases: Vec<String> = claude(scratch.path(), &prompt, process)?;
     updates.send(Update::Searching)?;
-    let catalog = Catalog::load_history(paths, true)?;
+    let catalog = Catalog::load_with_text(paths, &crate::HcClient::default(), true)?;
     let entries: Vec<_> = catalog.history().collect();
     let mut evidence = BTreeMap::<SessionKey, Evidence>::new();
     let mut tried = BTreeSet::new();
