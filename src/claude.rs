@@ -1,6 +1,14 @@
+mod decode;
+mod index;
+
+use decode::{nonblank, Content, Row};
+pub(crate) use index::FileStamp;
+use index::{ListRows, StartupIndex};
 use std::{
-    borrow::{Borrow, Cow},
-    collections::{BTreeMap, VecDeque},
+    borrow::Borrow,
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    fs::File,
+    io::{self, BufRead, BufReader, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
@@ -8,10 +16,7 @@ use crate::error::Result;
 
 use crate::{
     i18n::{text::read_path, LocalizedContext},
-    source::{
-        add_search_text, content_text, entries, jsonl, push_recent, render_value, text, timestamp,
-        Times,
-    },
+    source::{add_search_text, entries, jsonl, push_recent, render_value, text, Times},
     Agent, Conversation, Message, Role,
 };
 
@@ -30,8 +35,7 @@ pub fn read_claude(home: &Path) -> Result<Vec<Conversation>> {
 pub(crate) type Reuse<'a, T> = &'a dyn Fn(&str) -> Option<T>;
 
 /// Reads every transcript. With a cache and no search index, an unchanged
-/// transcript reuses the conversation `reuse` returns for its session ID,
-/// and an appended one parses only its new rows.
+/// transcript reuses the conversation `reuse` returns for its session ID.
 pub(crate) fn read_claude_with_text<T: Borrow<Conversation>>(
     home: &Path,
     mut index: Option<&mut crate::search::IndexBuilder<'_>>,
@@ -39,6 +43,7 @@ pub(crate) fn read_claude_with_text<T: Borrow<Conversation>>(
     cache: Option<(&mut ClaudeCache, Reuse<'_, T>)>,
 ) -> Result<Vec<T>> {
     let mut cache = cache.filter(|_| index.is_none());
+    let mut startup = cache.as_mut().and_then(|(cache, _)| cache.startup.take());
     let mut previous = cache
         .as_mut()
         .map(|(cache, _)| std::mem::take(&mut cache.files))
@@ -46,106 +51,109 @@ pub(crate) fn read_claude_with_text<T: Borrow<Conversation>>(
     let history_path = home.join("history.jsonl");
     let history_stamp = std::fs::metadata(&history_path)
         .ok()
-        .map(|metadata| (metadata.len(), metadata.modified().ok()));
-    let cached_history = cache
-        .as_mut()
-        .and_then(|(cache, _)| cache.history.take())
-        .filter(|(stamp, _)| history_stamp.is_some() && *stamp == history_stamp);
-    let history = match cached_history {
-        Some((_, history)) => history,
-        None => std::sync::Arc::new(read_history(&history_path)?),
+        .as_ref()
+        .and_then(FileStamp::read);
+    let old_history = cache.as_mut().and_then(|(cache, _)| cache.history.take());
+    let history = match &old_history {
+        Some(old) if history_stamp.is_some() && old.stamp == history_stamp => old.rows.clone(),
+        _ => std::sync::Arc::new(read_history(&history_path)?),
     };
     if let Some((cache, _)) = &mut cache {
-        cache.history = Some((history_stamp, history.clone()));
+        cache.history = Some(CachedHistory {
+            stamp: history_stamp,
+            rows: history.clone(),
+        });
     }
 
     let mut sessions = BTreeMap::<String, T>::new();
+    let mut duplicates = HashSet::new();
     for project in entries(&home.join("projects"))? {
         if !project.file_type()?.is_dir() {
             continue;
         }
         for file in entries(&project.path())? {
             let path = file.path();
-            if path
-                .extension()
-                .is_some_and(|extension| extension == "jsonl")
-                && file.file_type()?.is_file()
-            {
-                if let Some((cache, reuse)) = &mut cache {
-                    let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
-                        continue;
-                    };
-                    let metadata = file.metadata()?;
-                    let (len, modified) = (metadata.len(), metadata.modified().ok());
-                    let history = history.get(stem);
-                    let old = previous.remove(&path);
-                    let unchanged = old.as_ref().is_some_and(|old| {
-                        old.len == len
-                            && old.modified == modified
-                            && old.history.as_ref() == history
-                    });
-                    let reused = match old.as_ref().filter(|_| unchanged) {
-                        Some(CachedFile { id: None, .. }) => Some(None),
-                        Some(CachedFile { id: Some(id), .. }) => reuse(id).map(Some),
-                        None => None,
-                    };
-                    let (session, scan) = match reused {
-                        Some(session) => (session, old.and_then(|old| old.scan)),
-                        None => {
-                            // A transcript that changes while sheepdg runs keeps its
-                            // parse state, so the next append parses only new rows.
-                            let changed = old.is_some();
-                            let mut scan = old
-                                .and_then(|old| old.scan)
-                                .filter(|scan| scan.offset <= len)
-                                .unwrap_or_default();
-                            let tail = scan
-                                .scan(&path, stem, None)
-                                .localized_context(|| read_path(path.display()))?;
-                            let session = scan.finish(tail, stem, history).map(&retain);
-                            (session, changed.then_some(scan))
+            if path.extension().is_none_or(|ext| ext != "jsonl") || !file.file_type()?.is_file() {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            let mut search_text = String::new();
+            let mut stamp = None;
+            let reused = if let Some((_, reuse)) = &cache {
+                stamp = FileStamp::read(&file.metadata()?);
+                previous
+                    .remove(&path)
+                    .filter(|old| {
+                        stamp.is_some()
+                            && old.stamp == stamp
+                            && old_history.as_ref().and_then(|old| old.rows.get(stem))
+                                == history.get(stem)
+                    })
+                    .and_then(|old| {
+                        if old.listed {
+                            reuse(stem).map(Some)
+                        } else {
+                            Some(None)
                         }
-                    };
-                    let id = session.as_ref().map(|session| session.borrow().id.clone());
-                    cache.files.insert(
-                        path.clone(),
-                        CachedFile {
-                            len,
-                            modified,
-                            history: history.cloned(),
-                            id: id.clone(),
-                            scan,
-                        },
-                    );
-                    if let (Some(session), Some(id)) = (session, id) {
-                        if sessions.get(&id).is_none_or(|old| {
-                            session.borrow().updated_at_ms > old.borrow().updated_at_ms
-                        }) {
-                            sessions.insert(id, session);
-                        }
-                    }
+                    })
+            } else {
+                None
+            };
+            let session = match reused {
+                Some(session) => session,
+                None => {
+                    let (scan, checked) = read_transcript(
+                        &path,
+                        stem,
+                        index.is_some().then_some(&mut search_text),
+                        startup.as_mut(),
+                        stamp,
+                    )
+                    .localized_context(|| read_path(path.display()))?;
+                    stamp = checked;
+                    scan.finish(stem, history.get(stem)).map(&retain)
+                }
+            };
+            if let Some((cache, _)) = &mut cache {
+                cache.files.insert(
+                    path.clone(),
+                    CachedFile {
+                        stamp,
+                        listed: session.is_some(),
+                    },
+                );
+            }
+            let Some(session) = session else { continue };
+            if let Some(old) = sessions.get(stem) {
+                duplicates.insert(stem.to_owned());
+                if session.borrow().updated_at_ms <= old.borrow().updated_at_ms {
                     continue;
                 }
-                if let Some((session, search_text)) = read_session(&path, &history, index.is_some())
-                    .localized_context(|| read_path(path.display()))?
-                {
-                    let id = session.id.clone();
-                    if sessions
-                        .get(&id)
-                        .is_none_or(|old| session.updated_at_ms > old.borrow().updated_at_ms)
-                    {
-                        if let Some(builder) = &mut index {
-                            builder.record(
-                                session.key(),
-                                Some(&session.folder),
-                                &[&search_text],
-                            )?;
-                        }
-                        sessions.insert(id, retain(session));
-                    }
-                }
             }
+            if let Some(builder) = &mut index {
+                builder.record(
+                    session.borrow().key(),
+                    Some(&session.borrow().folder),
+                    &[&search_text],
+                )?;
+            }
+            sessions.insert(stem.to_owned(), session);
         }
+    }
+    if let Some((cache, _)) = &mut cache {
+        // The prior catalog holds only the winning row for a duplicate ID.
+        cache.files.retain(|path, _| {
+            !path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|stem| duplicates.contains(stem))
+        });
+    }
+    if let Some(index) = startup {
+        // The catalog is also usable with a read-only data directory.
+        let _ = index.save();
     }
     Ok(sessions.into_values().collect())
 }
@@ -179,29 +187,42 @@ fn read_history(history_path: &Path) -> Result<BTreeMap<String, History>> {
     Ok(history)
 }
 
-fn read_session(
+fn read_transcript(
     path: &Path,
-    history: &BTreeMap<String, History>,
-    index_text: bool,
-) -> Result<Option<(Conversation, String)>> {
-    let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
-        return Ok(None);
+    stem: &str,
+    search_text: Option<&mut String>,
+    mut index: Option<&mut StartupIndex>,
+    stamp: Option<FileStamp>,
+) -> io::Result<(SessionScan, Option<FileStamp>)> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok((SessionScan::default(), None))
+        }
+        Err(error) => return Err(error),
     };
-    let mut scan = SessionScan::default();
-    let mut search_text = String::new();
-    let tail = scan.scan(path, stem, index_text.then_some(&mut search_text))?;
-    Ok(scan
-        .finish(tail, stem, history.get(stem))
-        .map(|session| (session, search_text)))
+    // Check the opened file too, in case the directory entry was replaced.
+    let stamp = if stamp.is_some() {
+        FileStamp::read(&file.metadata()?)
+    } else {
+        None
+    };
+    let mut cached = index.as_mut().and_then(|index| index.take(path, stamp));
+    let mut scan = SessionScan::read(&file, stem, search_text, cached.as_deref())?;
+    let stable = stamp.is_some() && FileStamp::read(&file.metadata()?) == stamp;
+    if !stable && cached.take().is_some() {
+        scan = SessionScan::read(&file, stem, None, None)?;
+    }
+    let stamp = stamp.filter(|_| stable);
+    if let Some(index) = index {
+        index.record(path, stamp, &scan.rows, cached);
+    }
+    Ok((scan, stamp))
 }
 
-/// Parsed state of one transcript up to `offset`, so an appended transcript
-/// only needs its new rows parsed.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct SessionScan {
-    offset: u64,
-    /// The bytes just before `offset`, to notice a rewritten transcript.
-    fence: Vec<u8>,
+    rows: ListRows,
     folder: Option<PathBuf>,
     relocated: Option<PathBuf>,
     native_title: Option<String>,
@@ -209,205 +230,228 @@ struct SessionScan {
     first_message: Option<String>,
     preview: VecDeque<Message>,
     times: Times,
-    known_entrypoint: bool,
     interactive: bool,
-    has_rows: bool,
 }
 
-const FENCE: usize = 64;
-
 impl SessionScan {
-    /// Parses complete rows after `offset` and returns a trailing row that has
-    /// no newline yet. It is applied only to the finished copy, because a live
-    /// writer may still be appending to it.
-    fn scan(
-        &mut self,
-        path: &Path,
+    fn read(
+        file: &File,
         stem: &str,
         mut search_text: Option<&mut String>,
-    ) -> std::io::Result<Option<serde_json::Value>> {
-        use std::io::{BufRead, Seek};
-        let file = match std::fs::File::open(path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error),
-        };
-        let mut reader = std::io::BufReader::new(file);
-        if self.offset > 0 {
-            let mut fence = vec![0; self.fence.len()];
-            reader.seek(std::io::SeekFrom::Start(self.offset - fence.len() as u64))?;
-            if std::io::Read::read_exact(&mut reader, &mut fence).is_err() || fence != self.fence {
-                *self = Self::default();
-            }
-        }
-        reader.seek(std::io::SeekFrom::Start(self.offset))?;
+        offsets: Option<&[u64]>,
+    ) -> io::Result<Self> {
+        let mut scan = Self::default();
+        let mut reader = BufReader::new(file);
+        reader.seek(SeekFrom::Start(0))?;
+        let mut offset = 0;
         let mut line = Vec::new();
+        let mut offsets = offsets.map(|rows| rows.iter());
         loop {
+            if let Some(rows) = &mut offsets {
+                let Some(&next) = rows.next() else { break };
+                if next != offset {
+                    reader.seek(SeekFrom::Start(next))?;
+                    offset = next;
+                }
+            }
             line.clear();
             let read = reader.read_until(b'\n', &mut line)?;
             if read == 0 {
-                return Ok(None);
+                break;
             }
-            if line.last() != Some(&b'\n') {
-                return Ok(serde_json::from_slice(&line).ok());
+            if let Some(search_text) = search_text.as_deref_mut() {
+                if let Ok(value) = serde_json::from_slice(&line) {
+                    let search = line.ends_with(b"\n").then_some((search_text, &value));
+                    scan.row(Row::from_value(&value), stem, offset, search);
+                }
+            } else if let Some(row) = Row::decode(&line) {
+                scan.row(row, stem, offset, None);
             }
-            self.offset += read as u64;
-            let keep = line.len().min(FENCE);
-            self.fence.clear();
-            self.fence.extend_from_slice(&line[line.len() - keep..]);
-            if let Ok(row) = serde_json::from_slice(&line) {
-                self.row(&row, stem, search_text.as_deref_mut());
-            }
+            offset += read as u64;
         }
+        Ok(scan)
     }
 
-    fn row(&mut self, row: &serde_json::Value, stem: &str, search_text: Option<&mut String>) {
-        if row["isSidechain"] == true || text(&row["sessionId"]).is_some_and(|id| id != stem) {
+    fn row(
+        &mut self,
+        row: Row,
+        stem: &str,
+        offset: u64,
+        mut search: Option<(&mut String, &serde_json::Value)>,
+    ) {
+        if row.is_sidechain == Some(true)
+            || nonblank(row.session_id.as_deref()).is_some_and(|id| id != stem)
+        {
             return;
         }
-        self.has_rows = true;
-        if let Some(cwd) = text(&row["cwd"]).filter(|cwd| {
+        self.rows.first.get_or_insert(offset);
+        if let Some(cwd) = nonblank(row.cwd.as_deref()).filter(|cwd| {
             self.folder
                 .as_ref()
                 .is_none_or(|path| path.as_os_str() != *cwd)
         }) {
+            self.rows.cwd = Some(offset);
             self.folder = Some(PathBuf::from(cwd));
         }
-        if let Some(at) = timestamp(&row["timestamp"]) {
+        if let Some(at) = row
+            .timestamp
+            .as_deref()
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+            .map(|at| at.timestamp_millis())
+        {
+            if self.times.first.is_none_or(|first| at < first) {
+                self.rows.earliest = Some(offset);
+            }
+            if self.times.last.is_none_or(|last| at > last) {
+                self.rows.latest = Some(offset);
+            }
             self.times.record(at);
         }
-        match row["type"].as_str() {
-            Some("relocated") => self.relocated = text(&row["relocatedCwd"]).map(PathBuf::from),
-            Some("custom-title") => {
-                self.native_title = text(&row["customTitle"]).map(str::to_owned);
+        match row.kind.as_deref() {
+            Some("relocated") => {
+                self.rows.relocated = Some(offset);
+                self.relocated = row
+                    .relocated_cwd
+                    .filter(|s| !s.trim().is_empty())
+                    .map(PathBuf::from);
             }
-            Some("ai-title") => self.agent_title = text(&row["aiTitle"]).map(str::to_owned),
-            Some("user" | "assistant") => {
-                if let Some(entrypoint) = text(&row["entrypoint"]) {
-                    self.known_entrypoint = true;
-                    self.interactive |= matches!(entrypoint, "cli" | "claude-desktop");
+            Some("custom-title") => {
+                self.rows.title = Some(offset);
+                self.native_title = row.custom_title.filter(|s| !s.trim().is_empty());
+            }
+            Some("ai-title") => {
+                self.rows.ai_title = Some(offset);
+                self.agent_title = row.ai_title.filter(|s| !s.trim().is_empty());
+            }
+            Some(kind @ ("user" | "assistant")) => {
+                if let Some(entrypoint) = nonblank(row.entrypoint.as_deref()) {
+                    let interactive = matches!(entrypoint, "cli" | "claude-desktop");
+                    if self.rows.entrypoint.is_none() || (interactive && !self.interactive) {
+                        self.rows.entrypoint = Some(offset);
+                    }
+                    self.interactive |= interactive;
                 }
-                if row["isMeta"] == true
-                    || row["isCompactSummary"] == true
-                    || row["promptSource"] == "system"
-                    || row["isApiErrorMessage"] == true
+                if row.is_meta == Some(true)
+                    || row.is_compact_summary == Some(true)
+                    || row.prompt_source.as_deref() == Some("system")
+                    || row.is_api_error_message == Some(true)
                 {
                     return;
                 }
-                let role = if row["type"] == "user" {
-                    Role::User
+                if let Some((search_text, value)) = search.as_mut() {
+                    add_tool_text(search_text, &value["message"]["content"]);
+                }
+                let Some(content) = row
+                    .message
+                    .and_then(|message| message.content)
+                    .and_then(Content::text)
+                else {
+                    return;
+                };
+                let (role, text) = if kind == "user" {
+                    let Some(cleaned) = user_text(&content) else {
+                        return;
+                    };
+                    let text = if cleaned.len() == content.len() {
+                        content
+                    } else {
+                        cleaned.to_owned()
+                    };
+                    self.rows.first_prompt.get_or_insert(offset);
+                    self.first_message.get_or_insert_with(|| text.clone());
+                    (Role::User, text)
                 } else {
-                    Role::Assistant
+                    (Role::Assistant, content)
                 };
-                let mut search_text = search_text;
-                if let Some(search_text) = search_text.as_deref_mut() {
-                    if let Some(blocks) = row["message"]["content"].as_array() {
-                        for block in blocks {
-                            let extra = match block["type"].as_str().unwrap_or_default() {
-                                "thinking" => render_value(&block["thinking"]),
-                                kind if kind.ends_with("tool_use") => format!(
-                                    "{} {}",
-                                    render_value(&block["name"]),
-                                    render_value(&block["input"])
-                                ),
-                                kind if kind.ends_with("tool_result") => {
-                                    render_value(&block["content"])
-                                }
-                                _ => continue,
-                            };
-                            add_search_text(search_text, &extra);
-                        }
-                    }
+                if let Some((search_text, _)) = search {
+                    add_search_text(search_text, &text);
                 }
-                let content = content_text(&row["message"]["content"], &["text"]);
-                let content = match role {
-                    Role::User => content.as_deref().and_then(user_text).map(str::to_owned),
-                    Role::Assistant => content.map(Cow::into_owned),
-                };
-                if let Some(text) = content {
-                    if role == Role::User {
-                        self.first_message.get_or_insert_with(|| text.clone());
-                    }
-                    if let Some(search_text) = search_text {
-                        add_search_text(search_text, &text);
-                    }
-                    push_recent(&mut self.preview, Message { role, text });
-                }
+                push_recent(&mut self.rows.preview, offset);
+                push_recent(&mut self.preview, Message { role, text });
             }
             _ => {}
         }
     }
 
-    fn finish(
-        &self,
-        tail: Option<serde_json::Value>,
-        stem: &str,
-        history: Option<&History>,
-    ) -> Option<Conversation> {
-        let tailed;
-        let scan = match tail {
-            Some(row) => {
-                let mut copy = self.clone();
-                copy.row(&row, stem, None);
-                tailed = copy;
-                &tailed
-            }
-            None => self,
-        };
-        if !scan.has_rows {
-            return None;
-        }
+    fn finish(self, stem: &str, history: Option<&History>) -> Option<Conversation> {
+        self.rows.first?;
         // Escaped project directory names cannot be reversed unambiguously.
-        let folder = scan
+        let folder = self
             .relocated
-            .clone()
-            .or_else(|| scan.folder.clone())
+            .or(self.folder)
             .or_else(|| history.map(|row| row.folder.clone()))?;
         let history_first = history.and_then(|row| row.times.first);
         let history_last = history.and_then(|row| row.times.last);
-        let created_at_ms = scan.times.first.or(history_first).unwrap_or_default();
+        let created_at_ms = self.times.first.or(history_first).unwrap_or_default();
         Some(Conversation {
             agent: Agent::Claude,
             id: stem.to_owned(),
             folder,
-            native_title: scan.native_title.clone(),
-            agent_title: scan.agent_title.clone(),
-            first_message: scan.first_message.clone().or_else(|| {
+            native_title: self.native_title,
+            agent_title: self.agent_title,
+            first_message: self.first_message.or_else(|| {
                 history?
                     .first_prompt
                     .as_ref()
                     .map(|(_, prompt)| prompt.clone())
             }),
             created_at_ms,
-            updated_at_ms: scan
+            updated_at_ms: self
                 .times
                 .last
                 .into_iter()
                 .chain(history_last)
                 .max()
                 .unwrap_or(created_at_ms),
-            interactive: scan.interactive || (!scan.known_entrypoint && history.is_some()),
-            preview: scan.preview.iter().cloned().collect(),
+            interactive: self.interactive || (self.rows.entrypoint.is_none() && history.is_some()),
+            preview: self.preview.into(),
         })
+    }
+}
+
+fn add_tool_text(search_text: &mut String, content: &serde_json::Value) {
+    if let Some(blocks) = content.as_array() {
+        for block in blocks {
+            let extra = match block["type"].as_str().unwrap_or_default() {
+                "thinking" => render_value(&block["thinking"]),
+                kind if kind.ends_with("tool_use") => format!(
+                    "{} {}",
+                    render_value(&block["name"]),
+                    render_value(&block["input"])
+                ),
+                kind if kind.ends_with("tool_result") => render_value(&block["content"]),
+                _ => continue,
+            };
+            add_search_text(search_text, &extra);
+        }
     }
 }
 
 /// What the previous reload learned about each transcript file.
 #[derive(Default)]
 pub(crate) struct ClaudeCache {
-    files: std::collections::HashMap<PathBuf, CachedFile>,
-    history: Option<(HistoryStamp, std::sync::Arc<BTreeMap<String, History>>)>,
+    startup: Option<StartupIndex>,
+    files: HashMap<PathBuf, CachedFile>,
+    history: Option<CachedHistory>,
 }
 
-type HistoryStamp = Option<(u64, Option<std::time::SystemTime>)>;
+impl ClaudeCache {
+    pub(crate) fn with_startup_index(path: PathBuf) -> Self {
+        Self {
+            startup: Some(StartupIndex::open(path)),
+            ..Self::default()
+        }
+    }
+}
+
+struct CachedHistory {
+    stamp: Option<FileStamp>,
+    rows: std::sync::Arc<BTreeMap<String, History>>,
+}
 
 struct CachedFile {
-    len: u64,
-    modified: Option<std::time::SystemTime>,
-    history: Option<History>,
-    id: Option<String>,
-    /// Kept only for transcripts that changed while sheepdg was running.
-    scan: Option<SessionScan>,
+    stamp: Option<FileStamp>,
+    listed: bool,
 }
 
 fn user_text(mut content: &str) -> Option<&str> {
@@ -436,4 +480,40 @@ fn user_text(mut content: &str) -> Option<&str> {
     ];
     (!content.is_empty() && !local_output.iter().any(|tag| content.starts_with(tag)))
         .then_some(content)
+}
+
+#[cfg(test)]
+mod decoding_tests {
+    use std::fs;
+
+    #[test]
+    fn list_reads_text_and_metadata_from_mixed_transcript_rows() {
+        let dir = tempfile::tempdir_in(".").unwrap();
+        let project = dir.path().join("projects/demo");
+        fs::create_dir_all(&project).unwrap();
+        let mut body = br#"{"cwd":"/demo","timestamp":"2026-01-01T00:00:00Z"}
+{"type":"user","entrypoint":"cli","message":{"content":"<system-reminder>x</system-reminder> first"}}
+{"type":"assistant","isMeta":true,"message":{"content":"hidden"}}
+{"type":"assistant","isMeta":1,"message":{"content":[null,{"type":"tool_use","input":{"private":"ignored"}},{"type":"text","text":"escaped\nline"},{"type":"text","text":false},{"type":"text","text":"end"}]}}
+{"type":"custom-title","customTitle":"first title","customTitle":"last title"}
+{"type":"ai-title","aiTitle":"bad \xff"}
+"#.to_vec();
+        let invalid = body.windows(4).position(|bytes| bytes == br"\xff").unwrap();
+        body.splice(invalid..invalid + 4, [0xff]);
+        body.extend_from_slice(br#"{"type":"assistant","message":{"content":"tail"}}"#);
+        fs::write(project.join("session.jsonl"), body).unwrap();
+
+        let rows = super::read_claude(dir.path()).unwrap();
+        let row = &rows[0];
+        assert!(row.interactive);
+        assert_eq!(row.first_message.as_deref(), Some("first"));
+        assert_eq!(row.native_title.as_deref(), Some("last title"));
+        assert_eq!(row.agent_title, None);
+        let preview: Vec<_> = row
+            .preview
+            .iter()
+            .map(|message| message.text.as_str())
+            .collect();
+        assert_eq!(preview, ["first", "escaped\nline\nend", "tail"]);
+    }
 }

@@ -432,6 +432,17 @@ pub(crate) struct HistoryCache {
     codex: Option<(u64, Vec<Arc<Conversation>>)>,
 }
 
+impl HistoryCache {
+    pub(crate) fn for_startup(paths: &Paths) -> Self {
+        Self {
+            claude: crate::claude::ClaudeCache::with_startup_index(
+                paths.data_dir.join("cache/claude-rows-v1.json"),
+            ),
+            codex: None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

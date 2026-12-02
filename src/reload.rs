@@ -61,7 +61,7 @@ fn reload_loop(
 ) {
     let mut loaded = None::<Snapshot>;
     let mut previous = std::sync::Arc::default();
-    let mut cache = crate::catalog::HistoryCache::default();
+    let mut cache = crate::catalog::HistoryCache::for_startup(paths);
     let mut known_panes = Vec::new();
     let mut full_text = false;
     // The first load reports an error just like an explicit refresh.
@@ -175,6 +175,7 @@ fn file_fingerprint(paths: &Paths) -> (u64, u64) {
             path.hash(&mut hash);
             metadata.len().hash(&mut hash);
             metadata.modified().ok().hash(&mut hash);
+            crate::claude::FileStamp::read(&metadata).hash(&mut hash);
             // Directory iteration order is unspecified. Combine each file's
             // hash independently without retaining a list of the files.
             *files = files.wrapping_add(hash.finish());
