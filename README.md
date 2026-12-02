@@ -6,7 +6,7 @@
 
 **A TUI for coding agent conversations.**
 
-sheepdg is a terminal UI for browsing and managing Claude Code and Codex conversations, running each one in a [herdr](https://herdr.dev) terminal. It groups both agents' conversations by folder and supports English and Traditional Chinese. Running conversations appear first and carry a ●. Each folder shows up to five conversations, with the rest under **More…**.
+Browse and manage Claude Code and Codex conversations, each running in a [herdr](https://herdr.dev) terminal. sheepdg groups both agents' conversations by folder and supports English and Traditional Chinese. Running conversations appear first and carry a ●. Each folder shows up to five conversations, with the rest under **More…**.
 
 ![Desktop conversation list with a running session and message preview](docs/screenshots/en/main-list.png)
 

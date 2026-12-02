@@ -6,7 +6,7 @@
 
 **給 coding agent 對話用的終端機介面。**
 
-sheepdg 是一個終端機介面，用來瀏覽和管理 Claude Code 與 Codex 的對話，每段對話都在 [herdr](https://herdr.dev) 終端機中執行。它將兩種對話依資料夾分組，介面支援英文與繁體中文。執行中的對話排在前面，並標上 ●。每個資料夾最多先顯示五筆對話，其餘收在「更多…」。
+瀏覽和管理 Claude Code 與 Codex 的對話，每段對話都在 [herdr](https://herdr.dev) 終端機中執行。sheepdg 將兩種對話依資料夾分組，介面支援英文與繁體中文。執行中的對話排在前面，並標上 ●。每個資料夾最多先顯示五筆對話，其餘收在「更多…」。
 
 ![電腦模式的對話清單、執行中的對話和訊息預覽](docs/screenshots/zh-TW/main-list.png)
 
