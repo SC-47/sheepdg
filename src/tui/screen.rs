@@ -291,7 +291,7 @@ impl App {
                             .map_or_else(
                                 || text::UNKNOWN_DATE.get(self.language).to_owned(),
                                 |at| {
-                                    at.with_timezone(&chrono::Local)
+                                    at.with_timezone(&local_offset(at.timestamp()))
                                         .format("%Y-%m-%d")
                                         .to_string()
                                 },
@@ -651,5 +651,47 @@ impl super::TextInput {
             start = at;
         }
         format!("{}▏{}", &before[start..], &self.value[self.cursor..])
+    }
+}
+
+/// The local UTC offset at `secs`, from the C library's time zone rules.
+/// Used instead of `chrono::Local`, which links CoreFoundation on macOS and
+/// keeps the macOS release from being cross-compiled on Linux.
+#[cfg(unix)]
+fn local_offset(secs: i64) -> chrono::FixedOffset {
+    let utc = chrono::FixedOffset::east_opt(0).expect("zero offset is valid");
+    // time_t is 64-bit on every target sheepdg ships for.
+    let time = secs as libc::time_t;
+    let mut tm = std::mem::MaybeUninit::<libc::tm>::zeroed();
+    // SAFETY: both pointers are valid for the call; localtime_r is the
+    // thread-safe variant and writes only into `tm`.
+    let filled = unsafe { !libc::localtime_r(&time, tm.as_mut_ptr()).is_null() };
+    if !filled {
+        return utc;
+    }
+    // SAFETY: localtime_r returned non-null, so it initialised `tm`.
+    let gmtoff = unsafe { tm.assume_init() }.tm_gmtoff;
+    i32::try_from(gmtoff)
+        .ok()
+        .and_then(chrono::FixedOffset::east_opt)
+        .unwrap_or(utc)
+}
+
+#[cfg(not(unix))]
+fn local_offset(_secs: i64) -> chrono::FixedOffset {
+    chrono::FixedOffset::east_opt(0).expect("zero offset is valid")
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use chrono::{Offset, TimeZone};
+
+    #[test]
+    fn local_offset_matches_chrono_local() {
+        // Every 6 hours from 2000 to 2040 crosses each DST change in any zone.
+        for secs in (946_684_800_i64..2_208_988_800).step_by(6 * 3600) {
+            let expected = chrono::Local.timestamp_opt(secs, 0).unwrap().offset().fix();
+            assert_eq!(super::local_offset(secs), expected, "at {secs}");
+        }
     }
 }

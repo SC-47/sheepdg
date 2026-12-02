@@ -179,6 +179,14 @@ Cleanup skips permanent deletion while sheepdg still sees a matching live termin
 
 ## Development
 
+### Checks before pushing
+
+CI tests on Linux only; the macOS release binary is cross-compiled on Linux (`scripts/dist-build-macos.sh`), and macOS tests run weekly in `.github/workflows/macos.yml`. On a Mac, link the pre-push hook so each push runs formatting, Clippy, and the tests first:
+
+```sh
+ln -s ../../scripts/pre-push .git/hooks/pre-push
+```
+
 ### Regenerate third-party license notices
 
 Run these commands from the repository root after updating dependencies.

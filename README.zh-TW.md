@@ -179,6 +179,14 @@ codex_days = 30
 
 ## 開發
 
+### push 前的檢查
+
+CI 只在 Linux 上跑測試；macOS 的 release binary 在 Linux 上交叉編譯（`scripts/dist-build-macos.sh`），macOS 的測試則由 `.github/workflows/macos.yml` 每週跑一次。在 Mac 上連結 pre-push hook，每次 push 前會先跑格式檢查、Clippy 和測試：
+
+```sh
+ln -s ../../scripts/pre-push .git/hooks/pre-push
+```
+
 ### 重新產生第三方授權聲明
 
 更新相依套件後，請在儲存庫根目錄執行以下指令。

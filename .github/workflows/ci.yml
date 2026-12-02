@@ -10,15 +10,9 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # The platforms releases are built for.
-        os: [ubuntu-24.04-arm, macos-latest]
-
+  test-linux:
+    name: Test (ubuntu-24.04-arm)
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -27,12 +21,32 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Check formatting
-        if: runner.os == 'Linux'
         run: cargo fmt --check
       - name: Run Clippy
         run: cargo clippy --all-targets -- -D warnings
       - name: Run tests
         run: cargo test
+
+  # macOS isn't tested here: hosted macOS runners are often unavailable, so
+  # tests run on the owner's Mac before each push (scripts/pre-push) and weekly
+  # on a hosted runner (macos.yml). This checks the release binary still
+  # cross-compiles, the same way release.yml builds it.
+  build-macos:
+    name: Cross-build macOS (on Linux)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Install cargo-zigbuild
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zigbuild"
+          "$RUNNER_TEMP/zigbuild/bin/pip" install --require-hashes --no-deps -r scripts/zigbuild-requirements.txt
+          echo "$RUNNER_TEMP/zigbuild/bin" >> "$GITHUB_PATH"
+      - name: Build
+        run: cargo zigbuild --release --locked --target aarch64-apple-darwin
 
   cargo-deny:
     name: Check dependencies

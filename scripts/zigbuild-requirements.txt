@@ -1,0 +1,5 @@
+# Tools for scripts/dist-build-macos.sh, installed by release.yml with
+# `pip install --require-hashes`. Hashes are the PyPI wheels for aarch64 Linux,
+# the release runner; these are the versions the cross-build was verified with.
+cargo-zigbuild==0.24.1 --hash=sha256:07c5e3dcddf208500462ec927c556bb306cca2b533b0abe29446bffb63767b85
+ziglang==0.16.0 --hash=sha256:e27d409812b11e0fb89ed0200cf2e55b6464d43f9461553104e4a4f9a94a1fd5

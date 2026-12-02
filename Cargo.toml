@@ -7,7 +7,7 @@ repository = "https://github.com/SC-47/sheepdg"
 license = "MIT"
 
 [dependencies]
-chrono = { version = "0.4", default-features = false, features = ["std", "serde", "clock"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
 crossterm = "0.29"
 deunicode = "1"
 getrandom = "0.4"
@@ -27,6 +27,8 @@ vte = "0.15.0"
 libc = "0.2"
 
 [dev-dependencies]
+# Tests check the libc-based local offset against chrono::Local (not in release builds).
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 insta = "1"
 portable-pty = "0.9"
 unicode-width = "0.2"
