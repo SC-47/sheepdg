@@ -30,14 +30,23 @@ pub struct CatalogUpdate {
 
 impl CatalogReloader {
     pub fn start(paths: Paths, hc: HcClient) -> Result<(Self, Catalog)> {
+        Self::start_with_wake(paths, hc, || {})
+    }
+
+    pub fn start_with_wake(
+        paths: Paths,
+        hc: HcClient,
+        wake_ui: impl Fn() + Send + 'static,
+    ) -> Result<(Self, Catalog)> {
         let (requests, incoming) = mpsc::channel();
         let watching = crate::watch::start(&paths, &hc, &requests);
-        // Hand off each replacement before building another catalog.
-        let (outgoing, updates) = mpsc::sync_channel(0);
+        // Make the update available before waking the UI. Bound the queue so
+        // a busy UI cannot accumulate replacement catalogs.
+        let (outgoing, updates) = mpsc::sync_channel(1);
         thread::Builder::new()
             .name("catalog-reload".into())
             .stack_size(1024 * 1024)
-            .spawn(move || reload_loop(&paths, &hc, &watching, incoming, outgoing))?;
+            .spawn(move || reload_loop(&paths, &hc, &watching, incoming, outgoing, wake_ui))?;
         let initial = updates.recv()?.catalog?;
         Ok((Self { requests, updates }, initial))
     }
@@ -58,6 +67,7 @@ fn reload_loop(
     watching: &AtomicBool,
     wakes: Receiver<Wake>,
     updates: SyncSender<CatalogUpdate>,
+    wake_ui: impl Fn(),
 ) {
     let mut loaded = None::<Snapshot>;
     let mut previous = std::sync::Arc::default();
@@ -115,6 +125,7 @@ fn reload_loop(
             if updates.send(CatalogUpdate { requested, catalog }).is_err() {
                 return;
             }
+            wake_ui();
         }
 
         // Without working watchers, or after a failed read, check everything

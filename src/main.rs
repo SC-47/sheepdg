@@ -3,7 +3,10 @@ use std::{
     env,
     io::{self, Stdout},
     path::{Path, PathBuf},
+    pin::Pin,
     process::ExitCode,
+    sync::{mpsc, Arc},
+    task::{Context, Poll, Wake, Waker},
     time::Duration,
 };
 
@@ -13,10 +16,11 @@ use crossterm::event::{
     PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::{
-    event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind},
+    event::{DisableMouseCapture, EnableMouseCapture, Event, EventStream, KeyEventKind},
     execute,
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
 };
+use futures_core::Stream;
 use ratatui::{
     backend::{Backend, CrosstermBackend},
     Terminal,
@@ -93,13 +97,20 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
         }
         _ => sheepdg::bail!(text::USAGE.diagnostic()),
     }
-    let (worker, catalog) = CatalogReloader::start(paths.clone(), herdr.clone())?;
+    let (notify_ui, ready) = mpsc::sync_channel(1);
+    let wake = Waker::from(Arc::new(UiWake(notify_ui.clone())));
+    let mut context = Context::from_waker(&wake);
+    let (worker, catalog) =
+        CatalogReloader::start_with_wake(paths.clone(), herdr.clone(), move || {
+            let _ = notify_ui.try_send(());
+        })?;
     let mut reload = RefreshQueue {
         worker,
         pending: VecDeque::new(),
     };
     let mut app = App::new(catalog, paths.home.clone()).with_language(*language);
     let mut screen = Screen::new()?;
+    let mut events = EventStream::new();
     loop {
         let area = (ratatui::layout::Position::ORIGIN, screen.0.size()?).into();
         app.sync_stream(herdr, area);
@@ -120,17 +131,21 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
             if catalog_changed || stream_changed || description_changed {
                 screen.0.draw(|frame| app.draw(frame))?;
             }
-            // Keys wake the loop at once; this only paces terminal output,
-            // which needs no more than about 30 frames a second.
-            let wait = if app.streaming() || app.description_working() {
-                Duration::from_millis(33)
-            } else {
-                Duration::from_millis(100)
+            let event = match Pin::new(&mut events).poll_next(&mut context) {
+                Poll::Ready(Some(event)) => event?,
+                Poll::Ready(None) => return Ok(()),
+                Poll::Pending => {
+                    // Terminal input and catalog delivery wake this thread. Only
+                    // live output and descriptions need periodic checks.
+                    if app.streaming() || app.description_working() {
+                        let _ = ready.recv_timeout(Duration::from_millis(33));
+                    } else {
+                        ready.recv()?;
+                    }
+                    continue;
+                }
             };
-            if !event::poll(wait)? {
-                continue;
-            }
-            break match event::read()? {
+            break match event {
                 Event::Key(key) if key.kind != KeyEventKind::Release => app.key_event(key),
                 Event::Mouse(mouse) => app.mouse(mouse, area),
                 Event::Paste(text) => {
@@ -148,6 +163,18 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
         if let Err(error) = perform(action, &mut app, &mut reload, paths, herdr) {
             app.status(text::action_failed(language.error(error.as_ref())).get(*language));
         }
+    }
+}
+
+struct UiWake(mpsc::SyncSender<()>);
+
+impl Wake for UiWake {
+    fn wake(self: Arc<Self>) {
+        let _ = self.0.try_send(());
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        let _ = self.0.try_send(());
     }
 }
 
