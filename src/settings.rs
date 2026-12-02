@@ -53,12 +53,9 @@ impl Paths {
         }
     }
 
-    pub fn chat_folder(&self) -> PathBuf {
-        self.home.join("Projects").join("chat")
-    }
-
+    /// Incognito agents start here, and its conversations stay out of the list.
     pub fn incognito_folder(&self) -> PathBuf {
-        self.chat_folder().join("incognito")
+        self.data_dir.join("incognito")
     }
 }
 

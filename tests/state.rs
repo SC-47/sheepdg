@@ -32,8 +32,8 @@ fn missing_config_uses_defaults_and_toml_can_override_them() {
 fn store_round_trips_all_fields_and_explicit_unpin() {
     let (_dir, paths) = sandbox();
     let store = Store::new(&paths);
-    let chat = paths.home.join("Projects/chat");
-    assert!(store.load().unwrap().pinned_folders.contains(&chat));
+    let chat = paths.home.join("chat");
+    assert!(store.load().unwrap().pinned_folders.is_empty());
     assert!(!paths.data_dir.exists());
     let claude = key(Agent::Claude);
     let codex = key(Agent::Codex);
@@ -42,6 +42,7 @@ fn store_round_trips_all_fields_and_explicit_unpin() {
         .update(|state| {
             state.rename(&claude, Some("My title"));
             state.rename(&codex, Some("Other title"));
+            assert!(state.toggle_pin(chat.clone()));
             assert!(!state.toggle_pin(chat.clone()));
             state.hidden_folders.insert(folder.clone());
             state.remember_folder(folder.clone());

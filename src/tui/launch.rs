@@ -1,8 +1,8 @@
-use std::path::Path;
+use std::{fs, path::Path};
 
 use crate::error::Result;
 
-use crate::i18n::Language;
+use crate::i18n::{text, Language, LocalizedContext};
 use crate::{
     hc::{find_live, opened_live},
     Agent, Herdr, ListedConversation, OpenedTerminal, Paths, StartTerminal,
@@ -48,6 +48,8 @@ pub fn start(
 ) -> Result<OpenedTerminal> {
     let incognito = paths.incognito_folder();
     let folder = if program.incognito() {
+        fs::create_dir_all(&incognito)
+            .localized_context(|| text::create_path(incognito.display()))?;
         &incognito
     } else {
         selected_folder

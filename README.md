@@ -138,11 +138,11 @@ The folder browser starts in the selected row's folder, or in your home director
 | Trash | Select a row and press Enter. **1** Restore · **2** Permanently delete |
 | Confirmation | **1** Confirm · **0** Cancel |
 
-Pinned folders (◆) appear first, in the order you pinned them. sheepdg pins `~/Projects/chat` by default and remembers folders you add or use. In Hidden Folders, press Enter on a folder to unhide it.
+Pinned folders (◆) appear first, in the order you pinned them. Nothing is pinned by default. sheepdg remembers folders you add or use. In Hidden Folders, press Enter on a folder to unhide it.
 
 Live bash, zsh, fish, and sh terminals from Herdr appear with ● under their working folders in both list modes. Select a shell to watch it, then click its pane or press `o` to focus it. Title and folder search matches shell titles, names, and paths. Full-text and description search cover conversations only.
 
-Incognito options require the `claude-incognito` and `codex-incognito` commands on Herdr's path. They always launch in `~/Projects/chat/incognito`. Create that directory before using them. sheepdg hides that folder, its subfolders, and their conversations and shells from the main list and search. The wrappers control what the agents record.
+Incognito options require the `claude-incognito` and `codex-incognito` commands on Herdr's path. They always launch in the `incognito` folder under sheepdg's state directory, which sheepdg creates when needed. sheepdg hides that folder, its subfolders, and their conversations and shells from the main list and search. The wrappers control what the agents record.
 
 ## Config and data
 

@@ -93,14 +93,12 @@ impl State {
 
 pub struct Store {
     dir: PathBuf,
-    default_pin: PathBuf,
 }
 
 impl Store {
     pub fn new(paths: &Paths) -> Self {
         Self {
             dir: paths.data_dir.clone(),
-            default_pin: paths.chat_folder(),
         }
     }
 
@@ -108,12 +106,7 @@ impl Store {
         let path = self.dir.join("state.json");
         let file = match File::open(&path) {
             Ok(file) => file,
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                return Ok(State {
-                    pinned_folders: vec![self.default_pin.clone()],
-                    ..State::default()
-                });
-            }
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(State::default()),
             Err(error) => return Err(error).localized_context(|| text::read_path(path.display())),
         };
         serde_json::from_reader(BufReader::new(file))
