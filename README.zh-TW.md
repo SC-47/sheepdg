@@ -26,7 +26,13 @@ sheepdg 會將每段對話都放在 herdr-core（`hc`）終端機中執行，讓
 
 ## 安裝
 
-1. 安裝 [herdr-core（`hc`）](https://github.com/herdrdev/herdr-core)。
+1. 先安裝 [herdr-core（`hc`）](https://github.com/herdrdev/herdr-core)。沒有 hc 時，sheepdg 會以 `Could not run hc ls` 結束。
+
+   ```sh
+   curl -fsSL https://releases.herdr.dev/core/install.sh | sh
+   hc --version
+   ```
+
 2. 安裝 sheepdg。發布版只提供 Apple Silicon macOS 和 aarch64 Linux，其他平台請從原始碼編譯。
 
    **macOS（Apple Silicon）和 Linux（aarch64）**

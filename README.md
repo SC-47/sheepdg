@@ -26,7 +26,13 @@ sheepdg runs every conversation in a herdr-core (`hc`) terminal so you can pick 
 
 ## Install
 
-1. Install [herdr-core (`hc`)](https://github.com/herdrdev/herdr-core).
+1. Install [herdr-core (`hc`)](https://github.com/herdrdev/herdr-core) first. sheepdg exits with `Could not run hc ls` without it.
+
+   ```sh
+   curl -fsSL https://releases.herdr.dev/core/install.sh | sh
+   hc --version
+   ```
+
 2. Install sheepdg. Release builds cover Apple Silicon macOS and aarch64 Linux; on other platforms, build from source.
 
    **macOS (Apple Silicon) and Linux (aarch64)**
