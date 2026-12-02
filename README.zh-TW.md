@@ -47,6 +47,8 @@ sheepdg 會將每段對話都放在 herdr-core（`hc`）終端機中執行，讓
 cargo install --path . --locked
 ```
 
+兩種方式都會把 `sheepdg` 裝到 `~/.cargo/bin`。如果 `which sheepdg` 顯示的仍是 `PATH` 中其他位置的舊版（例如 `~/.local/bin`），請刪除該舊版或以新版取代。
+
 ### Omarchy 快捷鍵
 
 在 `~/.config/hypr/bindings.lua` 設定以下快捷鍵。按 **Super+Shift+A** 會開啟 sheepdg，或聚焦到已開啟的終端機視窗。如果安裝在其他位置，請調整執行檔路徑。

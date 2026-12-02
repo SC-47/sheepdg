@@ -47,6 +47,8 @@ To build and install from source, run this from the repository root.
 cargo install --path . --locked
 ```
 
+Both put `sheepdg` in `~/.cargo/bin`. If `which sheepdg` still shows an older copy elsewhere on your `PATH` (such as `~/.local/bin`), remove that copy or replace it with the new one.
+
 ### Omarchy shortcut
 
 In `~/.config/hypr/bindings.lua`, use this binding to open sheepdg on **Super+Shift+A** or focus its existing terminal window. Adjust the binary path if you installed it elsewhere.
