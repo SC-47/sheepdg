@@ -189,7 +189,7 @@ fn cli_localizes_help_and_usage_errors() {
     ] {
         fs::write(&paths.config_file, config).unwrap();
         for (args, command) in [
-            (&["--help"][..], "sheepdg [cleanup [--dry-run]]"),
+            (&["--help"][..], "sheepdg [--version | cleanup [--dry-run]]"),
             (&["cleanup", "-h"][..], "sheepdg cleanup [--dry-run]"),
         ] {
             let output = cli(&paths.home, args);
@@ -200,6 +200,14 @@ fn cli_localizes_help_and_usage_errors() {
             if args[0] == "cleanup" {
                 assert!(help.contains(cleanup_help));
             }
+        }
+        for flag in ["--version", "-V"] {
+            let output = cli(&paths.home, &[flag]);
+            assert!(output.status.success());
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap(),
+                format!("sheepdg {}\n", env!("CARGO_PKG_VERSION"))
+            );
         }
         let output = cli(&paths.home, &["cleanup", "--invalid"]);
         assert!(!output.status.success());

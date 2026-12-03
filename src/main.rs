@@ -90,6 +90,10 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
                 &mut io::stdout().lock(),
             );
         }
+        [flag] if flag == "--version" || flag == "-V" => {
+            println!("sheepdg {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
         [flag] if flag == "--help" || flag == "-h" => {
             println!("{}", text::USAGE.get(*language));
             println!("{}", text::LANGUAGE_HELP.get(*language));

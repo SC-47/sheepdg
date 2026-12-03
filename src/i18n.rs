@@ -277,7 +277,7 @@ pub mod text {
         OBSERVE => "Watching", "監看";
         INPUT => "Input", "輸入";
         CLOSED => "closed", "連線已關閉";
-        USAGE => "Usage: sheepdg [cleanup [--dry-run]]", "用法：sheepdg [cleanup [--dry-run]]";
+        USAGE => "Usage: sheepdg [--version | cleanup [--dry-run]]", "用法：sheepdg [--version | cleanup [--dry-run]]";
         CLEANUP_USAGE => "Usage: sheepdg cleanup [--dry-run]", "用法：sheepdg cleanup [--dry-run]";
         CLEANUP_HELP => "Settings in [cleanup]: idle_hours = 24, trash_days = 30, codex_days = 30", "設定 [cleanup]：idle_hours = 24、trash_days = 30、codex_days = 30";
         LANGUAGE_HELP => "Set language = \"en\" (default) or \"zh-TW\" in config.toml.", "在 config.toml 設定 language = \"en\"（預設）或 \"zh-TW\"。";
