@@ -30,13 +30,15 @@ jobs:
         run: |
           set -euo pipefail
           deadline=$(( $(date +%s) + 40 * 60 ))
-          missing_deadline=$(( $(date +%s) + 5 * 60 ))
+          missing_deadline=$(( $(date +%s) + 10 * 60 ))
           while true; do
             # Latest CI run triggered by a branch push of this exact commit.
+            # Filter by headSha locally: the API's commit filter can lag
+            # behind for minutes after the run exists.
             run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml \
-              --commit "$SHA" --event push --limit 20 \
-              --json databaseId,status,conclusion,headBranch,url \
-              --jq 'sort_by(.databaseId) | last // empty')
+              --event push --limit 50 \
+              --json databaseId,status,conclusion,headBranch,headSha,url \
+              --jq "map(select(.headSha == \"$SHA\")) | sort_by(.databaseId) | last // empty")
             if [ -z "$run" ]; then
               if [ "$(date +%s)" -ge "$missing_deadline" ]; then
                 echo "::error::No CI run found for $SHA. Push the commit to a branch before tagging it."
