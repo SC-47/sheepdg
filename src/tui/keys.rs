@@ -5,11 +5,11 @@ use crate::i18n::{text, Language, Translation};
 enum Binding {
     Plain(KeyCode),
     Ctrl(char),
-    Double(char),
+    Sequence(char, char),
     Number,
 }
 
-use Binding::{Ctrl, Double, Number, Plain};
+use Binding::{Ctrl, Number, Plain, Sequence};
 
 impl Binding {
     fn matches(&self, event: KeyEvent) -> bool {
@@ -22,7 +22,7 @@ impl Binding {
                         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
             }
             Ctrl(key) => event.modifiers == KeyModifiers::CONTROL && event.code == Char(*key),
-            Double(key) => event.modifiers.is_empty() && event.code == Char(*key),
+            Sequence(..) => false,
             Number => {
                 !event
                     .modifiers
@@ -41,7 +41,7 @@ impl Binding {
             Plain(Right) => "→".into(),
             Plain(code) => code.to_string(),
             Ctrl(key) => format!("Ctrl+{}", key.to_ascii_uppercase()),
-            Double(key) => format!("{key}{key}"),
+            Sequence(first, second) => format!("{first}{second}"),
             Number => "1–5".into(),
         }
     }
@@ -63,7 +63,7 @@ macro_rules! shortcuts {
 shortcuts! {
     Up => [Plain(Up), Plain(Char('k'))] text::KEY_UP;
     Down => [Plain(Down), Plain(Char('j'))] text::KEY_DOWN;
-    First => [Double('g')] text::KEY_FIRST;
+    First => [Sequence('g', 'g')] text::KEY_FIRST;
     Last => [Plain(Char('G'))] text::KEY_LAST;
     HalfDown => [Ctrl('d')] text::KEY_HALF_DOWN;
     HalfUp => [Ctrl('u')] text::KEY_HALF_UP;
@@ -83,6 +83,8 @@ shortcuts! {
     Language => [Ctrl('l')] text::KEY_LANGUAGE;
     Filter => [Plain(Char('a'))] text::KEY_FILTER;
     Reload => [Plain(Char('r'))] text::KEY_RELOAD;
+    Schedules => [Sequence('g', 's')] text::KEY_SCHEDULES;
+    DeleteSchedule => [Sequence('d', 'd')] text::KEY_DELETE_SCHEDULE;
     Manage => [Plain(Char('m'))] text::KEY_MANAGE;
     Number => [Number] text::KEY_NUMBER;
     Cancel => [Plain(Char('0'))] text::KEY_CANCEL;
@@ -107,6 +109,34 @@ impl Shortcut {
                 .any(|key| key.matches(event))
                 .then_some(*shortcut)
         })
+    }
+
+    pub(super) fn for_sequence(
+        event: KeyEvent,
+        pending: &mut Option<char>,
+        enabled: &[Self],
+    ) -> Option<Self> {
+        let previous = pending.take();
+        let Char(key) = event.code else { return None };
+        if !event.modifiers.is_empty() {
+            return None;
+        }
+        let mut starts_sequence = false;
+        for &(shortcut, bindings, _) in SHORTCUTS {
+            if !enabled.contains(&shortcut) {
+                continue;
+            }
+            for binding in bindings {
+                if let &Sequence(first, second) = binding {
+                    if previous == Some(first) && key == second {
+                        return Some(shortcut);
+                    }
+                    starts_sequence |= key == first;
+                }
+            }
+        }
+        *pending = starts_sequence.then_some(key);
+        None
     }
 
     pub(super) fn label(self, language: Language) -> String {

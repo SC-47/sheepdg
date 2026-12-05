@@ -84,7 +84,7 @@ sheepdg shows two panes. The conversation list is on the left. The right pane pr
 | Key | Action |
 | --- | --- |
 | ↑ or `k`, ↓ or `j` | Move up or down in a list or scroll the full-width preview. |
-| `gg` / `G` | Jump to the first or last row, or to the top or bottom of the full-width preview. Any other key cancels a pending `g`. |
+| `gg` / `G` | Jump to the first or last row, or to the top or bottom of the full-width preview. In the main list, `s` also completes a pending `g`. Other keys cancel it. |
 | Ctrl+D / Ctrl+U | Move down or up half a page in a list or scroll half a page in the full-width preview. |
 | Enter | Open the selected conversation, show the folder or shell menu, expand or collapse **More…**, or open Manage when the list is empty. |
 | Space | Open the selected row's menu or expand or collapse **More…**. |
@@ -99,9 +99,10 @@ sheepdg shows two panes. The conversation list is on the left. The right pane pr
 | Ctrl+G | Search by describing a conversation. Enter starts the search. Esc cancels it or returns to the list. |
 | Ctrl+L | Switch between English and Traditional Chinese from the main list and save the choice. |
 | `a` | Toggle between interactive conversations and all conversations. |
-| `r` | Reload the list, including in Trash and Hidden Folders. |
+| `r` | Reload the list, including in Schedules, Trash, and Hidden Folders. |
+| `gs` | Open Schedules from the main list. |
 | `m` | Open Manage. |
-| `0` or Esc | Cancel a numbered menu or return from Trash, Hidden Folders, or the full-width preview. Enter and `p` also close the full-width preview. Esc clears the search on the main list. |
+| `0` or Esc | Cancel a numbered menu or return from Schedules, Trash, Hidden Folders, or the full-width preview. Enter and `p` also close the full-width preview. Esc clears the search on the main list. |
 | F12 | Return focus to the list from the connected terminal or the preview. |
 | `<` and `>` | Narrow or widen the list pane. |
 | `?` | Open keyboard help. Scroll with ↑/↓ or Ctrl+D/Ctrl+U. Press Esc, `q`, or `?` to close. |
@@ -145,6 +146,12 @@ Pinned folders (◆) appear first, in the order you pinned them. Nothing is pinn
 Live bash, zsh, fish, and sh terminals from Herdr appear with ● under their working folders in both list modes. Select a shell to watch it, then click its pane or press `o` to focus it. Title and folder search matches shell titles, names, and paths. Full-text and description search cover conversations only.
 
 Incognito options require the `claude-incognito` and `codex-incognito` commands on Herdr's path. They always launch in the `incognito` folder under sheepdg's state directory, which sheepdg creates when needed. sheepdg hides that folder, its subfolders, and their conversations and shells from the main list and search. The wrappers control what the agents record.
+
+## Schedules
+
+Press `gs` from the main list to see Claude and Codex schedules. The view shows each task's rule, status, last run, next run when available, and working folders. Select a row and press Enter or Space to open its menu. Press `1` in the menu to pause or enable the schedule, or `2` to open the deletion prompt. Press `dd` on a row to open the same prompt directly, then press `1` to confirm. Press `r` to refresh or Esc to go back.
+
+Claude schedules come from the `claude-code-sessions` and `local-agent-mode-sessions` directories under the Claude desktop config (`~/.config/Claude` on Linux or `~/Library/Application Support/Claude` on macOS). Codex automations come from `sqlite/codex.db` under `CODEX_HOME` (default `~/.codex`). Deleting a schedule keeps the Claude prompt files or Codex run history. Changes may require restarting the corresponding app.
 
 ## Config and data
 

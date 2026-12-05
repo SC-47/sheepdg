@@ -12,7 +12,7 @@ sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code 和 Codex 對話�
 - 介面文字支援英文與繁體中文，預設為英文。
 - Enter 跳出數字選單（1、2、3… 選動作）；電腦另外保留單鍵快捷鍵。不可有只能靠 Ctrl 才能做的事。
 
-## 資料來源（只讀，不改 agent 的紀錄，刪除除外）
+## 對話資料來源（只讀，刪除操作除外）
 
 - Claude Code：`$CLAUDE_CONFIG_DIR`（預設 `~/.claude`）。對話在 `projects/<路徑非英數字元換成 ->/<uuid>.jsonl`，輸入歷史在 `history.jsonl`（有 `project`、`sessionId`）。resume：在該資料夾執行 `claude --resume <uuid>`。
 - Codex：`$CODEX_HOME`（預設 `~/.codex`）。threads 在最新的 `state_*.sqlite`（有 `cwd` 等欄位），另有 `sessions/`、`archived_sessions/`、`session_index.jsonl`、`history.jsonl`。resume：`codex resume <id>`。刪除：`codex delete --force <id>`。
@@ -43,6 +43,14 @@ sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code 和 Codex 對話�
 - sheepdg 開的 hc 終端機要加 label（例如 `sheepdg=1`、agent、session id），用來對應對話。
 - 改名存在 sheepdg 自己的檔案，不改 agent 的紀錄。
 - 只有刪除，沒有封存。刪除前要確認。刪除先進垃圾桶（sheepdg 自己記錄，對話從清單消失但檔案還在），可從垃圾桶救回；30 天後才真正刪掉 agent 的紀錄。
+
+## 排程
+
+- 在對話清單按 `gs` 開啟排程，合併顯示 Claude 與 Codex 的規則、狀態、執行時間和工作資料夾。`gg` 跳到首列，其他按鍵會取消等待中的 `g` 並照常處理。
+- 在排程清單按 Enter 或空白鍵開啟所選排程的選單，按 `dd` 直接開啟刪除確認，按 `r` 更新，按 Esc 返回對話清單。
+- Claude 排程來自桌面版設定目錄的 `claude-code-sessions/*/*/scheduled-tasks.json` 和 `local-agent-mode-sessions/*/*/scheduled-tasks.json`。變更時重新讀取檔案，更新指定項目後以暫存檔原子替換，保留其他欄位。
+- Codex 排程來自 `$CODEX_HOME/sqlite/codex.db` 的 `automations` 表格。列表以唯讀方式開啟資料庫，暫停、啟用和刪除只修改指定排程。
+- 刪除前在終端機內確認，保留 Claude 提示詞檔案與 Codex 執行紀錄。變更可能需要重新啟動對應的應用程式。
 
 ## 自動清理（`sheepdg cleanup` 子指令，systemd 使用者計時器每小時跑）
 

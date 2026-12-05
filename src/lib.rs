@@ -26,6 +26,7 @@ pub use store::{State, Store};
 mod catalog;
 mod hc;
 pub mod reload;
+pub mod schedules;
 mod watch;
 
 pub use catalog::{Catalog, FolderGroup, ListedConversation};

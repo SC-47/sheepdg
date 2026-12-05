@@ -7,6 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 use ratatui::{layout::Rect, widgets::ListState, Frame};
 
 use crate::i18n::{text, Language};
+use crate::schedules::{Schedule, ScheduleChange, ScheduleKey};
 use crate::search::Matcher;
 use crate::{Agent, Catalog, HcTerminal, ListedConversation, OpenedTerminal, SessionKey};
 use browser::FolderBrowser;
@@ -71,6 +72,8 @@ pub enum Action {
     Describe(String),
     OpenLink(String),
     Refresh,
+    RefreshSchedules,
+    ChangeSchedule(ScheduleKey, ScheduleChange),
     Quit,
 }
 
@@ -92,6 +95,7 @@ enum View {
     Conversations,
     HiddenFolders,
     Trash,
+    Schedules,
 }
 
 pub enum Row<'a> {
@@ -170,6 +174,8 @@ enum Menu {
     BrowseFolders(FolderBrowser),
     Manage,
     Trashed(SessionKey, String, bool),
+    Schedule(ScheduleKey, String, Option<bool>),
+    ConfirmScheduleDelete(ScheduleKey, String),
     ConfirmDelete(SessionKey, String, bool, DeleteKind),
 }
 
@@ -257,10 +263,12 @@ pub struct App {
     selected: usize,
     view: View,
     view_selected: usize,
+    schedules: Vec<Schedule>,
+    schedule_list: ListState,
     list: ListState,
     preview_back: usize,
     page_height: usize,
-    pending_g: bool,
+    pending_sequence: Option<char>,
     help_scroll: Option<usize>,
     focus: Focus,
     live: Option<live::LivePane>,
@@ -292,10 +300,12 @@ impl App {
             selected: 0,
             view: View::Conversations,
             view_selected: 0,
+            schedules: Vec::new(),
+            schedule_list: ListState::default(),
             list: ListState::default(),
             preview_back: 0,
             page_height: 1,
-            pending_g: false,
+            pending_sequence: None,
             help_scroll: None,
             focus: Focus::List,
             live: None,
@@ -585,13 +595,13 @@ impl App {
 
     pub fn key_event(&mut self, event: KeyEvent) -> Option<Action> {
         let shortcut = Shortcut::for_event(event);
-        let pending_g = std::mem::take(&mut self.pending_g);
+        let pending_sequence = self.pending_sequence.take();
         if self.help_scroll.is_some() {
             self.help_key(shortcut);
             return None;
         }
         if matches!(self.menu, Some(Menu::BrowseFolders(_))) {
-            return self.browser_key(event, shortcut, pending_g);
+            return self.browser_key(event, shortcut, pending_sequence);
         }
         if shortcut == Some(Shortcut::Focus) {
             self.focus = Focus::List;
@@ -646,13 +656,23 @@ impl App {
             }
             return None;
         }
-        let shortcut = shortcut?;
-        if shortcut == Shortcut::Help {
-            self.help_scroll = Some(0);
+        let sequence = if self.menu.is_none() {
+            let enabled: &[Shortcut] = match (self.focus, &self.view) {
+                (Focus::List, View::Conversations) => &[Shortcut::First, Shortcut::Schedules],
+                (Focus::List, View::Schedules) => &[Shortcut::First, Shortcut::DeleteSchedule],
+                _ => &[Shortcut::First],
+            };
+            self.pending_sequence = pending_sequence;
+            Shortcut::for_sequence(event, &mut self.pending_sequence, enabled)
+        } else {
+            None
+        };
+        if self.pending_sequence.is_some() {
             return None;
         }
-        if shortcut == Shortcut::First && !pending_g && self.menu.is_none() {
-            self.pending_g = true;
+        let shortcut = sequence.or(shortcut)?;
+        if shortcut == Shortcut::Help {
+            self.help_scroll = Some(0);
             return None;
         }
         if self.focus == Focus::List
@@ -682,7 +702,9 @@ impl App {
             self.preview_key(shortcut, half_page);
             return None;
         }
-        if matches!(shortcut, Shortcut::Narrow | Shortcut::Widen) {
+        if matches!(shortcut, Shortcut::Narrow | Shortcut::Widen)
+            && !matches!(self.view, View::Schedules)
+        {
             self.list_percent = if shortcut == Shortcut::Narrow {
                 self.list_percent.saturating_sub(5).max(15)
             } else {
@@ -708,6 +730,12 @@ impl App {
         }
         match shortcut {
             Shortcut::Manage => self.menu = Some(Menu::Manage),
+            Shortcut::Schedules => {
+                self.open_view(View::Schedules);
+                self.schedule_list = ListState::default();
+                self.schedules.clear();
+                return Some(Action::RefreshSchedules);
+            }
             Shortcut::Preview if matches!(self.selected(), Some(Row::Conversation { .. })) => {
                 self.focus = Focus::Preview
             }
@@ -871,13 +899,26 @@ impl App {
 
     pub fn mouse(&mut self, mouse: MouseEvent, area: Rect) -> Option<Action> {
         if matches!(mouse.kind, MouseEventKind::Down(_)) {
-            self.pending_g = false;
+            self.pending_sequence = None;
         }
         if self.help_scroll.is_some()
             || self.focus == Focus::Preview
             || matches!(self.description, Some(Description::Input(_)))
             || matches!(self.menu, Some(Menu::BrowseFolders(_)))
         {
+            return None;
+        }
+        if matches!(self.view, View::Schedules) {
+            if self.menu.is_none() && mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+                let (list, _) = self.schedule_panes(self.regions(area)[1]);
+                let inner = ratatui::widgets::Block::bordered().inner(list);
+                if inner.contains((mouse.column, mouse.row).into()) {
+                    let row = self.schedule_list.offset() + usize::from(mouse.row - inner.y);
+                    if row < self.schedules.len() {
+                        self.view_selected = row;
+                    }
+                }
+            }
             return None;
         }
         let (list, right) = self.panes(area);
@@ -983,7 +1024,7 @@ impl App {
     }
 
     pub fn paste(&mut self, text: &str) {
-        self.pending_g = false;
+        self.pending_sequence = None;
         if self.help_scroll.is_some() {
             return;
         }
@@ -1064,6 +1105,19 @@ impl App {
                     DeleteKind::Trash,
                 ));
             }
+            (Menu::Schedule(key, _, Some(_)), KeyCode::Char('1')) => {
+                let action = Action::ChangeSchedule(key.clone(), ScheduleChange::Toggle);
+                self.menu = None;
+                return Some(action);
+            }
+            (Menu::Schedule(key, name, _), KeyCode::Char('2')) => {
+                self.menu = Some(Menu::ConfirmScheduleDelete(key.clone(), name.clone()));
+            }
+            (Menu::ConfirmScheduleDelete(key, _), KeyCode::Char('1')) => {
+                let action = Action::ChangeSchedule(key.clone(), ScheduleChange::Delete);
+                self.menu = None;
+                return Some(action);
+            }
             (Menu::Trashed(session, ..), KeyCode::Char('1')) => {
                 let action = Action::Restore(session.clone());
                 self.menu = None;
@@ -1143,13 +1197,35 @@ impl App {
             View::Conversations => 0,
             View::HiddenFolders => self.catalog.hidden_folders().count(),
             View::Trash => self.catalog.trash().len(),
+            View::Schedules => self.schedules.len(),
         }
     }
 
     fn view_key(&mut self, shortcut: Shortcut) -> Option<Action> {
         match shortcut {
             Shortcut::Escape | Shortcut::Cancel => self.open_view(View::Conversations),
-            Shortcut::Reload => return Some(Action::Refresh),
+            Shortcut::Reload => {
+                return Some(if matches!(self.view, View::Schedules) {
+                    Action::RefreshSchedules
+                } else {
+                    Action::Refresh
+                });
+            }
+            Shortcut::Enter | Shortcut::Menu if matches!(self.view, View::Schedules) => {
+                let row = self.schedules.get(self.view_selected)?;
+                self.menu = Some(Menu::Schedule(
+                    row.key.clone(),
+                    row.name.clone(),
+                    row.enabled,
+                ));
+            }
+            Shortcut::DeleteSchedule => {
+                let row = self.schedules.get(self.view_selected)?;
+                self.menu = Some(Menu::ConfirmScheduleDelete(
+                    row.key.clone(),
+                    row.name.clone(),
+                ));
+            }
             Shortcut::Enter => match self.view {
                 View::HiddenFolders => {
                     let folder = self.catalog.hidden_folders().nth(self.view_selected)?;
@@ -1160,14 +1236,28 @@ impl App {
                     let title = row.title.unwrap_or(&row.key.id).to_owned();
                     self.menu = Some(Menu::Trashed(row.key, title, row.running));
                 }
-                View::Conversations => {}
+                View::Conversations | View::Schedules => {}
             },
             _ => {}
         }
         None
     }
 
+    pub fn update_schedules(&mut self, schedules: Vec<Schedule>) {
+        let previous = self.schedules.get(self.view_selected).map(|row| &row.key);
+        self.view_selected = previous
+            .and_then(|key| schedules.iter().position(|row| &row.key == key))
+            .unwrap_or_else(|| self.view_selected.min(schedules.len().saturating_sub(1)));
+        self.schedules = schedules;
+    }
+
     pub fn draw(&mut self, frame: &mut Frame<'_>) {
+        if matches!(self.view, View::Schedules) {
+            let mut list = std::mem::take(&mut self.schedule_list);
+            self.render_schedules(frame, &mut list);
+            self.schedule_list = list;
+            return;
+        }
         let mut list = std::mem::take(&mut self.list);
         self.render(frame, &mut list);
         self.list = list;

@@ -31,6 +31,7 @@ use sheepdg::{
     i18n::{text, LocalizedContext},
     now_ms,
     reload::CatalogReloader,
+    schedules::{self, ScheduleChange},
     trash::{move_to_trash, purge_trash, CodexCli},
     tui::{launch, Action, App, FolderAction, LaunchTarget},
     Config, HcClient, Herdr, Language, Paths, Store,
@@ -329,6 +330,22 @@ fn perform(
             purge_trash(paths, herdr, &CodexCli, &key, close)?;
             return reload.request(app, AfterRefresh::Status(text::PURGED.get(language).into()));
         }
+        Action::RefreshSchedules => {
+            refresh_schedules(app, paths);
+            return Ok(());
+        }
+        Action::ChangeSchedule(key, change) => {
+            schedules::change(&key, change)?;
+            app.status(
+                match change {
+                    ScheduleChange::Toggle => text::SCHEDULE_UPDATED.get(language),
+                    ScheduleChange::Delete => text::SCHEDULE_DELETED.get(language),
+                }
+                .into(),
+            );
+            refresh_schedules(app, paths);
+            return Ok(());
+        }
         Action::Refresh => return reload.request(app, AfterRefresh::None),
         Action::Quit => return Ok(()),
     };
@@ -344,6 +361,14 @@ fn perform(
         app.append_status(text::refresh_failed(language.error(error.as_ref())).get(language));
     }
     Ok(())
+}
+
+fn refresh_schedules(app: &mut App, paths: &Paths) {
+    let (rows, errors) = schedules::list(paths);
+    app.update_schedules(rows);
+    if let Some(error) = errors.into_iter().next() {
+        app.status(app.language().error(error.as_ref()));
+    }
 }
 
 fn remember_folder(paths: &Paths, folder: &Path) -> Result<()> {

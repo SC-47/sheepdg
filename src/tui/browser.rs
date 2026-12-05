@@ -156,7 +156,7 @@ impl App {
         &mut self,
         event: KeyEvent,
         shortcut: Option<Shortcut>,
-        pending_g: bool,
+        pending_sequence: Option<char>,
     ) -> Option<Action> {
         let Some(Menu::BrowseFolders(browser)) = &mut self.menu else {
             return None;
@@ -165,6 +165,13 @@ impl App {
             browser.search_key(event, shortcut);
             return None;
         }
+        self.pending_sequence = pending_sequence;
+        let sequence =
+            Shortcut::for_sequence(event, &mut self.pending_sequence, &[Shortcut::First]);
+        if self.pending_sequence.is_some() {
+            return None;
+        }
+        let shortcut = sequence.or(shortcut);
         let plain = !event
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
@@ -176,7 +183,6 @@ impl App {
             (Some(Shortcut::Next | Shortcut::Previous), _, _) => {
                 browser.jump_to_match(shortcut == Some(Shortcut::Previous));
             }
-            (Some(Shortcut::First), _, _) if !pending_g => self.pending_g = true,
             (Some(Shortcut::Enter | Shortcut::CursorRight), _, _)
             | (_, KeyCode::Char('l'), true) => {
                 if let Some(path) = browser.selected_path() {

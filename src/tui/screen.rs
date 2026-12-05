@@ -11,7 +11,7 @@ use ratatui::{
 use super::{agent_name, row_title, App, DeleteKind, Focus, InputKind, Menu, Program, Row, View};
 use super::{browser::FolderBrowser, keys::Shortcut};
 use crate::i18n::text;
-use crate::Role;
+use crate::{schedules::Schedule, Role};
 
 /// Colors the key of each `key label` hint so a key such as `/` cannot be
 /// read as a separator between labels.
@@ -55,7 +55,7 @@ fn key_hints(text: &str) -> Vec<Line<'_>> {
 }
 
 impl App {
-    fn regions(&self, area: Rect) -> [Rect; 3] {
+    pub(super) fn regions(&self, area: Rect) -> [Rect; 3] {
         Layout::vertical([
             Constraint::Length(2),
             Constraint::Min(0),
@@ -308,10 +308,137 @@ impl App {
                     })
                     .collect(),
             ),
-            View::Conversations => return,
+            View::Conversations | View::Schedules => return,
         };
         state.select((!items.is_empty()).then_some(self.view_selected));
         self.render_list(frame, body, state, title, items, empty);
+    }
+
+    pub(super) fn schedule_panes(&self, body: Rect) -> (Rect, Rect) {
+        let details_height = if self.schedules.is_empty() {
+            0
+        } else {
+            body.height.saturating_sub(3).min(8)
+        };
+        let [list, details] =
+            Layout::vertical([Constraint::Min(0), Constraint::Length(details_height)]).areas(body);
+        (list, details)
+    }
+
+    pub(super) fn render_schedules(&mut self, frame: &mut Frame<'_>, state: &mut ListState) {
+        let area = frame.area();
+        let [header, body, footer] = self.regions(area);
+        let (list, details) = self.schedule_panes(body);
+        self.page_height = usize::from(list.height.saturating_sub(2));
+        let language = self.language;
+        frame.render_widget(
+            Paragraph::new(text::SCHEDULE_RESTART.get(language)).wrap(Wrap { trim: true }),
+            header,
+        );
+
+        let items = self
+            .schedules
+            .iter()
+            .map(|row| {
+                let (rule, last, next, cwds) = Self::schedule_values(row);
+                ListItem::new(format!(
+                    "[{}] {} · {} · {rule} · {last} / {next} · {cwds}",
+                    agent_name(row.key.agent(), language),
+                    row.name.lines().next().unwrap_or_default(),
+                    self.schedule_status(row.enabled),
+                ))
+            })
+            .collect();
+        let selected = self.schedules.get(self.view_selected);
+        state.select(selected.map(|_| self.view_selected));
+        self.render_list(
+            frame,
+            list,
+            state,
+            text::SCHEDULES.get(language),
+            items,
+            text::NO_SCHEDULES.get(language),
+        );
+        if let Some(row) = selected {
+            let (rule, last, next, cwds) = Self::schedule_values(row);
+            let lines = [
+                Line::from(format!(
+                    "[{}] {} · {}",
+                    agent_name(row.key.agent(), language),
+                    row.name,
+                    self.schedule_status(row.enabled)
+                ))
+                .bold(),
+                Line::from(format!("{}  {rule}", text::SCHEDULE_RULE.get(language))),
+                Line::from(format!("{}  {last}", text::SCHEDULE_LAST_RUN.get(language))),
+                Line::from(format!("{}  {next}", text::SCHEDULE_NEXT_RUN.get(language))),
+                Line::from(format!("{}  {cwds}", text::SCHEDULE_CWD.get(language))),
+            ];
+            frame.render_widget(
+                Paragraph::new(lines.to_vec())
+                    .block(self.pane_block(text::SCHEDULE_DETAILS.get(language), true))
+                    .wrap(Wrap { trim: true }),
+                details,
+            );
+        }
+
+        let mut lines = Vec::new();
+        if let Some(message) = &self.status {
+            lines.push(Line::from(message.lines().next().unwrap_or_default()).yellow());
+        }
+        let hint = if self.menu.is_some() {
+            text::MENU_HINT
+        } else {
+            text::SCHEDULE_HINT
+        };
+        lines.extend(key_hints(hint.get(language)));
+        lines.extend(key_hints(text::SCHEDULE_FOOTER.get(language)));
+        frame.render_widget(Paragraph::new(lines), footer);
+
+        if let Some(menu) = &self.menu {
+            self.render_menu(frame, body, menu);
+        }
+        if let Some(scroll) = self.help_scroll {
+            self.page_height = usize::from(area.height.saturating_sub(2));
+            self.help_scroll = Some(self.render_help(frame, area, scroll));
+        }
+    }
+
+    fn schedule_status(&self, enabled: Option<bool>) -> &'static str {
+        match enabled {
+            Some(true) => text::SCHEDULE_ENABLED,
+            Some(false) => text::SCHEDULE_PAUSED,
+            None => text::SCHEDULE_UNKNOWN,
+        }
+        .get(self.language)
+    }
+
+    fn schedule_values(row: &Schedule) -> (String, String, String, String) {
+        let date = |value: Option<i64>| {
+            value
+                .and_then(chrono::DateTime::from_timestamp_millis)
+                .map_or_else(
+                    || "—".into(),
+                    |at| {
+                        at.with_timezone(&local_offset(at.timestamp()))
+                            .format("%Y-%m-%d %H:%M")
+                            .to_string()
+                    },
+                )
+        };
+        (
+            row.rule.as_ref().map_or_else(
+                || "—".into(),
+                |rule| rule.lines().collect::<Vec<_>>().join(" "),
+            ),
+            date(row.last_run_ms),
+            date(row.next_run_ms),
+            if row.cwds.is_empty() {
+                "—".into()
+            } else {
+                row.cwds.join(", ")
+            },
+        )
     }
 
     fn render_list(
@@ -549,6 +676,39 @@ impl App {
                     Line::from(text::HIDE_OPTION.get(self.language)),
                     Line::from(text::FOLDER_MANAGE_OPTION.get(self.language)),
                 ],
+            ),
+            Menu::Schedule(key, name, enabled) => {
+                let toggle = enabled.map(|enabled| {
+                    Line::from(
+                        if enabled {
+                            text::SCHEDULE_PAUSE_OPTION
+                        } else {
+                            text::SCHEDULE_ENABLE_OPTION
+                        }
+                        .get(self.language),
+                    )
+                });
+                (
+                    text::SCHEDULE_ACTIONS.get(self.language),
+                    format!(
+                        "[{}] {}",
+                        agent_name(key.agent(), self.language),
+                        name.lines().next().unwrap_or_default()
+                    ),
+                    toggle
+                        .into_iter()
+                        .chain([Line::from(text::SCHEDULE_DELETE_OPTION.get(self.language))])
+                        .collect(),
+                )
+            }
+            Menu::ConfirmScheduleDelete(key, name) => (
+                text::CONFIRM_SCHEDULE_DELETE.get(self.language),
+                format!(
+                    "[{}] {}",
+                    agent_name(key.agent(), self.language),
+                    name.lines().next().unwrap_or_default()
+                ),
+                vec![Line::from(text::CONFIRM_OPTION.get(self.language))],
             ),
             Menu::Trashed(_, title, _) => (
                 text::TRASH_MENU.get(self.language),

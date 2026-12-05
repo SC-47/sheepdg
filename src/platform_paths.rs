@@ -109,6 +109,14 @@ mod windows {
     }
 }
 
+pub(crate) fn claude_desktop_config(home: &Path) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/Claude")
+    } else {
+        home.join(".config/Claude")
+    }
+}
+
 /// Canonicalize a path and use the ordinary Windows drive spelling when safe.
 pub fn canonicalize(path: &Path) -> io::Result<PathBuf> {
     let path = fs::canonicalize(path)?;
