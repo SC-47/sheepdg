@@ -1,6 +1,6 @@
 use std::{
     cmp::Reverse,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -313,14 +313,23 @@ impl Catalog {
     }
 
     fn listed<'a>(&'a self, conversation: &'a Conversation) -> Option<ListedConversation<'a>> {
+        self.listed_below(conversation, |parent| {
+            self.conversation(parent)
+                .is_some_and(|parent| !parent.conversation.subagent)
+        })
+    }
+
+    /// `has_parent` is whether a subagent's parent is a listed conversation.
+    fn listed_below<'a>(
+        &'a self,
+        conversation: &'a Conversation,
+        has_parent: impl Fn(&SessionKey) -> bool,
+    ) -> Option<ListedConversation<'a>> {
         let key = conversation.key();
         let visible = if conversation.subagent {
             // A subagent belongs to its conversation, wherever it worked.
             !conversation.folder.starts_with(&self.incognito)
-                && conversation.parent.as_ref().is_some_and(|parent| {
-                    self.conversation(parent)
-                        .is_some_and(|parent| !parent.conversation.subagent)
-                })
+                && conversation.parent.as_ref().is_some_and(has_parent)
         } else {
             self.visible_folder(&conversation.folder)
         };
@@ -335,7 +344,19 @@ impl Catalog {
     }
 
     pub(crate) fn history(&self) -> impl Iterator<Item = ListedConversation<'_>> {
-        self.conversations.iter().filter_map(|row| self.listed(row))
+        // Finding the parent of each subagent in the whole list is slow, and
+        // this runs several times for each frame.
+        let parents: BTreeSet<_> = self
+            .conversations
+            .iter()
+            .filter(|row| !row.subagent && self.listed(row).is_some())
+            .map(|row| (row.agent, row.id.as_str()))
+            .collect();
+        self.conversations.iter().filter_map(move |row| {
+            self.listed_below(row, |parent| {
+                parents.contains(&(parent.agent, parent.id.as_str()))
+            })
+        })
     }
 
     /// The listed conversations above this one, nearest first.
