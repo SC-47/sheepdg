@@ -1827,3 +1827,32 @@ fn invalid_saved_shortcuts_warn_and_use_the_defaults() {
     press(&mut app, [KeyCode::Char('/'), KeyCode::Char('z')]);
     assert!(screen(&mut app, 120, 20).contains("z▏"));
 }
+
+#[test]
+fn staying_awake_is_off_until_turned_on_in_manage() {
+    let mut app = app(1, false, false);
+    assert!(!app.wants_awake());
+    press(&mut app, [KeyCode::Char('m')]);
+    assert!(screen(&mut app, 100, 24).contains("Stay awake while agents work: off"));
+    assert_eq!(
+        app.key(KeyCode::Char('6')),
+        Some(Action::SaveKeepAwake(true))
+    );
+    assert!(screen(&mut app, 100, 24).contains("Stay awake while agents work: on"));
+}
+
+#[test]
+fn the_computer_stays_awake_only_while_an_agent_works() {
+    let home = PathBuf::from("/fixture");
+    let paths = Paths::new(home.clone(), &home, &home);
+    for (state, awake) in [("working", true), ("idle", false), ("done", false)] {
+        let terminal: HcTerminal = serde_json::from_str(&format!(
+            r#"{{"address":"t1","state":"live","labels":{{}},"status":{{"state":"{state}"}}}}"#
+        ))
+        .unwrap();
+        let catalog = Catalog::new(&paths, State::default(), vec![], vec![terminal]);
+        let app = App::new(catalog, home.clone());
+        assert!(!app.wants_awake());
+        assert_eq!(app.with_keep_awake(true).wants_awake(), awake, "{state}");
+    }
+}

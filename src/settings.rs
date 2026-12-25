@@ -64,6 +64,8 @@ impl Paths {
 #[serde(default)]
 pub struct Config {
     pub language: Language,
+    /// Keep the computer awake while an agent works.
+    pub keep_awake: bool,
     pub cleanup: CleanupConfig,
 }
 
@@ -98,6 +100,10 @@ impl Config {
 
     pub fn save_language(paths: &Paths, language: Language) -> Result<()> {
         Self::save(paths, "language", Some(toml::Value::try_from(language)?))
+    }
+
+    pub fn save_keep_awake(paths: &Paths, on: bool) -> Result<()> {
+        Self::save(paths, "keep_awake", Some(on.into()))
     }
 
     /// The changed shortcuts under `[keys]`.

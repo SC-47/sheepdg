@@ -63,6 +63,11 @@ sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code 和 Codex 對話�
 - 任兩個功能不可共用按鍵，單鍵也不可與連續鍵的第一鍵相同。設定時遇到衝突必須由使用者決定。手動改壞設定檔時，全部改用預設並提出警告。
 - Enter、Esc、數字鍵和文字編輯鍵不可修改，`q` 不可失去按鍵，確保一定能操作選單和離開。
 
+## 保持喚醒
+
+- 只在 sheepdg 開著且有 agent 工作時生效。子程序持有睡眠鎖，stdin 關閉就結束，所以 sheepdg 被強制關閉也會釋放。
+- Try Omarchy 是 Mac 上的虛擬機，裡面的鎖管不到 macOS。Mac 端只看 Omarchy 的 Stay Awake，所以改為切換它。用標記檔區分是誰開的，用共享鎖讓最後一個 sheepdg 才關閉。
+
 ## 使用額度
 
 - 在對話清單按 `gu` 開啟，按 Enter 或空白鍵切換剩餘與已用（預設剩餘，存在 `state.json`），按 `r` 更新。

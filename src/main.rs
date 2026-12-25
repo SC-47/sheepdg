@@ -27,6 +27,7 @@ use ratatui::{
 };
 use sheepdg::error::Result;
 use sheepdg::{
+    awake::Awake,
     cleanup,
     i18n::{text, LocalizedContext},
     now_ms,
@@ -121,6 +122,8 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
             app
         }
     };
+    app = app.with_keep_awake(Config::load(paths)?.keep_awake);
+    let mut awake = Awake::new(&paths.data_dir);
     let mut screen = Screen::new()?;
     let mut events = EventStream::new();
     loop {
@@ -131,6 +134,9 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
             let catalog_changed = reload.poll(&mut app);
             if catalog_changed && reload.pending.is_empty() && app.needs_index() {
                 break Some(Action::Index);
+            }
+            if let Err(error) = awake.set(app.wants_awake()) {
+                app.status(app.language().error(error.as_ref()));
             }
             let (stream_changed, action) = app.poll_stream();
             if action.is_some() {
@@ -337,6 +343,9 @@ fn perform(
         Action::Purge(key, close) => {
             purge_trash(paths, herdr, &CodexCli, &key, close)?;
             return reload.request(app, AfterRefresh::Status(text::PURGED.get(language).into()));
+        }
+        Action::SaveKeepAwake(on) => {
+            return Config::save_keep_awake(paths, on);
         }
         Action::SaveKeys(keys) => return Config::save_keys(paths, &keys),
         Action::CloseIdle(addresses) => {

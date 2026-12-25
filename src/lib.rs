@@ -32,6 +32,7 @@ mod watch;
 pub use catalog::{Catalog, FolderGroup, ListedConversation};
 pub use hc::{now_ms, HcClient, HcStatus, HcTerminal, Herdr, OpenedTerminal, StartTerminal};
 
+pub mod awake;
 pub mod cleanup;
 pub mod stream;
 pub mod trash;

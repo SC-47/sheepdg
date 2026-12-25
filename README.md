@@ -159,6 +159,8 @@ When Codex has a reset available, press `1` or click **Use a reset** to review h
 
 Press `g,` from the main list, or choose **Keyboard shortcuts** in Manage, to change any shortcut. Select one, press Enter, and press the new key, or two keys in a row for a sequence such as `gs`. If the key is already used, sheepdg names the other shortcut and waits for you to pick another key or move it. Press `R` to restore every default. Changes are stored under `[keys]` in `config.toml`. Enter, Esc, the number keys, and text-editing keys are fixed. The keys in this README are the defaults.
 
+**Stay awake while agents work** in Manage keeps the computer from sleeping while any agent in the terminal list is working. It is off by default, and works only while sheepdg is open. On Linux it uses `systemd-inhibit`, on macOS `caffeinate`. In Try Omarchy on a Mac it also turns on Omarchy's Stay Awake, which keeps the Mac awake. The screen then does not lock by itself. sheepdg turns it off when the work ends, unless you turned it on yourself. It cannot prevent sleep when you close the Mac's lid.
+
 **Close idle conversations** in Manage ends every sheepdg terminal whose agent has finished its turn, except the one shown on the right. This frees their memory and stops their background commands. The conversations stay in the list and can be resumed.
 
 Schedules also lists your own systemd timers from `~/.config/systemd/user`, with their last result. Their menu can pause or enable the timer, run it now, change its time, or show its latest log. A new time is stored in a drop-in (`<name>.timer.d/sheepdg.conf`), so your unit files stay as they are. A timer with `Persistent=true` runs at once if enabling it or changing its time shows that a run was missed.

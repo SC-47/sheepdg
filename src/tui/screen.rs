@@ -834,6 +834,14 @@ impl App {
                     Line::from(text::OPEN_TRASH_OPTION.get(self.language)),
                     Line::from(text::KEYS_OPTION.get(self.language)),
                     Line::from(text::CLOSE_IDLE_OPTION.get(self.language)),
+                    Line::from(
+                        if self.keep_awake {
+                            text::KEEP_AWAKE_ON
+                        } else {
+                            text::KEEP_AWAKE_OFF
+                        }
+                        .get(self.language),
+                    ),
                 ],
             ),
             Menu::ConfirmCloseIdle(idle) => (

@@ -22,6 +22,7 @@ pub struct Catalog {
     conversations: Arc<[Arc<Conversation>]>,
     live: BTreeMap<SessionKey, HcTerminal>,
     shells: Vec<HcTerminal>,
+    working: bool,
     search_text: Option<crate::search::Index>,
 }
 
@@ -339,6 +340,7 @@ impl Catalog {
             conversations,
             live: BTreeMap::new(),
             shells: Vec::new(),
+            working: false,
             search_text: None,
         };
         catalog.set_terminals(terminals);
@@ -346,6 +348,12 @@ impl Catalog {
     }
 
     fn set_terminals(&mut self, terminals: Vec<HcTerminal>) {
+        self.working = terminals.iter().any(|terminal| {
+            terminal
+                .status
+                .as_ref()
+                .is_some_and(|status| status.state == "working")
+        });
         self.live.clear();
         self.shells.clear();
         for terminal in terminals {
@@ -437,6 +445,11 @@ impl Catalog {
 
     pub(crate) fn list_width_percent(&self) -> u16 {
         self.state.list_width_percent.unwrap_or(42).clamp(15, 85)
+    }
+
+    /// Whether an agent in any terminal is working on its turn.
+    pub(crate) fn working(&self) -> bool {
+        self.working
     }
 
     /// Terminals of conversations that finished their turn and wait for input.

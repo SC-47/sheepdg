@@ -30,7 +30,7 @@ impl Binding {
                 !event
                     .modifiers
                     .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-                    && matches!(event.code, Char('1'..='5'))
+                    && matches!(event.code, Char('1'..='6'))
             }
         }
     }
@@ -45,7 +45,7 @@ impl Binding {
             Plain(code) => code.to_string(),
             Ctrl(key) => format!("Ctrl+{}", key.to_ascii_uppercase()),
             Sequence(first, second) => format!("{first}{second}"),
-            Number => "1–5".into(),
+            Number => "1–6".into(),
         }
     }
 }
@@ -487,8 +487,8 @@ impl Binding {
             (Plain(Char(key)), Sequence(first, _)) | (Sequence(first, _), Plain(Char(key))) => {
                 key == first
             }
-            (Number, Plain(Char('1'..='5')) | Sequence('1'..='5', _))
-            | (Plain(Char('1'..='5')) | Sequence('1'..='5', _), Number) => true,
+            (Number, Plain(Char('1'..='6')) | Sequence('1'..='6', _))
+            | (Plain(Char('1'..='6')) | Sequence('1'..='6', _), Number) => true,
             _ => self == other,
         }
     }

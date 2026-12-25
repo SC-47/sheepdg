@@ -83,6 +83,7 @@ pub enum Action {
     /// Whether to show what is used instead of what is left.
     SaveUsageMode(bool),
     SaveKeys(KeyChanges),
+    SaveKeepAwake(bool),
     /// Closes these idle terminals. Their conversations can be resumed.
     CloseIdle(Vec<String>),
     ChangeSchedule(ScheduleKey, ScheduleChange),
@@ -289,6 +290,7 @@ pub struct App {
     schedules: Vec<Schedule>,
     usage: usage::UsagePage,
     usage_remaining: bool,
+    keep_awake: bool,
     keys: Keymap,
     capture: Option<key_editor::Capture>,
     schedule_list: ListState,
@@ -332,6 +334,7 @@ impl App {
             view_selected: 0,
             schedules: Vec::new(),
             usage: usage::UsagePage::default(),
+            keep_awake: false,
             keys: Keymap::default(),
             capture: None,
             schedule_list: ListState::default(),
@@ -351,6 +354,16 @@ impl App {
     pub fn with_language(mut self, language: Language) -> Self {
         self.language = language;
         self
+    }
+
+    pub fn with_keep_awake(mut self, on: bool) -> Self {
+        self.keep_awake = on;
+        self
+    }
+
+    /// Whether the computer should stay awake now.
+    pub fn wants_awake(&self) -> bool {
+        self.keep_awake && self.catalog.working()
     }
 
     pub fn language(&self) -> Language {
@@ -1334,6 +1347,10 @@ impl App {
             }
             (Menu::Manage, KeyCode::Char('2')) => self.open_view(View::HiddenFolders),
             (Menu::Manage, KeyCode::Char('3')) => self.open_view(View::Trash),
+            (Menu::Manage, KeyCode::Char('6')) => {
+                self.keep_awake = !self.keep_awake;
+                return Some(Action::SaveKeepAwake(self.keep_awake));
+            }
             (Menu::Manage, KeyCode::Char('4')) => self.open_view(View::Keys),
             (Menu::Manage, KeyCode::Char('5')) => {
                 let keep = self.live.as_ref().map(|live| live.address.as_str());

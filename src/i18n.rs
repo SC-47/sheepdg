@@ -225,6 +225,9 @@ pub mod text {
         RESET_KEYS_NOTE => "Every shortcut returns to its default key.", "所有快捷鍵都會恢復成預設按鍵。";
         RESET_KEYS_CONFIRM => "1  Restore", "1  還原";
         CLOSE_IDLE_OPTION => "5  Close idle conversations", "5  關閉閒置對話";
+        KEEP_AWAKE_ON => "6  Stay awake while agents work: on", "6  執行中不要睡眠：開";
+        KEEP_AWAKE_OFF => "6  Stay awake while agents work: off", "6  執行中不要睡眠：關";
+        KEEP_AWAKE_FAILED => "Could not keep the computer awake", "無法讓電腦保持喚醒";
         CONFIRM_CLOSE_IDLE => " Close idle conversations ", " 關閉閒置對話 ";
         CLOSE_IDLE_NOTE => "Frees their memory. You can resume them later.\nTheir background commands stop.\n1  Close", "釋放記憶體，之後可以接續對話。\n對話中的背景指令會停止。\n1  關閉";
         NO_IDLE => "No other idle conversations", "沒有其他閒置對話";
