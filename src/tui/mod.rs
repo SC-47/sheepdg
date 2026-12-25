@@ -77,6 +77,8 @@ pub enum Action {
     RefreshSchedules,
     SaveKeys(KeyChanges),
     ChangeSchedule(ScheduleKey, ScheduleChange),
+    SetScheduleTime(ScheduleKey, String),
+    ScheduleLog(ScheduleKey),
     Quit,
 }
 
@@ -193,6 +195,7 @@ enum DeleteKind {
 }
 
 enum InputKind {
+    ScheduleTime(ScheduleKey),
     Rename(SessionKey),
     AddFolder,
 }
@@ -275,6 +278,7 @@ pub struct App {
     keys: Keymap,
     capture: Option<key_editor::Capture>,
     schedule_list: ListState,
+    schedule_log: Option<(ScheduleKey, Vec<String>)>,
     list: ListState,
     preview_back: usize,
     page_height: usize,
@@ -315,6 +319,7 @@ impl App {
             keys: Keymap::default(),
             capture: None,
             schedule_list: ListState::default(),
+            schedule_log: None,
             list: ListState::default(),
             preview_back: 0,
             page_height: 1,
@@ -900,6 +905,7 @@ impl App {
                 if let Some(Menu::Input(kind, input)) = self.menu.take() {
                     return Some(match kind {
                         InputKind::Rename(session) => Action::Rename(session, input.value),
+                        InputKind::ScheduleTime(key) => Action::SetScheduleTime(key, input.value),
                         InputKind::AddFolder => Action::AddFolder(input.value.trim().into()),
                     });
                 }
@@ -1232,6 +1238,28 @@ impl App {
                 self.menu = None;
                 return Some(action);
             }
+            (Menu::Schedule(key, ..), KeyCode::Char('2')) if key.agent().is_none() => {
+                let action = Action::ChangeSchedule(key.clone(), ScheduleChange::Run);
+                self.menu = None;
+                return Some(action);
+            }
+            (Menu::Schedule(key, ..), KeyCode::Char('3')) if key.agent().is_none() => {
+                let rule = self
+                    .schedules
+                    .iter()
+                    .find(|row| row.key == *key)
+                    .and_then(|row| row.rule.clone())
+                    .unwrap_or_default();
+                self.menu = Some(Menu::Input(
+                    InputKind::ScheduleTime(key.clone()),
+                    TextInput::new(rule),
+                ));
+            }
+            (Menu::Schedule(key, ..), KeyCode::Char('4')) if key.agent().is_none() => {
+                let action = Action::ScheduleLog(key.clone());
+                self.menu = None;
+                return Some(action);
+            }
             (Menu::Schedule(key, name, _), KeyCode::Char('2')) => {
                 self.menu = Some(Menu::ConfirmScheduleDelete(key.clone(), name.clone()));
             }
@@ -1319,6 +1347,7 @@ impl App {
     fn open_view(&mut self, view: View) {
         self.menu = None;
         self.view = view;
+        self.schedule_log = None;
         self.view_selected = 0;
     }
 
@@ -1334,6 +1363,9 @@ impl App {
 
     fn view_key(&mut self, shortcut: Shortcut) -> Option<Action> {
         match shortcut {
+            Shortcut::Escape | Shortcut::Cancel if self.schedule_log.is_some() => {
+                self.schedule_log = None;
+            }
             Shortcut::Escape | Shortcut::Cancel => self.open_view(View::Conversations),
             Shortcut::Reload => {
                 return Some(if matches!(self.view, View::Schedules) {
@@ -1355,6 +1387,10 @@ impl App {
             }
             Shortcut::DeleteSchedule => {
                 let row = self.schedules.get(self.view_selected)?;
+                if row.key.agent().is_none() {
+                    self.status(text::SYSTEM_SCHEDULE_DELETE.get(self.language).into());
+                    return None;
+                }
                 self.menu = Some(Menu::ConfirmScheduleDelete(
                     row.key.clone(),
                     row.name.clone(),
@@ -1383,6 +1419,10 @@ impl App {
             .and_then(|key| schedules.iter().position(|row| &row.key == key))
             .unwrap_or_else(|| self.view_selected.min(schedules.len().saturating_sub(1)));
         self.schedules = schedules;
+    }
+
+    pub fn show_schedule_log(&mut self, key: ScheduleKey, lines: Vec<String>) {
+        self.schedule_log = Some((key, lines));
     }
 
     pub fn draw(&mut self, frame: &mut Frame<'_>) {

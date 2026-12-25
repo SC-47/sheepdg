@@ -348,10 +348,22 @@ fn perform(
                 match change {
                     ScheduleChange::Toggle => text::SCHEDULE_UPDATED.get(language),
                     ScheduleChange::Delete => text::SCHEDULE_DELETED.get(language),
+                    ScheduleChange::Run => text::SCHEDULE_STARTED.get(language),
                 }
                 .into(),
             );
             refresh_schedules(app, paths);
+            return Ok(());
+        }
+        Action::SetScheduleTime(key, time) => {
+            schedules::set_time(&key, &time)?;
+            app.status(text::SCHEDULE_UPDATED.get(language).into());
+            refresh_schedules(app, paths);
+            return Ok(());
+        }
+        Action::ScheduleLog(key) => {
+            let lines = schedules::log(&key)?;
+            app.show_schedule_log(key, lines);
             return Ok(());
         }
         Action::Refresh => return reload.request(app, AfterRefresh::None),

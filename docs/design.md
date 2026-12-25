@@ -55,6 +55,8 @@ sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code 和 Codex 對話�
 - Codex 排程來自 `$CODEX_HOME/sqlite/codex.db` 的 `automations` 表格。列表以唯讀方式開啟資料庫，暫停、啟用和刪除只修改指定排程。
 - 刪除前在終端機內確認，保留 Claude 提示詞檔案與 Codex 執行紀錄。變更可能需要重新啟動對應的應用程式。
 
+- systemd 使用者計時器也列入排程，只讀 `~/.config/systemd/user`，透過 `systemctl --user` 操作。改時間寫入 drop-in。`disable` 會移除連結型單元檔，所以暫停後要重新 `link`。結果取自 journal，因為 systemd 重開機後不保留。
+
 ## 快捷鍵
 
 - 預設採 Vim 風格。使用者的修改存在 `config.toml` 的 `[keys]`，畫面提示會跟著改變。

@@ -154,6 +154,8 @@ Herdr 中仍在執行的 bash、zsh、fish 和 sh 終端機，會以 ● 顯示�
 
 在主清單按 `g,`，或在「管理」選「快捷鍵」，可以修改任何快捷鍵。選取一項後按 Enter，再按新的按鍵；連按兩鍵可設成 `gs` 這類連續鍵。如果按鍵已被使用，sheepdg 會指出是哪個功能，由你決定換一個按鍵，或把按鍵移過來。按 `R` 可全部還原預設。修改內容存在 `config.toml` 的 `[keys]`。Enter、Esc、數字鍵和文字編輯鍵固定不變。本說明列出的都是預設按鍵。
 
+「排程」也會列出 `~/.config/systemd/user` 裡你自己的 systemd 計時器，以及上次執行的結果。選單可暫停或啟用、立即執行、修改時間，或查看最近紀錄。新時間會存成附加設定（`<名稱>.timer.d/sheepdg.conf`），不會改動原本的單元檔。設有 `Persistent=true` 的計時器，在啟用或改時間後如果發現錯過了一次執行，會立刻補跑。
+
 在主清單按 `gs` 可查看 Claude 與 Codex 排程。每筆排程會顯示規則、狀態、上次執行時間、已知的下次執行時間及工作資料夾。選取一列後按 Enter 或空白鍵開啟選單，再按 `1` 暫停或啟用，或按 `2` 開啟刪除確認。也可選取一列後直接按 `dd` 開啟同一確認視窗，再按 `1` 確認刪除。按 `r` 更新，按 Esc 返回。
 
 Claude 排程來自 Claude 桌面版設定目錄下的 `claude-code-sessions` 和 `local-agent-mode-sessions`。Linux 的設定目錄是 `~/.config/Claude`，macOS 則是 `~/Library/Application Support/Claude`。Codex 自動化來自 `CODEX_HOME` 目錄下的 `sqlite/codex.db`，預設根目錄是 `~/.codex`。刪除排程後會保留 Claude 提示詞檔案或 Codex 執行紀錄。變更可能需要重新啟動對應的應用程式才會生效。

@@ -14,7 +14,10 @@ use super::{
     keys::{Keymap, Shortcut},
 };
 use crate::i18n::text;
-use crate::{schedules::Schedule, Role};
+use crate::{
+    schedules::{Schedule, ScheduleKey},
+    Role,
+};
 
 /// Colors the key of each `key label` hint so a key such as `/` cannot be
 /// read as a separator between labels.
@@ -338,6 +341,9 @@ impl App {
     pub(super) fn schedule_panes(&self, body: Rect) -> (Rect, Rect) {
         let details_height = if self.schedules.is_empty() {
             0
+        } else if self.schedule_log.is_some() {
+            // Leave a few rows of the list above the log.
+            body.height.saturating_sub(6).max(8).min(body.height)
         } else {
             body.height.saturating_sub(3).min(8)
         };
@@ -364,9 +370,9 @@ impl App {
                 let (rule, last, next, cwds) = Self::schedule_values(row);
                 ListItem::new(format!(
                     "[{}] {} · {} · {rule} · {last} / {next} · {cwds}",
-                    agent_name(row.key.agent(), language),
+                    schedule_source(&row.key, language),
                     row.name.lines().next().unwrap_or_default(),
-                    self.schedule_status(row.enabled),
+                    self.schedule_status(row),
                 ))
             })
             .collect();
@@ -380,14 +386,31 @@ impl App {
             items,
             text::NO_SCHEDULES.get(language),
         );
-        if let Some(row) = selected {
+        let log = self
+            .schedule_log
+            .as_ref()
+            .filter(|(key, _)| selected.is_some_and(|row| row.key == *key));
+        if let Some((_, log)) = log {
+            let lines: Vec<_> = if log.is_empty() {
+                vec![Line::from(text::NO_SCHEDULE_LOG.get(language))]
+            } else {
+                log.iter().map(|line| Line::from(line.as_str())).collect()
+            };
+            let paragraph = Paragraph::new(lines)
+                .block(self.pane_block(text::SCHEDULE_LOG.get(language), true))
+                .wrap(Wrap { trim: false });
+            let bottom = paragraph
+                .line_count(details.width.saturating_sub(2))
+                .saturating_sub(usize::from(details.height));
+            frame.render_widget(paragraph.scroll((bottom as u16, 0)), details);
+        } else if let Some(row) = selected {
             let (rule, last, next, cwds) = Self::schedule_values(row);
             let lines = [
                 Line::from(format!(
                     "[{}] {} · {}",
-                    agent_name(row.key.agent(), language),
+                    schedule_source(&row.key, language),
                     row.name,
-                    self.schedule_status(row.enabled)
+                    self.schedule_status(row)
                 ))
                 .bold(),
                 Line::from(format!("{}  {rule}", text::SCHEDULE_RULE.get(language))),
@@ -429,13 +452,19 @@ impl App {
         }
     }
 
-    fn schedule_status(&self, enabled: Option<bool>) -> &'static str {
-        match enabled {
+    fn schedule_status(&self, row: &Schedule) -> String {
+        let status = match row.enabled {
+            _ if row.running => text::SCHEDULE_RUNNING,
             Some(true) => text::SCHEDULE_ENABLED,
             Some(false) => text::SCHEDULE_PAUSED,
             None => text::SCHEDULE_UNKNOWN,
         }
-        .get(self.language)
+        .get(self.language);
+        match row.last_succeeded {
+            Some(true) => format!("{status} ✓"),
+            Some(false) => format!("{status} ✗ {}", text::SCHEDULE_FAILED.get(self.language)),
+            None => status.into(),
+        }
     }
 
     fn schedule_values(row: &Schedule) -> (String, String, String, String) {
@@ -729,12 +758,21 @@ impl App {
                     text::SCHEDULE_ACTIONS.get(self.language),
                     format!(
                         "[{}] {}",
-                        agent_name(key.agent(), self.language),
+                        schedule_source(key, self.language),
                         name.lines().next().unwrap_or_default()
                     ),
                     toggle
                         .into_iter()
-                        .chain([Line::from(text::SCHEDULE_DELETE_OPTION.get(self.language))])
+                        .chain(
+                            if key.agent().is_none() {
+                                text::SYSTEM_SCHEDULE_OPTIONS
+                            } else {
+                                text::SCHEDULE_DELETE_OPTION
+                            }
+                            .get(self.language)
+                            .lines()
+                            .map(Line::from),
+                        )
                         .collect(),
                 )
             }
@@ -742,7 +780,7 @@ impl App {
                 text::CONFIRM_SCHEDULE_DELETE.get(self.language),
                 format!(
                     "[{}] {}",
-                    agent_name(key.agent(), self.language),
+                    schedule_source(key, self.language),
                     name.lines().next().unwrap_or_default()
                 ),
                 vec![Line::from(text::CONFIRM_OPTION.get(self.language))],
@@ -811,6 +849,11 @@ impl App {
                 input.display(width.saturating_sub(2)),
                 vec![Line::from(text::ADD_FOLDER_HINT.get(self.language))],
             ),
+            Menu::Input(InputKind::ScheduleTime(_), input) => (
+                text::SCHEDULE_TIME.get(self.language),
+                input.display(width.saturating_sub(2)),
+                vec![Line::from(text::SCHEDULE_TIME_NOTE.get(self.language))],
+            ),
             Menu::Input(InputKind::Rename(_), input) => (
                 text::RENAME.get(self.language),
                 input.display(width.saturating_sub(2)),
@@ -867,6 +910,13 @@ impl super::TextInput {
             start = at;
         }
         format!("{}▏{}", &before[start..], &self.value[self.cursor..])
+    }
+}
+
+fn schedule_source(key: &ScheduleKey, language: crate::i18n::Language) -> &'static str {
+    match key.agent() {
+        Some(agent) => agent_name(agent, language),
+        None => text::SYSTEM.get(language),
     }
 }
 

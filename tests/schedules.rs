@@ -60,7 +60,7 @@ fn lists_both_claude_sources_and_edits_only_the_latest_matching_entry() {
         .iter()
         .find(|row| row.name == "Daily job search")
         .unwrap();
-    assert_eq!(job.key.agent(), Agent::Claude);
+    assert_eq!(job.key.agent(), Some(Agent::Claude));
     assert_eq!(job.rule.as_deref(), Some("0 8 * * *"));
     assert_eq!(job.enabled, Some(true));
     assert_eq!(job.last_run_ms, Some(1_796_213_536_810));
@@ -141,7 +141,7 @@ fn codex_actions_use_the_configured_database_and_preserve_run_history() {
     assert_eq!(rows.len(), 2);
     let work = rows.iter().find(|row| row.name == "Work report").unwrap();
     let old = rows.iter().find(|row| row.name == "old").unwrap();
-    assert_eq!(work.key.agent(), Agent::Codex);
+    assert_eq!(work.key.agent(), Some(Agent::Codex));
     assert_eq!(work.rule.as_deref(), Some("FREQ=DAILY"));
     assert_eq!(work.enabled, Some(true));
     assert_eq!(work.last_run_ms, Some(1_799_000_000_000));

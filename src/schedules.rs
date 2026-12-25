@@ -1,5 +1,7 @@
 //! Read app-owned schedules and apply targeted changes to their backing files.
 
+mod systemd;
+
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -22,6 +24,8 @@ const MILLISECOND_EPOCH: i64 = 100_000_000_000;
 enum Source {
     Claude(PathBuf),
     Codex(PathBuf),
+    /// The folder of the user's systemd units.
+    Systemd(PathBuf),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -31,10 +35,12 @@ pub struct ScheduleKey {
 }
 
 impl ScheduleKey {
-    pub fn agent(&self) -> Agent {
+    /// `None` for a systemd timer, which does not belong to an agent.
+    pub fn agent(&self) -> Option<Agent> {
         match self.source {
-            Source::Claude(_) => Agent::Claude,
-            Source::Codex(_) => Agent::Codex,
+            Source::Claude(_) => Some(Agent::Claude),
+            Source::Codex(_) => Some(Agent::Codex),
+            Source::Systemd(_) => None,
         }
     }
 }
@@ -45,6 +51,9 @@ pub struct Schedule {
     pub name: String,
     pub rule: Option<String>,
     pub enabled: Option<bool>,
+    pub running: bool,
+    /// Known only for systemd timers.
+    pub last_succeeded: Option<bool>,
     pub last_run_ms: Option<i64>,
     pub next_run_ms: Option<i64>,
     pub cwds: Vec<String>,
@@ -54,6 +63,8 @@ pub struct Schedule {
 pub enum ScheduleChange {
     Toggle,
     Delete,
+    /// Starts a systemd timer's service now.
+    Run,
 }
 
 /// Return rows from readable sources along with any source errors.
@@ -77,6 +88,10 @@ pub fn list(paths: &Paths) -> (Vec<Schedule>, Vec<Error>) {
         Ok(rows) => schedules.extend(rows),
         Err(error) => errors.push(error),
     }
+    match systemd::read(paths).localized_context(|| text::READ_SYSTEM_SCHEDULES) {
+        Ok(rows) => schedules.extend(rows),
+        Err(error) => errors.push(error),
+    }
     schedules.sort_by(|a, b| {
         (&a.key.agent(), &a.name, &a.key.id).cmp(&(&b.key.agent(), &b.name, &b.key.id))
     });
@@ -91,6 +106,27 @@ pub fn change(key: &ScheduleKey, change: ScheduleChange) -> Result<()> {
         Source::Codex(path) => {
             change_codex(path, &key.id, change).localized_context(|| text::CHANGE_CODEX_SCHEDULE)
         }
+        Source::Systemd(folder) => systemd::change(folder, &key.id, change)
+            .localized_context(|| text::CHANGE_SYSTEM_SCHEDULE),
+    }
+}
+
+/// Changes when a systemd timer runs. An empty time restores its original one.
+pub fn set_time(key: &ScheduleKey, time: &str) -> Result<()> {
+    match &key.source {
+        Source::Systemd(folder) => systemd::set_time(folder, &key.id, time.trim())
+            .localized_context(|| text::CHANGE_SYSTEM_SCHEDULE),
+        _ => crate::bail!(text::SCHEDULE_NOT_RUNNABLE.diagnostic()),
+    }
+}
+
+/// The latest output of a systemd timer's service.
+pub fn log(key: &ScheduleKey) -> Result<Vec<String>> {
+    match &key.source {
+        Source::Systemd(_) => {
+            systemd::log(&key.id).localized_context(|| text::READ_SYSTEM_SCHEDULES)
+        }
+        _ => Ok(Vec::new()),
     }
 }
 
@@ -146,6 +182,8 @@ fn read_claude(path: &Path) -> Result<Vec<Schedule>> {
                 enabled: task["enabled"].as_bool(),
                 last_run_ms: json_timestamp(&task["lastRunAt"]),
                 next_run_ms: json_timestamp(&task["nextRunAt"]),
+                running: false,
+                last_succeeded: None,
                 cwds: nonempty(task["cwd"].as_str())
                     .map(str::to_owned)
                     .into_iter()
@@ -183,6 +221,7 @@ fn change_claude(path: &Path, id: &str, change: ScheduleChange) -> Result<()> {
                 .localized_context(|| text::UNKNOWN_SCHEDULE_STATUS)?;
             tasks[index]["enabled"] = Value::Bool(!enabled);
         }
+        ScheduleChange::Run => crate::bail!(text::SCHEDULE_NOT_RUNNABLE.diagnostic()),
         ScheduleChange::Delete => {
             tasks.remove(index);
         }
@@ -274,6 +313,8 @@ fn read_codex(path: &Path) -> Result<Vec<Schedule>> {
             enabled,
             last_run_ms: timestamp(3),
             next_run_ms: timestamp(4),
+            running: false,
+            last_succeeded: None,
             cwds,
         });
     }
@@ -298,6 +339,7 @@ fn change_codex(path: &Path, id: &str, change: ScheduleChange) -> Result<()> {
             )?;
             crate::ensure!(changed == 1, text::SCHEDULE_NOT_TOGGLED.diagnostic());
         }
+        ScheduleChange::Run => crate::bail!(text::SCHEDULE_NOT_RUNNABLE.diagnostic()),
         ScheduleChange::Delete => {
             // Keep the run history even in schemas that declare a cascading FK.
             db.pragma_update(None, "foreign_keys", false)?;
