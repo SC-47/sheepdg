@@ -1360,34 +1360,4 @@ mod tests {
         );
         assert_eq!(app.selected - app.list.offset(), 2);
     }
-
-    #[test]
-    fn shortcuts_work_with_single_keys_and_search_treats_them_as_text() {
-        let home = PathBuf::from("/fixture");
-        let paths = Paths::new(home.clone(), &home, &home);
-        let mut state = State::default();
-        state.toggle_pin(home.join("work"));
-        let catalog = Catalog::new(&paths, state, vec![], vec![]);
-        let mut app = App::new(catalog, home.clone());
-
-        assert_eq!(app.key(KeyCode::Enter), None);
-        assert_eq!(app.key(KeyCode::Char('1')), None);
-        assert_eq!(app.key(KeyCode::Char('0')), None);
-        assert_eq!(app.key(KeyCode::Char('c')), None);
-        assert_eq!(
-            app.key(KeyCode::Char('5')),
-            Some(Action::Launch(LaunchTarget::New(
-                home.join("work"),
-                Program::Bash
-            )))
-        );
-        app.key(KeyCode::Char('/'));
-        for letter in "qoa".chars() {
-            assert_eq!(app.key(KeyCode::Char(letter)), None);
-        }
-        assert_eq!(app.query, "qoa");
-        app.key(KeyCode::Esc);
-        app.key(KeyCode::Enter);
-        assert_eq!(app.key(KeyCode::Char('q')), Some(Action::Quit));
-    }
 }

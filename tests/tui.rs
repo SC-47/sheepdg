@@ -870,6 +870,8 @@ fn more_expanded() {
 fn action_menu() {
     let mut app = app(2, false, false);
     press(&mut app, [KeyCode::Down, KeyCode::Char(' ')]);
+    // Quitting never needs the menu to be closed first.
+    assert_eq!(app.key(KeyCode::Char('q')), Some(Action::Quit));
     insta::assert_snapshot!(screen(&mut app, 80, 16));
     assert!(matches!(
         app.key(KeyCode::Char('1')),

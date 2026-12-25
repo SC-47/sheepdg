@@ -1076,17 +1076,6 @@ fn shell_focus_and_close_use_the_live_terminal() {
 }
 
 #[test]
-fn tui_reads_traditional_chinese_from_config() {
-    let fixture = Fixture::new();
-    fs::write(&fixture.paths.config_file, "language = \"zh-TW\"\n").unwrap();
-    let mut tui = fixture.start();
-    tui.expect_screen("資料夾與對話");
-    tui.send("m1:nonexistent\r");
-    tui.expect_screen("資料夾不存在或無法開啟");
-    tui.quit();
-}
-
-#[test]
 fn tui_switches_language_and_saves_it_for_the_next_launch() {
     let fixture = Fixture::new();
     let mut tui = fixture.start();

@@ -15,7 +15,6 @@ use crate::{Agent, SessionKey};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 pub struct HcStatus {
-    pub app: Option<String>,
     pub state: String,
 }
 

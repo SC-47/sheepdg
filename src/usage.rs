@@ -2,7 +2,6 @@
 //! never handles their credentials.
 
 use std::{
-    ffi::OsStr,
     io::{self, BufRead, BufReader, Read, Write},
     path::Path,
     process::{Child, Command, Stdio},
@@ -167,25 +166,22 @@ fn claude_limits(report: &str) -> Vec<Limit> {
 }
 
 fn codex(home: &Path) -> Usage {
-    let (limits, reset_credits) = match codex_request(
-        OsStr::new("codex"),
-        home,
-        json!({"id": 2, "method": "account/rateLimits/read"}),
-    ) {
-        Ok(Some(answer)) => {
-            let result = &answer["result"];
-            let limits = codex_limits(result);
-            (
-                Some(limits)
-                    .filter(|limits| !limits.is_empty())
-                    .map(Some)
-                    .localized_context(|| text::NO_USAGE),
-                codex_credits(result),
-            )
-        }
-        Ok(None) => (Ok(None), None),
-        Err(error) => (Err(error), None),
-    };
+    let (limits, reset_credits) =
+        match codex_request(home, json!({"id": 2, "method": "account/rateLimits/read"})) {
+            Ok(Some(answer)) => {
+                let result = &answer["result"];
+                let limits = codex_limits(result);
+                (
+                    Some(limits)
+                        .filter(|limits| !limits.is_empty())
+                        .map(Some)
+                        .localized_context(|| text::NO_USAGE),
+                    codex_credits(result),
+                )
+            }
+            Ok(None) => (Ok(None), None),
+            Err(error) => (Err(error), None),
+        };
     Usage {
         agent: Agent::Codex,
         limits,
@@ -198,7 +194,6 @@ pub(crate) fn start_reset(paths: &Paths, key: String) -> Receiver<ResetOutcome> 
     let home = paths.codex_home.clone();
     worker::spawn(256 * 1024, move || {
         let outcome = codex_request(
-            OsStr::new("codex"),
             &home,
             json!({
                 "id": 2, "method": "account/rateLimitResetCredit/consume",
@@ -214,8 +209,8 @@ pub(crate) fn start_reset(paths: &Paths, key: String) -> Receiver<ResetOutcome> 
     receiver
 }
 
-fn codex_request(executable: &OsStr, home: &Path, request: Value) -> Result<Option<Value>> {
-    let mut command = Command::new(executable);
+fn codex_request(home: &Path, request: Value) -> Result<Option<Value>> {
+    let mut command = Command::new("codex");
     command
         .arg("app-server")
         .env("CODEX_HOME", home)

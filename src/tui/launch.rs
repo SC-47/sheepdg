@@ -10,11 +10,7 @@ use crate::{
 
 use super::{row_title, Program};
 
-pub fn open(herdr: &impl Herdr, entry: &ListedConversation<'_>) -> Result<OpenedTerminal> {
-    open_with_language(herdr, entry, Language::default())
-}
-
-pub fn open_with_language(
+pub fn open(
     herdr: &impl Herdr,
     entry: &ListedConversation<'_>,
     language: Language,
@@ -169,7 +165,8 @@ mod tests {
                 &FakeHerdr {
                     live: vec![live.clone()]
                 },
-                &entry
+                &entry,
+                Language::default()
             )
             .unwrap()
             .address,
@@ -185,7 +182,8 @@ mod tests {
                 &FakeHerdr {
                     live: vec![external]
                 },
-                &entry
+                &entry,
+                Language::default()
             )
             .unwrap()
             .address,
@@ -194,7 +192,9 @@ mod tests {
 
         entry.terminal = Some(&live);
         assert_eq!(
-            open(&FakeHerdr { live: vec![] }, &entry).unwrap().address,
+            open(&FakeHerdr { live: vec![] }, &entry, Language::default())
+                .unwrap()
+                .address,
             "t-new"
         );
     }
@@ -226,7 +226,10 @@ mod tests {
             let herdr = FakeHerdr {
                 live: vec![terminal],
             };
-            assert_eq!(open(&herdr, &entry).unwrap().address, "t-live");
+            assert_eq!(
+                open(&herdr, &entry, Language::default()).unwrap().address,
+                "t-live"
+            );
         }
     }
 }

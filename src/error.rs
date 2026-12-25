@@ -3,22 +3,6 @@
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// Turn a missing fixture value into an error with a readable message.
-pub trait Context<T> {
-    fn context(self, message: &'static str) -> Result<T>;
-    fn with_context(self, message: impl FnOnce() -> String) -> Result<T>;
-}
-
-impl<T> Context<T> for Option<T> {
-    fn context(self, message: &'static str) -> Result<T> {
-        self.ok_or_else(|| message.into())
-    }
-
-    fn with_context(self, message: impl FnOnce() -> String) -> Result<T> {
-        self.ok_or_else(|| message().into())
-    }
-}
-
 #[macro_export]
 macro_rules! bail {
     ($error:expr $(,)?) => {

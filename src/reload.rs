@@ -29,11 +29,8 @@ pub struct CatalogUpdate {
 }
 
 impl CatalogReloader {
-    pub fn start(paths: Paths, hc: HcClient) -> Result<(Self, Catalog)> {
-        Self::start_with_wake(paths, hc, || {})
-    }
-
-    pub fn start_with_wake(
+    /// `wake_ui` runs after each update that `poll` can return.
+    pub fn start(
         paths: Paths,
         hc: HcClient,
         wake_ui: impl Fn() + Send + 'static,

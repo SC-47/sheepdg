@@ -7,10 +7,7 @@ use std::{
     path::Path,
 };
 
-use sheepdg::{
-    ensure,
-    error::{Context, Result},
-};
+use sheepdg::{ensure, error::Result};
 
 struct Session {
     agent: Agent,
@@ -249,8 +246,8 @@ exec /usr/bin/env -i HOME="$root/home" PATH="$root/bin" TERM=xterm-256color \
 
 fn run() -> Result<()> {
     let mut args = env::args_os().skip(1);
-    let root = args.next().context("missing fixture directory")?;
-    let language = args.next().context("missing screenshot language")?;
+    let root = args.next().ok_or("missing fixture directory")?;
+    let language = args.next().ok_or("missing screenshot language")?;
     ensure!(
         args.next().is_none(),
         "expected a fixture directory and language"

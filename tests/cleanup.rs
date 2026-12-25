@@ -261,7 +261,9 @@ fn cleanup_dry_run_and_apply_respect_default_retention() {
     ] {
         assert!(report.contains(action), "{report}");
     }
-    assert!(!report.contains("unknown-age"));
+    for kept in ["unknown-age", "t8"] {
+        assert!(!report.contains(kept), "{report}");
+    }
     assert_eq!(fs::read(&state_file).unwrap(), before);
     assert!(expired.exists());
     assert!(!home.join("hc-kill.log").exists());
@@ -287,20 +289,6 @@ fn cleanup_dry_run_and_apply_respect_default_retention() {
     for name in ["new-trash", "live-trash", "ordinary-claude"] {
         assert!(expired.with_file_name(format!("{name}.jsonl")).exists());
     }
-}
-
-#[test]
-fn cleanup_preserves_unlabelled_live_shells() {
-    let fixture = Fixture::new();
-    let shell = fixture.paths.home.join("t8");
-    let before = fs::read(&shell).unwrap();
-    let report = fixture.run(true);
-    assert!(!String::from_utf8(report.stdout).unwrap().contains("t8"));
-    fixture.run(false);
-    assert_eq!(fs::read(shell).unwrap(), before);
-    assert!(!fs::read_to_string(fixture.paths.home.join("hc-kill.log"))
-        .unwrap()
-        .contains("t8"));
 }
 
 #[test]

@@ -10,10 +10,7 @@ use std::{
 };
 
 use serde_json::Value;
-use sheepdg::{
-    bail, ensure,
-    error::{Context, Result},
-};
+use sheepdg::{bail, ensure, error::Result};
 
 const DATA: u8 = 0;
 const CREDIT: u8 = 1;
@@ -71,9 +68,7 @@ fn transcript(path: &Path) -> Result<String> {
     let (user, assistant) = if language == "en" {
         (wrap(&user, "❯ "), wrap(&assistant, "● "))
     } else {
-        let (first, rest) = assistant
-            .split_once('。')
-            .context("missing sentence break")?;
+        let (first, rest) = assistant.split_once('。').ok_or("missing sentence break")?;
         (format!("❯ {user}"), format!("● {first}。\n  {rest}"))
     };
     Ok(format!("{user}\n\n{assistant}").replace('\n', "\r\n"))
@@ -105,7 +100,7 @@ fn connect(path: Option<&Path>, links: bool) -> Result<()> {
         Some(path) => transcript(path)?,
         None => format!(
             "LIVE {} {}x{}",
-            params["terminal"].as_str().context("missing terminal")?,
+            params["terminal"].as_str().ok_or("missing terminal")?,
             params["cols"],
             params["rows"],
         ),

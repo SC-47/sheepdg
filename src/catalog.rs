@@ -180,8 +180,8 @@ impl Catalog {
     }
 
     pub fn load_with_text(paths: &Paths, hc: &impl Herdr, index_text: bool) -> Result<Self> {
-        let catalog = Self::load_history(paths, index_text)?;
-        catalog.with_live_terminals(paths, hc, hc.live_terminals()?)
+        Self::reload_history(paths, index_text, &[], &mut Default::default(), None)?
+            .with_live_terminals(paths, hc, hc.live_terminals()?)
     }
 
     pub(crate) fn with_live_terminals(
@@ -233,10 +233,6 @@ impl Catalog {
             index.hide_incognito(&self.state);
         }
         Ok(self)
-    }
-
-    pub(crate) fn load_history(paths: &Paths, index_text: bool) -> Result<Self> {
-        Self::reload_history(paths, index_text, &[], &mut Default::default(), None)
     }
 
     pub(crate) fn shared_history(&self) -> Arc<[Arc<Conversation>]> {
@@ -704,7 +700,8 @@ mod tests {
         let live = Catalog::load_with_text(&paths, &hc, true).unwrap();
         assert_eq!(*hc.labels.borrow(), [("t1".into(), "private".into())]);
         // History-only searches must respect privacy after the terminal has gone.
-        let closed = Catalog::load_history(&paths, true).unwrap();
+        let closed =
+            Catalog::reload_history(&paths, true, &[], &mut Default::default(), None).unwrap();
         for catalog in [live, closed] {
             let ids: Vec<_> = catalog
                 .history()
@@ -737,7 +734,8 @@ mod tests {
         };
 
         transcript("before", "last");
-        let first = Catalog::load_history(&paths, true).unwrap();
+        let first =
+            Catalog::reload_history(&paths, true, &[], &mut Default::default(), None).unwrap();
         transcript("after", "last");
         let mut cache = HistoryCache::default();
         let second =

@@ -110,10 +110,9 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
     let (notify_ui, ready) = mpsc::sync_channel(1);
     let wake = Waker::from(Arc::new(UiWake(notify_ui.clone())));
     let mut context = Context::from_waker(&wake);
-    let (worker, catalog) =
-        CatalogReloader::start_with_wake(paths.clone(), herdr.clone(), move || {
-            let _ = notify_ui.try_send(());
-        })?;
+    let (worker, catalog) = CatalogReloader::start(paths.clone(), herdr.clone(), move || {
+        let _ = notify_ui.try_send(());
+    })?;
     let mut reload = RefreshQueue {
         worker,
         pending: VecDeque::new(),
@@ -226,7 +225,7 @@ fn perform(
                     Store::new(paths).load()?.deleted_at(&key).is_none(),
                     text::ALREADY_TRASHED.diagnostic()
                 );
-                launch::open_with_language(herdr, &entry, language)?
+                launch::open(herdr, &entry, language)?
             }
             LaunchTarget::New(folder, program) => launch::start(herdr, paths, &folder, program)?,
         },
