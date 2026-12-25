@@ -756,7 +756,12 @@ fn full_text_search_without_rg_finds_messages_older_than_the_preview() {
     tui.send("\x1b");
     tui.expect_screen("Live Chat");
     tui.send("/OLDER-codex-needle\r");
-    tui.expect_screen("Codex Notes");
+    // The list still shows every conversation until the search has begun.
+    let until = Instant::now() + Duration::from_secs(5);
+    let screen = |tui: &Tui| tui.parser.screen().contents();
+    while screen(&tui).contains("Live Chat") || !screen(&tui).contains("Codex Notes") {
+        tui.read_output(until, "the only match");
+    }
     tui.send("j");
     tui.expect_screen("OLDER-CODEX-NEEDLE");
     tui.quit();

@@ -226,8 +226,8 @@ fn saving_shortcuts_keeps_other_settings_and_reset_removes_the_table() {
     .unwrap();
     let keys = [("search".to_owned(), vec!["ctrl+f".to_owned()])].into();
     sheepdg::Config::save_keys(&paths, &keys).unwrap();
-    assert_eq!(sheepdg::Config::load_keys(&paths).unwrap(), keys);
     let config = sheepdg::Config::load(&paths).unwrap();
+    assert_eq!(config.keys, keys);
     assert_eq!(config.cleanup.idle_hours, 3);
     assert_eq!(config.language, sheepdg::Language::TraditionalChinese);
     sheepdg::Config::save_keys(&paths, &Default::default()).unwrap();

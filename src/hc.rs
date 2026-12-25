@@ -11,7 +11,7 @@ use crate::{bail, error::Result};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::i18n::{text, Language, LocalizedContext};
+use crate::i18n::{text, LocalizedContext};
 use crate::{Agent, Conversation, SessionKey};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -259,14 +259,14 @@ impl HcClient {
 pub(crate) struct HcError(Value);
 
 impl HcError {
-    pub(crate) fn message(&self, language: Language) -> String {
-        text::herdr_error(&self.0).get(language)
+    pub(crate) fn message(&self) -> String {
+        text::herdr_error(&self.0).get()
     }
 }
 
 impl std::fmt::Display for HcError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message(Language::default()))
+        f.write_str(&self.message())
     }
 }
 

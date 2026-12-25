@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crossterm::event::{KeyCode, KeyCode::*, KeyEvent, KeyModifiers};
 
-use crate::i18n::{text, Language, Translation};
+use crate::i18n::{text, Translation};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Binding {
@@ -35,15 +35,15 @@ impl Binding {
         }
     }
 
-    pub(super) fn label(&self, language: Language) -> String {
+    pub(super) fn label(&self) -> String {
         match self {
-            Plain(Char(' ')) => text::SPACE_KEY.get(language).into(),
+            Plain(Char(' ')) => text::SPACE_KEY.get().into(),
             Plain(Up) => "↑".into(),
             Plain(Down) => "↓".into(),
             Plain(Left) => "←".into(),
             Plain(Right) => "→".into(),
             Plain(code) => code.to_string(),
-            Ctrl(' ') => format!("Ctrl+{}", text::SPACE_KEY.get(language)),
+            Ctrl(' ') => format!("Ctrl+{}", text::SPACE_KEY.get()),
             Ctrl(key) => format!("Ctrl+{}", key.to_ascii_uppercase()),
             Sequence(first, second) => format!("{first}{second}"),
             Number => "1–9".into(),
@@ -278,16 +278,16 @@ impl Keymap {
         None
     }
 
-    pub(super) fn label(&self, shortcut: Shortcut, language: Language) -> String {
-        labels(self.keys(shortcut), language)
+    pub(super) fn label(&self, shortcut: Shortcut) -> String {
+        labels(self.keys(shortcut))
     }
 
     /// Replaces a default key named in a hint with the one in effect.
-    pub(super) fn hint(&self, key: &str, language: Language) -> String {
+    pub(super) fn hint(&self, key: &str) -> String {
         let current = |key: &str| {
             let (shortcut, position) = SHORTCUTS.iter().find_map(|(shortcut, keys, _)| {
                 let position = keys.iter().position(|default| {
-                    let label = default.label(language);
+                    let label = default.label();
                     label.eq_ignore_ascii_case(key) && (key.len() > 1 || label == key)
                 })?;
                 Some((*shortcut, position))
@@ -299,7 +299,7 @@ impl Keymap {
             Some(
                 keys.get(position)
                     .or(keys.first())
-                    .map_or_else(|| "—".into(), |key| key.label(language)),
+                    .map_or_else(|| "—".into(), |key| key.label()),
             )
         };
         match key {
@@ -378,20 +378,20 @@ impl Shortcut {
         name
     }
 
-    pub(super) fn description(self, language: Language) -> &'static str {
+    pub(super) fn description(self) -> &'static str {
         SHORTCUTS
             .iter()
             .find(|(shortcut, ..)| *shortcut == self)
-            .map_or("", |(_, _, description)| description.get(language))
+            .map_or("", |(_, _, description)| description.get())
     }
 }
 
-fn labels(keys: &[Binding], language: Language) -> String {
+fn labels(keys: &[Binding]) -> String {
     if keys.is_empty() {
         return "—".into();
     }
     keys.iter()
-        .map(|key| key.label(language))
+        .map(|key| key.label())
         .collect::<Vec<_>>()
         .join(" / ")
 }
@@ -538,7 +538,7 @@ mod tests {
         let (map, rejected) = Keymap::load(&swap);
         assert!(rejected.is_empty());
         assert_eq!(map.changes(), swap);
-        assert_eq!(map.hint("/", Language::English), "f");
-        assert_eq!(map.hint("gg/G", Language::English), "gg/G");
+        assert_eq!(map.hint("/"), "f");
+        assert_eq!(map.hint("gg/G"), "gg/G");
     }
 }

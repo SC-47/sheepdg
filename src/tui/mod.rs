@@ -9,7 +9,9 @@ use ratatui::{layout::Rect, widgets::ListState, Frame};
 use crate::i18n::{text, Language};
 use crate::schedules::{Schedule, ScheduleChange, ScheduleKey};
 use crate::search::{Matcher, Progress, Search};
-use crate::{Agent, Catalog, HcTerminal, ListedConversation, Message, OpenedTerminal, SessionKey};
+use crate::{
+    Agent, Catalog, Config, HcTerminal, ListedConversation, Message, OpenedTerminal, SessionKey,
+};
 use browser::FolderBrowser;
 pub use keys::KeyChanges;
 use keys::{Keymap, Shortcut};
@@ -43,12 +45,12 @@ impl Program {
         all
     }
 
-    fn label(self, language: Language) -> String {
+    fn label(self) -> String {
         match self {
             Self::Agent(agent) => agent.name().into(),
-            Self::Incognito(agent) => text::incognito(agent.name()).get(language),
-            Self::LimitReset => text::CLAUDE_RESET_TITLE.get(language).trim().into(),
-            Self::Shell => text::BASH.get(language).into(),
+            Self::Incognito(agent) => text::incognito(agent.name()).get(),
+            Self::LimitReset => text::CLAUDE_RESET_TITLE.get().trim().into(),
+            Self::Shell => text::BASH.get().into(),
         }
     }
 }
@@ -260,7 +262,6 @@ enum Focus {
 pub struct App {
     catalog: Catalog,
     home: PathBuf,
-    language: Language,
     expanded: BTreeSet<PathBuf>,
     opened_trees: BTreeSet<SessionKey>,
     query: String,
@@ -306,7 +307,6 @@ impl App {
             captured_left_click: false,
             catalog,
             home,
-            language: Language::default(),
             expanded: BTreeSet::new(),
             opened_trees: BTreeSet::new(),
             query: String::new(),
@@ -338,23 +338,21 @@ impl App {
         }
     }
 
-    pub fn with_language(mut self, language: Language) -> Self {
-        self.language = language;
-        self
-    }
-
-    pub fn with_keep_awake(mut self, on: bool) -> Self {
-        self.keep_awake = on;
+    /// Uses the saved settings, with a warning for shortcuts that are invalid
+    /// or conflict with another.
+    pub fn with_config(mut self, config: &Config) -> Self {
+        self.keep_awake = config.keep_awake;
+        let (keys, rejected) = Keymap::load(&config.keys);
+        self.keys = keys;
+        if !rejected.is_empty() {
+            self.status(text::keys_rejected(rejected.join(", ")).get());
+        }
         self
     }
 
     /// Whether the computer should stay awake now.
     pub fn wants_awake(&self) -> bool {
         self.keep_awake && self.catalog.working()
-    }
-
-    pub fn language(&self) -> Language {
-        self.language
     }
 
     pub fn rows(&self) -> Vec<Row<'_>> {
@@ -509,7 +507,7 @@ impl App {
         if let Some(matcher) = self.matcher.as_ref().filter(|_| self.full_text) {
             let rows = self.catalog.searchable();
             self.search = Some(Search::start(matcher.clone(), rows));
-            self.status = Some(text::SEARCHING.get(self.language).into());
+            self.status = Some(text::SEARCHING.get().into());
         }
     }
 
@@ -998,12 +996,12 @@ impl App {
             Some(Row::Folder(folder)) => self.menu = Some(Menu::Folder(folder.to_path_buf())),
             // Claude Code cannot resume a subagent, and its file belongs to its parent.
             Some(Row::Conversation { entry }) if entry.conversation.subagent => {
-                self.status(text::SUBAGENT_READ_ONLY.get(self.language).into());
+                self.status(text::SUBAGENT_READ_ONLY.get().into());
             }
             Some(Row::Conversation { entry }) => {
                 self.menu = Some(Menu::Conversation(
                     entry.conversation.key(),
-                    row_title(&entry, self.language).to_owned(),
+                    row_title(&entry).to_owned(),
                     entry.running(),
                 ));
             }
@@ -1125,12 +1123,13 @@ impl App {
             (Menu::Manage, KeyCode::Char('4')) => self.open_view(View::Keys),
             (Menu::Manage, KeyCode::Char('7')) => {
                 self.menu = None;
-                self.language = match self.language {
+                let language = match Language::current() {
                     Language::English => Language::TraditionalChinese,
                     Language::TraditionalChinese => Language::English,
                 };
-                self.status(text::LANGUAGE_SWITCHED.get(self.language).into());
-                return Some(Action::SaveLanguage(self.language));
+                language.show();
+                self.status(text::LANGUAGE_SWITCHED.get().into());
+                return Some(Action::SaveLanguage(language));
             }
             (Menu::Manage, KeyCode::Char('5')) => {
                 let keep = self.live.as_ref().map(|live| live.address.as_str());
@@ -1142,7 +1141,7 @@ impl App {
                     .collect();
                 self.menu = None;
                 if idle.is_empty() {
-                    self.status(text::NO_IDLE.get(self.language).into());
+                    self.status(text::NO_IDLE.get().into());
                 } else {
                     self.menu = Some(Menu::ConfirmCloseIdle(idle));
                 }
@@ -1310,8 +1309,8 @@ fn shell_target(terminal: &HcTerminal) -> OpenedTerminal {
     }
 }
 
-fn row_title<'a>(row: &ListedConversation<'a>, language: Language) -> &'a str {
-    row.title.unwrap_or(text::UNTITLED.get(language))
+fn row_title<'a>(row: &ListedConversation<'a>) -> &'a str {
+    row.title.unwrap_or(text::UNTITLED.get())
 }
 
 #[cfg(test)]

@@ -6,11 +6,11 @@ use std::{
 };
 
 use crate::error::Result;
-use serde::Deserialize;
-use tempfile::NamedTempFile;
+use serde::{Deserialize, Deserializer};
 
 use crate::{
     i18n::{text, Language, LocalizedContext},
+    store::replace_file,
     tui::KeyChanges,
     Agent,
 };
@@ -88,13 +88,28 @@ fn base_dirs(home: &Path) -> (PathBuf, PathBuf) {
     )
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(default)]
 pub struct Config {
     pub language: Language,
     /// Keep the computer awake while an agent works.
     pub keep_awake: bool,
     pub cleanup: CleanupConfig,
+    /// The changed shortcuts.
+    #[serde(deserialize_with = "keys")]
+    pub keys: KeyChanges,
+}
+
+/// A shortcut that is not a list of keys stays as an unusable key, so that
+/// only it is rejected.
+fn keys<'de, D: Deserializer<'de>>(config: D) -> std::result::Result<KeyChanges, D::Error> {
+    let keys = toml::Table::deserialize(config)?.into_iter();
+    Ok(keys
+        .map(|(name, keys)| {
+            let keys = keys.try_into().unwrap_or_else(|_| vec![String::new()]);
+            (name, keys)
+        })
+        .collect())
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
@@ -134,33 +149,6 @@ impl Config {
         Self::save(paths, "keep_awake", Some(on.into()))
     }
 
-    /// The changed shortcuts under `[keys]`. One that is not a list of keys
-    /// stays as an unusable key, so that only it is rejected.
-    pub fn load_keys(paths: &Paths) -> Result<KeyChanges> {
-        #[derive(Default, Deserialize)]
-        #[serde(default)]
-        struct Saved {
-            keys: toml::Table,
-        }
-        let path = &paths.config_file;
-        match fs::read_to_string(path) {
-            Ok(contents) => toml::from_str::<Saved>(&contents)
-                .map(|saved| {
-                    let keys = saved.keys.into_iter();
-                    keys.map(|(name, keys)| {
-                        (
-                            name,
-                            keys.try_into().unwrap_or_else(|_| vec![String::new()]),
-                        )
-                    })
-                    .collect()
-                })
-                .localized_context(|| text::parse_path(path.display())),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(KeyChanges::new()),
-            Err(error) => Err(error).localized_context(|| text::read_path(path.display())),
-        }
-    }
-
     pub fn save_keys(paths: &Paths, keys: &KeyChanges) -> Result<()> {
         let value = (!keys.is_empty())
             .then(|| toml::Value::try_from(keys))
@@ -192,18 +180,7 @@ impl Config {
 
         let dir = path.parent().expect("config path includes a directory");
         fs::create_dir_all(dir).localized_context(|| text::create_path(dir.display()))?;
-        let save = || -> std::io::Result<()> {
-            let mut file = NamedTempFile::new_in(dir)?;
-            file.write_all(contents.as_bytes())?;
-            match fs::metadata(&path) {
-                Ok(metadata) => file.as_file().set_permissions(metadata.permissions())?,
-                Err(error) if error.kind() == ErrorKind::NotFound => (),
-                Err(error) => return Err(error),
-            }
-            file.as_file().sync_all()?;
-            file.persist(&path)?;
-            Ok(())
-        };
-        save().localized_context(|| text::save_config(path.display()))
+        replace_file(&path, |file| Ok(file.write_all(contents.as_bytes())?))
+            .localized_context(|| text::save_config(path.display()))
     }
 }

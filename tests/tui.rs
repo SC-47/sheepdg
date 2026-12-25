@@ -12,7 +12,7 @@ use ratatui::{backend::TestBackend, layout::Rect, widgets::Block, Terminal};
 use sheepdg::{
     stream::{Grid, StreamSource, TerminalStream, Update},
     tui::{Action, App, LaunchTarget, Program, Row},
-    Agent, Catalog, Conversation, HcTerminal, Herdr, Language, OpenedTerminal, Paths,
+    Agent, Catalog, Config, Conversation, HcTerminal, Herdr, Language, OpenedTerminal, Paths,
     StartTerminal, State,
 };
 
@@ -118,7 +118,8 @@ fn app_with_state(
         ).unwrap())
         .into_iter()
         .collect();
-    App::new(Catalog::new(&paths, state, rows, terminals), home).with_language(language)
+    language.show();
+    App::new(Catalog::new(&paths, state, rows, terminals), home)
 }
 
 fn press(app: &mut App, keys: impl IntoIterator<Item = KeyCode>) {
@@ -193,7 +194,8 @@ fn folder_browser_fixture(language: Language, selected: bool) -> (App, tempfile:
         state.toggle_pin(home.join("project"));
     }
     let catalog = Catalog::new(&paths, state, vec![], vec![]);
-    let mut app = App::new(catalog, home).with_language(language);
+    language.show();
+    let mut app = App::new(catalog, home);
     press(&mut app, "m1".chars().map(KeyCode::Char));
     (app, fixture)
 }
@@ -701,7 +703,7 @@ fn live_shells_share_folder_order_and_title_search() {
             KeyCode::Char(' '),
         ],
     );
-    let mut app = app.with_language(Language::TraditionalChinese);
+    Language::TraditionalChinese.show();
     app.sync_stream(
         &PaintFixture {
             address: "t27",
@@ -1533,7 +1535,10 @@ fn shortcuts_can_be_changed_and_hints_follow() {
     assert!(screen(&mut app, 120, 20).contains("q▏"));
 
     // The saved form restores the same keys.
-    let mut app = self::app(1, false, false).with_keys(&keys);
+    let mut app = self::app(1, false, false).with_config(&Config {
+        keys,
+        ..Config::default()
+    });
     assert!(screen(&mut app, 120, 20).contains("gx Search"));
 }
 
@@ -1628,7 +1633,10 @@ fn a_conflicting_shortcut_is_refused_until_the_user_decides() {
 #[test]
 fn invalid_saved_shortcuts_warn_and_use_the_defaults() {
     let keys = [("search".to_owned(), vec!["f".to_owned()])].into();
-    let mut app = app(1, false, false).with_keys(&keys);
+    let mut app = app(1, false, false).with_config(&Config {
+        keys,
+        ..Config::default()
+    });
     let list = screen(&mut app, 120, 20);
     assert!(list.contains("use their defaults: search"), "{list}");
     press(&mut app, [KeyCode::Char('/'), KeyCode::Char('z')]);
@@ -1650,6 +1658,10 @@ fn staying_awake_is_off_until_turned_on_in_manage() {
 
 #[test]
 fn the_computer_stays_awake_only_while_an_agent_works() {
+    let config = Config {
+        keep_awake: true,
+        ..Config::default()
+    };
     let home = PathBuf::from("/fixture");
     let paths = Paths::new(home.clone(), &home, &home);
     for (state, awake) in [("working", true), ("idle", false), ("done", false)] {
@@ -1660,6 +1672,6 @@ fn the_computer_stays_awake_only_while_an_agent_works() {
         let catalog = Catalog::new(&paths, State::default(), vec![], vec![terminal]);
         let app = App::new(catalog, home.clone());
         assert!(!app.wants_awake());
-        assert_eq!(app.with_keep_awake(true).wants_awake(), awake, "{state}");
+        assert_eq!(app.with_config(&config).wants_awake(), awake, "{state}");
     }
 }

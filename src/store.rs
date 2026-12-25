@@ -2,7 +2,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::{BufReader, ErrorKind, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use crate::error::Result;
@@ -143,17 +143,26 @@ impl Store {
         lock.lock().localized_context(|| text::LOCK_STATE)?;
         let mut state = self.load()?;
         let result = change(&mut state)?;
-        self.write(&state).localized_context(|| text::SAVE_STATE)?;
+        let contents = serde_json::to_string_pretty(&state)?;
+        replace_file(&self.dir.join("state.json"), |file| {
+            Ok(writeln!(file, "{contents}")?)
+        })
+        .localized_context(|| text::SAVE_STATE)?;
         Ok(result)
     }
+}
 
-    fn write(&self, state: &State) -> Result<()> {
-        let mut file = NamedTempFile::new_in(&self.dir)?;
-        serde_json::to_writer_pretty(&mut file, state)?;
-        writeln!(file)?;
-        file.as_file().sync_all()?;
-        file.persist(self.dir.join("state.json"))?;
-        File::open(&self.dir)?.sync_all()?;
-        Ok(())
+/// Writes a file so that a reader, or a crash, never sees half of it.
+pub(crate) fn replace_file(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Result<()> {
+    let dir = path.parent().expect("the path includes a folder");
+    let mut file = NamedTempFile::new_in(dir)?;
+    match fs::metadata(path) {
+        Ok(metadata) => file.as_file().set_permissions(metadata.permissions())?,
+        Err(error) if error.kind() == ErrorKind::NotFound => (),
+        Err(error) => return Err(error.into()),
     }
+    write(file.as_file_mut())?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(File::open(dir)?.sync_all()?)
 }

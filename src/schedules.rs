@@ -535,7 +535,7 @@ mod tests {
             (Language::English, "Rule  07:00"),
             (Language::TraditionalChinese, "規則  07:00"),
         ] {
-            app = app.with_language(language);
+            language.show();
             let mut terminal = Terminal::new(TestBackend::new(70, 24)).unwrap();
             terminal.draw(|frame| app.draw(frame)).unwrap();
             // A wide character is followed by an empty cell.

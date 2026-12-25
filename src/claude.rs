@@ -2,20 +2,20 @@
 //! `projects/<folder>/<id>/subagents/**/agent-*.jsonl` for its subagents.
 
 use std::{
-    fs::{self, File},
-    io::{self, BufRead, BufReader, Write},
+    fs,
+    io::{self, Write},
     path::Path,
     sync::Arc,
 };
 
 use serde_json::Value;
-use tempfile::NamedTempFile;
 
 use crate::{
     agent::Spec,
     ensure,
     error::Result,
     i18n::{text as texts, LocalizedContext},
+    store::replace_file,
     transcript::{
         content_text, entries, jsonl_files, newest, render_value, text, timestamp, Draft, Format,
         Transcripts,
@@ -242,36 +242,31 @@ fn remove_if_present(path: &Path, remove: impl FnOnce(&Path) -> io::Result<()>) 
 
 fn filter_history(home: &Path, id: &str) -> Result<()> {
     let path = home.join("history.jsonl");
-    let file = match File::open(&path) {
+    let modified = |path| fs::metadata(path).and_then(|file| file.modified());
+    let (rows, before) = match fs::read(&path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        result => result.localized_context(|| texts::open_path(path.display()))?,
+        rows => (
+            rows.localized_context(|| texts::open_path(path.display()))?,
+            modified(&path)?,
+        ),
     };
-    let before = file.metadata()?;
-    let mut reader = BufReader::new(file);
-    let mut output = NamedTempFile::new_in(home)?;
-    let mut line = Vec::new();
-    let mut changed = false;
-    while reader.read_until(b'\n', &mut line)? != 0 {
-        if serde_json::from_slice::<Value>(&line)
-            .ok()
-            .is_some_and(|row| row["sessionId"].as_str() == Some(id))
-        {
-            changed = true;
-        } else {
-            output.write_all(&line)?;
-        }
-        line.clear();
+    let kept: Vec<_> = rows
+        .split_inclusive(|byte| *byte == b'\n')
+        .filter(|line| {
+            let row = serde_json::from_slice::<Value>(line);
+            !row.is_ok_and(|row| row["sessionId"] == id)
+        })
+        .collect();
+    let kept = kept.concat();
+    if kept.len() == rows.len() {
+        return Ok(());
     }
-    if changed {
-        output.as_file().set_permissions(before.permissions())?;
-        output.as_file().sync_all()?;
-        let current = fs::metadata(&path)?;
+    replace_file(&path, |file| {
+        file.write_all(&kept)?;
         ensure!(
-            before.len() == current.len() && before.modified()? == current.modified()?,
+            fs::metadata(&path)?.len() == rows.len() as u64 && modified(&path)? == before,
             texts::HISTORY_CHANGED.diagnostic()
         );
-        output.persist(&path)?;
-        File::open(home)?.sync_all()?;
-    }
-    Ok(())
+        Ok(())
+    })
 }

@@ -9,7 +9,7 @@ use ratatui::{
 };
 
 use super::{input, links, shell_target, Action, App, Focus, LaunchTarget, Row, View};
-use crate::i18n::{text, Language};
+use crate::i18n::{explain, text};
 use crate::{
     error::Result,
     stream::{Grid, StreamSource, TerminalStream, Update},
@@ -184,11 +184,11 @@ impl App {
                 }
                 Ok(Some(Update::End(reason))) => {
                     let reason = if reason == "closed" {
-                        text::CLOSED.get(self.language)
+                        text::CLOSED.get()
                     } else {
                         &reason
                     };
-                    self.status(text::terminal_ended(reason).get(self.language));
+                    self.status(text::terminal_ended(reason).get());
                     self.live = None;
                     self.opened = None;
                     self.focus = Focus::List;
@@ -335,19 +335,12 @@ impl LivePane {
         LinkMouse::PassThrough
     }
 
-    pub(super) fn render(
-        &self,
-        frame: &mut Frame<'_>,
-        area: Rect,
-        block: Block,
-        language: Language,
-        typing: bool,
-    ) {
+    pub(super) fn render(&self, frame: &mut Frame<'_>, area: Rect, block: Block, typing: bool) {
         let inner = block.inner(area);
-        let mode = if typing { text::INPUT } else { text::WATCH }.get(language);
+        let mode = if typing { text::INPUT } else { text::WATCH }.get();
         frame.render_widget(block.title(format!(" {mode} · {} ", self.name)), area);
         if let Some(error) = &self.error {
-            let message = text::connect_failed(language.error(error.as_ref())).get(language);
+            let message = text::connect_failed(explain(error)).get();
             frame.render_widget(Paragraph::new(message).wrap(Default::default()), inner);
             return;
         }

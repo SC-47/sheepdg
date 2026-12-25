@@ -27,13 +27,13 @@ use sheepdg::error::Result;
 use sheepdg::{
     awake::Awake,
     cleanup,
-    i18n::{text, LocalizedContext},
+    i18n::{explain, text, LocalizedContext},
     now_ms,
     reload::CatalogReloader,
     schedules::{self, ScheduleChange},
     trash::{move_to_trash, purge_trash},
     tui::{launch, links, Action, App, FolderAction, LaunchTarget},
-    Config, HcClient, Herdr, Language, Paths, Store,
+    Config, HcClient, Herdr, Paths, Store,
 };
 
 fn main() -> ExitCode {
@@ -48,27 +48,23 @@ fn main() -> ExitCode {
         // heap even after previous large frees raise glibc's adaptive cutoff.
         libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024);
     }
-    let mut language = Language::default();
-    let result = (|| {
-        let paths = Paths::from_env()?;
-        if let Ok(config) = Config::load(&paths) {
-            language = config.language;
+    let result = Paths::from_env().and_then(|paths| {
+        let config = Config::load(&paths);
+        if let Ok(config) = &config {
+            config.language.show();
         }
-        run(&paths, &HcClient::default(), &mut language)
-    })();
+        run(&paths, &HcClient::default(), config)
+    });
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!(
-                "{}",
-                text::cli_error(language.error(error.as_ref())).get(language)
-            );
+            eprintln!("{}", text::cli_error(explain(&error)).get());
             ExitCode::FAILURE
         }
     }
 }
 
-fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
+fn run(paths: &Paths, herdr: &HcClient, config: Result<Config>) -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
         [] => {}
@@ -77,8 +73,8 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
                 [] => false,
                 [flag] if flag == "--dry-run" => true,
                 [flag] if flag == "--help" || flag == "-h" => {
-                    println!("{}", text::CLEANUP_USAGE.get(*language));
-                    println!("{}", text::CLEANUP_HELP.get(*language));
+                    println!("{}", text::CLEANUP_USAGE.get());
+                    println!("{}", text::CLEANUP_HELP.get());
                     return Ok(());
                 }
                 _ => sheepdg::bail!(text::CLEANUP_USAGE.diagnostic()),
@@ -87,15 +83,22 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
                 // Ends a Stay Awake that a crash left on.
                 drop(Awake::new(&paths.data_dir));
             }
-            return cleanup::run(paths, herdr, dry_run, now_ms(), &mut io::stdout().lock());
+            return cleanup::run(
+                paths,
+                herdr,
+                config?.cleanup,
+                dry_run,
+                now_ms(),
+                &mut io::stdout().lock(),
+            );
         }
         [flag] if flag == "--version" || flag == "-V" => {
             println!("sheepdg {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
         [flag] if flag == "--help" || flag == "-h" => {
-            println!("{}", text::USAGE.get(*language));
-            println!("{}", text::LANGUAGE_HELP.get(*language));
+            println!("{}", text::USAGE.get());
+            println!("{}", text::LANGUAGE_HELP.get());
             return Ok(());
         }
         _ => sheepdg::bail!(text::USAGE.diagnostic()),
@@ -110,17 +113,10 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
         worker,
         pending: VecDeque::new(),
     };
-    let mut app = App::new(catalog, paths.home.clone()).with_language(*language);
-    app = match Config::load_keys(paths) {
-        Ok(keys) => app.with_keys(&keys),
-        Err(error) => {
-            app.status(language.error(error.as_ref()));
-            app
-        }
-    };
-    match Config::load(paths) {
-        Ok(config) => app = app.with_keep_awake(config.keep_awake),
-        Err(error) => app.status(language.error(error.as_ref())),
+    let mut app = App::new(catalog, paths.home.clone());
+    match config {
+        Ok(config) => app = app.with_config(&config),
+        Err(error) => app.status(explain(&error)),
     }
     let mut awake = Awake::new(&paths.data_dir);
     let mut screen = Screen::new()?;
@@ -132,7 +128,7 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
         let action = loop {
             let catalog_changed = reload.poll(&mut app);
             if let Err(error) = awake.set(app.wants_awake()) {
-                app.status(app.language().error(error.as_ref()));
+                app.status(explain(&error));
             }
             let (stream_changed, action) = app.poll_stream();
             if action.is_some() {
@@ -173,9 +169,8 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
         if action == Action::Quit {
             return Ok(());
         }
-        *language = app.language();
         if let Err(error) = perform(action, &mut app, &mut reload, paths, herdr) {
-            app.status(text::action_failed(language.error(error.as_ref())).get(*language));
+            app.status(text::action_failed(explain(&error)).get());
         }
     }
 }
@@ -199,7 +194,6 @@ fn perform(
     paths: &Paths,
     herdr: &(impl Herdr + Sync),
 ) -> Result<()> {
-    let language = app.language();
     let new_session = matches!(action, Action::Launch(LaunchTarget::New(..)));
     let opened = match action {
         Action::Launch(target) => match target {
@@ -211,15 +205,13 @@ fn perform(
                     Store::new(paths).load()?.deleted_at(&key).is_none(),
                     text::ALREADY_TRASHED.diagnostic()
                 );
-                launch::open(herdr, &entry, language)?
+                launch::open(herdr, &entry)?
             }
             LaunchTarget::New(folder, program) => launch::start(herdr, paths, &folder, program)?,
         },
         Action::CloseShell(address) => {
             herdr.kill(&address)?;
-            return reload.request(AfterRefresh::Status(
-                text::SHELL_CLOSED.get(language).into(),
-            ));
+            return reload.request(AfterRefresh::Status(text::SHELL_CLOSED.get().into()));
         }
         Action::SaveWidth(percent) => {
             return Store::new(paths).update(|state| {
@@ -259,24 +251,22 @@ fn perform(
                     }
                 })
             })?;
-            return reload.request(AfterRefresh::Status(message.get(language).into()));
+            return reload.request(AfterRefresh::Status(message.get().into()));
         }
         Action::Trash(key, close) => {
             move_to_trash(paths, herdr, &key, close)?;
-            return reload.request(AfterRefresh::Status(
-                text::MOVED_TO_TRASH.get(language).into(),
-            ));
+            return reload.request(AfterRefresh::Status(text::MOVED_TO_TRASH.get().into()));
         }
         Action::Restore(key) => {
             Store::new(paths).update(|state| {
                 state.restore(&key);
                 Ok(())
             })?;
-            return reload.request(AfterRefresh::Status(text::RESTORED.get(language).into()));
+            return reload.request(AfterRefresh::Status(text::RESTORED.get().into()));
         }
         Action::Purge(key, close) => {
             purge_trash(paths, herdr, &key, close)?;
-            return reload.request(AfterRefresh::Status(text::PURGED.get(language).into()));
+            return reload.request(AfterRefresh::Status(text::PURGED.get().into()));
         }
         Action::SaveKeepAwake(on) => {
             return Config::save_keep_awake(paths, on);
@@ -284,9 +274,7 @@ fn perform(
         Action::SaveKeys(keys) => return Config::save_keys(paths, &keys),
         Action::CloseIdle(addresses) => {
             let closed = cleanup::close_idle(herdr, &addresses)?;
-            return reload.request(AfterRefresh::Status(
-                text::closed_idle(closed).get(language),
-            ));
+            return reload.request(AfterRefresh::Status(text::closed_idle(closed).get()));
         }
         Action::RefreshUsage => {
             app.start_usage(paths);
@@ -310,8 +298,8 @@ fn perform(
             schedules::change(&key, change)?;
             app.status(
                 match change {
-                    ScheduleChange::Toggle => text::SCHEDULE_UPDATED.get(language),
-                    ScheduleChange::Run => text::SCHEDULE_STARTED.get(language),
+                    ScheduleChange::Toggle => text::SCHEDULE_UPDATED.get(),
+                    ScheduleChange::Run => text::SCHEDULE_STARTED.get(),
                 }
                 .into(),
             );
@@ -320,7 +308,7 @@ fn perform(
         }
         Action::SetScheduleTime(key, time) => {
             schedules::set_time(&key, &time)?;
-            app.status(text::SCHEDULE_UPDATED.get(language).into());
+            app.status(text::SCHEDULE_UPDATED.get().into());
             refresh_schedules(app, paths);
             return Ok(());
         }
@@ -336,7 +324,7 @@ fn perform(
     app.open_terminal(opened, new_session);
     let refresh = reload.request(after);
     if let Err(error) = refresh {
-        app.append_status(text::refresh_failed(language.error(error.as_ref())).get(language));
+        app.append_status(text::refresh_failed(explain(&error)).get());
     }
     Ok(())
 }
@@ -344,7 +332,7 @@ fn perform(
 fn refresh_schedules(app: &mut App, paths: &Paths) {
     match schedules::list(paths) {
         Ok(rows) => app.update_schedules(rows),
-        Err(error) => app.status(app.language().error(error.as_ref())),
+        Err(error) => app.status(explain(&error)),
     }
 }
 
@@ -391,12 +379,12 @@ impl RefreshQueue {
                 }
             }
             Err(error) => {
-                let message = app.language().error(error.as_ref());
+                let message = explain(&error);
                 match after {
                     AfterRefresh::Launch(_) => {
-                        app.append_status(text::refresh_failed(message).get(app.language()));
+                        app.append_status(text::refresh_failed(message).get());
                     }
-                    _ => app.status(text::action_failed(message).get(app.language())),
+                    _ => app.status(text::action_failed(message).get()),
                 }
             }
         }

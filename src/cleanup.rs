@@ -6,10 +6,10 @@ use std::{
 
 use crate::{ensure, error::Result};
 
-use crate::i18n::text;
+use crate::i18n::{explain, text};
 use crate::{
     trash::{live_terminals, purge},
-    Agent, Config, HcTerminal, Herdr, Paths, Store,
+    Agent, CleanupConfig, HcTerminal, Herdr, Paths, Store,
 };
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
@@ -18,13 +18,11 @@ const DAY_MS: i64 = 24 * HOUR_MS;
 pub fn run(
     paths: &Paths,
     hc: &impl Herdr,
+    config: CleanupConfig,
     dry_run: bool,
     now: i64,
     out: &mut impl Write,
 ) -> Result<()> {
-    let config = Config::load(paths)?;
-    let language = config.language;
-    let config = config.cleanup;
     let store = Store::new(paths);
     let state = store.load()?;
     let mut terminals = live_terminals(paths, hc)?;
@@ -54,8 +52,7 @@ pub fn run(
                     writeln!(
                         out,
                         "{}",
-                        text::close_idle_failed(&terminal.address, language.error(error.as_ref()))
-                            .get(language)
+                        text::close_idle_failed(&terminal.address, explain(&error)).get()
                     )?;
                     continue;
                 }
@@ -68,7 +65,7 @@ pub fn run(
         } else {
             text::close_idle_done(&terminal.address)
         };
-        writeln!(out, "{}", message.get(language))?;
+        writeln!(out, "{}", message.get())?;
     }
     if !closed.is_empty() {
         if dry_run {
@@ -123,7 +120,7 @@ pub fn run(
             Some(_) => text::trashed(name),
             None => text::expired(name),
         }
-        .get(language);
+        .get();
         if !dry_run {
             let result = store.update(|state| {
                 if state.deleted_at(&key) != deleted_at
@@ -144,8 +141,7 @@ pub fn run(
                     writeln!(
                         out,
                         "{}",
-                        text::purge_failed(&target, &key.id, language.error(error.as_ref()))
-                            .get(language)
+                        text::purge_failed(&target, &key.id, explain(&error)).get()
                     )?;
                     continue;
                 }
@@ -157,11 +153,11 @@ pub fn run(
         } else {
             text::purge_done(&target, &key.id)
         };
-        writeln!(out, "{}", message.get(language))?;
+        writeln!(out, "{}", message.get())?;
     }
 
     if reported == 0 && failures == 0 {
-        writeln!(out, "{}", text::NO_CLEANUP.get(language))?;
+        writeln!(out, "{}", text::NO_CLEANUP.get())?;
     }
     ensure!(failures == 0, text::cleanup_failures(failures).diagnostic());
     Ok(())

@@ -12,7 +12,7 @@ use ratatui::{
 
 use super::{launch, screen, Action, App, LaunchTarget, Menu, Program, View};
 use crate::{
-    i18n::text,
+    i18n::{explain, text},
     usage::{self, Limit, Reset, ResetCredits, ResetOutcome, Usage, Window},
     Agent, Paths,
 };
@@ -165,22 +165,21 @@ impl App {
         &self,
         agent: Agent,
     ) -> (&'static str, Vec<Line<'static>>) {
-        let language = self.language;
         if agent == Agent::Claude {
             return (
-                text::CLAUDE_RESET_TITLE.get(language),
+                text::CLAUDE_RESET_TITLE.get(),
                 vec![
-                    Line::from(text::CLAUDE_RESET_WARNING.get(language)),
-                    Line::from(text::CLAUDE_RESET_CONFIRM.get(language)),
+                    Line::from(text::CLAUDE_RESET_WARNING.get()),
+                    Line::from(text::CLAUDE_RESET_CONFIRM.get()),
                 ],
             );
         }
         let mut lines = Vec::new();
         if let Some(row) = self.usage_row(agent) {
             if let Some(credits) = row.reset_credits {
-                lines.push(Line::from(text::resets_left(credits.count).get(language)));
+                lines.push(Line::from(text::resets_left(credits.count).get()));
             }
-            lines.push(Line::from(text::CODEX_RESET_WARNING.get(language)));
+            lines.push(Line::from(text::CODEX_RESET_WARNING.get()));
             if let Ok(Some(limits)) = &row.limits {
                 lines.extend(limits.iter().map(|limit| {
                     let window = self.limit_window(limit);
@@ -188,21 +187,20 @@ impl App {
                         Some(model) => format!("{model} · {window}"),
                         None => window,
                     };
-                    let used = text::usage_used(limit.used_percent).get(language);
+                    let used = text::usage_used(limit.used_percent).get();
                     Line::from(format!("{label}  {used}"))
                 }));
             }
         }
-        lines.push(Line::from(text::CODEX_RESET_CONFIRM.get(language)));
-        (text::CODEX_RESET_TITLE.get(language), lines)
+        lines.push(Line::from(text::CODEX_RESET_CONFIRM.get()));
+        (text::CODEX_RESET_TITLE.get(), lines)
     }
 
     pub(super) fn render_usage(&mut self, frame: &mut Frame<'_>, body: Rect) {
-        let language = self.language;
         let mut lines = Vec::new();
         let mut options = Vec::new();
         if self.usage.resetting.is_some() {
-            lines.push(Line::from(text::USAGE_RESETTING.get(language)).yellow());
+            lines.push(Line::from(text::USAGE_RESETTING.get()).yellow());
         } else if let Some(outcome) = self.usage.reset_status {
             let status = match outcome {
                 ResetOutcome::Reset => text::USAGE_RESET_DONE,
@@ -210,7 +208,7 @@ impl App {
                 ResetOutcome::NoCredit => text::USAGE_RESET_NONE,
                 ResetOutcome::Unconfirmed => text::USAGE_RESET_UNCONFIRMED,
             };
-            lines.push(Line::from(status.get(language)).yellow());
+            lines.push(Line::from(status.get()).yellow());
         }
         for row in &self.usage.rows {
             if matches!(row.limits, Ok(None)) {
@@ -220,8 +218,7 @@ impl App {
             let limits = match &row.limits {
                 Ok(limits) => limits.as_deref().unwrap_or_default(),
                 Err(error) => {
-                    lines
-                        .push(Line::from(format!("  {}", language.error(error.as_ref()))).yellow());
+                    lines.push(Line::from(format!("  {}", explain(error))).yellow());
                     &[]
                 }
             };
@@ -236,7 +233,7 @@ impl App {
             for model in models {
                 lines.push(Line::from(vec![
                     Span::raw(format!("  {model}")).bold().magenta(),
-                    Span::raw(format!("  {}", text::USAGE_SEPARATE.get(language))).dim(),
+                    Span::raw(format!("  {}", text::USAGE_SEPARATE.get())).dim(),
                 ]));
                 lines.extend(
                     limits
@@ -250,7 +247,7 @@ impl App {
                     .reset_credits
                     .map(|credits| self.codex_reset_line(credits)),
                 Agent::Claude if matches!(row.limits, Ok(Some(_))) => {
-                    Some(Line::from(text::CLAUDE_RESET_OPTION.get(language)))
+                    Some(Line::from(text::CLAUDE_RESET_OPTION.get()))
                 }
                 Agent::Claude => None,
             };
@@ -267,16 +264,16 @@ impl App {
             lines.push(Line::default());
         }
         if self.usage.loading.is_some() {
-            lines.push(Line::from(text::USAGE_LOADING.get(language)).yellow());
+            lines.push(Line::from(text::USAGE_LOADING.get()).yellow());
         } else if lines.is_empty() {
-            lines.push(Line::from(text::USAGE_NO_AGENTS.get(language)).yellow());
+            lines.push(Line::from(text::USAGE_NO_AGENTS.get()).yellow());
         }
         let title = if self.usage_remaining {
             text::USAGE_LEFT_TITLE
         } else {
             text::USAGE_USED_TITLE
         };
-        let block = self.pane_block(title.get(language), true);
+        let block = self.pane_block(title.get(), true);
         let inner = block.inner(body);
         let wrap = Wrap { trim: false };
         self.usage.reset_lines.clear();
@@ -308,9 +305,8 @@ impl App {
     }
 
     fn codex_reset_line(&self, credits: ResetCredits) -> Line<'static> {
-        let language = self.language;
         if credits.count == 0 {
-            return Line::from(text::resets_left(0).get(language)).dim();
+            return Line::from(text::resets_left(0).get()).dim();
         }
         let label = match credits
             .first_expiry
@@ -320,20 +316,18 @@ impl App {
             Some(at) => text::use_reset_expiry(credits.count, at),
             None => text::use_reset(credits.count),
         };
-        Line::from(label.get(language))
+        Line::from(label.get())
     }
 
     fn limit_window(&self, limit: &Limit) -> String {
-        let language = self.language;
         match limit.window {
-            Window::Session => text::USAGE_SESSION.get(language).to_owned(),
-            Window::Week => text::USAGE_WEEK.get(language).to_owned(),
-            Window::Hours(hours) => text::usage_hours(hours).get(language),
+            Window::Session => text::USAGE_SESSION.get().to_owned(),
+            Window::Week => text::USAGE_WEEK.get().to_owned(),
+            Window::Hours(hours) => text::usage_hours(hours).get(),
         }
     }
 
     fn limit_line(&self, limit: &Limit) -> Line<'static> {
-        let language = self.language;
         let left = 100 - limit.used_percent;
         let (percent, label) = if self.usage_remaining {
             (left, text::usage_left(format_args!("{left:>3}")))
@@ -353,14 +347,14 @@ impl App {
             Span::raw(format!("    {window}{}", " ".repeat(padding))),
             Span::styled("█".repeat(filled), Style::new().fg(color)),
             Span::raw("░".repeat(BAR - filled)).dim(),
-            Span::styled(format!("  {}", label.get(language)), Style::new().fg(color)),
+            Span::styled(format!("  {}", label.get()), Style::new().fg(color)),
         ];
         let resets = limit.resets.as_ref().map(|resets| match resets {
             Reset::Text(at) => at.clone(),
             Reset::At(at) => screen::local_time(*at),
         });
         if let Some(at) = resets {
-            spans.push(Span::raw(format!("  {}", text::usage_resets(at).get(language))).dim());
+            spans.push(Span::raw(format!("  {}", text::usage_resets(at).get())).dim());
         }
         Line::from(spans)
     }

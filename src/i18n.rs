@@ -1,6 +1,6 @@
 //! English and Traditional Chinese strings owned by sheepdg.
 
-use std::{borrow::Cow, fmt};
+use std::{borrow::Cow, cell::Cell, fmt};
 
 use serde::{Deserialize, Serialize};
 
@@ -22,8 +22,9 @@ pub struct Translation<T> {
 }
 
 impl<T> Translation<T> {
-    pub fn get(self, language: Language) -> T {
-        match language {
+    /// The text in the language of this thread.
+    pub fn get(self) -> T {
+        match Language::current() {
             Language::English => self.english,
             Language::TraditionalChinese => self.traditional_chinese,
         }
@@ -58,7 +59,7 @@ pub struct Diagnostic {
 
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.text.english)
+        f.write_str(&self.text.clone().get())
     }
 }
 
@@ -70,21 +71,29 @@ impl std::error::Error for Diagnostic {
     }
 }
 
+thread_local! {
+    /// Only the thread that draws or prints shows texts.
+    static LANGUAGE: Cell<Language> = const { Cell::new(Language::English) };
+}
+
 impl Language {
-    pub fn error(self, error: &(dyn std::error::Error + 'static)) -> String {
-        std::iter::successors(Some(error), |cause| cause.source())
-            .map(|cause| {
-                if let Some(diagnostic) = cause.downcast_ref::<Diagnostic>() {
-                    diagnostic.text.clone().get(self).into_owned()
-                } else if let Some(error) = cause.downcast_ref::<crate::hc::HcError>() {
-                    error.message(self)
-                } else {
-                    cause.to_string()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(": ")
+    pub fn current() -> Self {
+        LANGUAGE.get()
     }
+
+    /// Changes what the texts of this thread are in.
+    pub fn show(self) {
+        LANGUAGE.set(self);
+    }
+}
+
+/// An error with all its causes.
+pub fn explain(error: &Error) -> String {
+    let first: &(dyn std::error::Error + 'static) = error.as_ref();
+    std::iter::successors(Some(first), |cause| cause.source())
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ")
 }
 
 pub trait LocalizedContext<T> {

@@ -2,7 +2,7 @@ use std::{fs, path::Path};
 
 use crate::error::Result;
 
-use crate::i18n::{text, Language, LocalizedContext};
+use crate::i18n::{text, LocalizedContext};
 use crate::{
     hc::{find_live, opened_live},
     Agent, Herdr, ListedConversation, OpenedTerminal, Paths, SessionKey, StartTerminal,
@@ -10,11 +10,7 @@ use crate::{
 
 use super::{row_title, Program};
 
-pub fn open(
-    herdr: &impl Herdr,
-    entry: &ListedConversation<'_>,
-    language: Language,
-) -> Result<OpenedTerminal> {
+pub fn open(herdr: &impl Herdr, entry: &ListedConversation<'_>) -> Result<OpenedTerminal> {
     let session = entry.conversation;
     let key = session.key();
     if let Some(terminal) = find_live(herdr.live_terminals()?, &key) {
@@ -26,7 +22,7 @@ pub fn open(
     let agent = session.agent.spec();
     herdr.start(StartTerminal {
         folder: &session.folder,
-        name: row_title(entry, language),
+        name: row_title(entry),
         agent: agent.id,
         session: Some(&key),
         argv: &[agent.resume, &[&session.id]].concat(),
@@ -165,8 +161,7 @@ mod tests {
                 &FakeHerdr {
                     live: vec![live.clone()]
                 },
-                &entry,
-                Language::default()
+                &entry
             )
             .unwrap()
             .address,
@@ -182,8 +177,7 @@ mod tests {
                 &FakeHerdr {
                     live: vec![external]
                 },
-                &entry,
-                Language::default()
+                &entry
             )
             .unwrap()
             .address,
@@ -192,9 +186,7 @@ mod tests {
 
         entry.terminal = Some(&live);
         assert_eq!(
-            open(&FakeHerdr { live: vec![] }, &entry, Language::default())
-                .unwrap()
-                .address,
+            open(&FakeHerdr { live: vec![] }, &entry).unwrap().address,
             "t-new"
         );
     }
@@ -226,10 +218,7 @@ mod tests {
             let herdr = FakeHerdr {
                 live: vec![terminal],
             };
-            assert_eq!(
-                open(&herdr, &entry, Language::default()).unwrap().address,
-                "t-live"
-            );
+            assert_eq!(open(&herdr, &entry).unwrap().address, "t-live");
         }
     }
 }

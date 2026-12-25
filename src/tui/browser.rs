@@ -9,7 +9,7 @@ use ratatui::widgets::ListState;
 
 use crate::{
     error::Result,
-    i18n::{text, LocalizedContext},
+    i18n::{explain, text, LocalizedContext},
 };
 
 use super::{keys::Shortcut, Action, App, InputKind, Menu, TextInput};
@@ -239,7 +239,7 @@ impl App {
         };
         match find() {
             Ok(folder) => self.menu = Some(Menu::Folder(folder)),
-            Err(error) => self.status(self.language.error(error.as_ref())),
+            Err(error) => self.status(explain(&error)),
         }
     }
 }

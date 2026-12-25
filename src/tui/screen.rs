@@ -15,7 +15,7 @@ use crate::{schedules::Schedule, Role};
 
 /// Colors the key of each `key label` hint so a key such as `/` cannot be
 /// read as a separator between labels.
-fn key_hints<'a>(text: &'a str, keys: &Keymap, language: crate::i18n::Language) -> Vec<Line<'a>> {
+fn key_hints<'a>(text: &'a str, keys: &Keymap) -> Vec<Line<'a>> {
     let key = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
     text.lines()
         .map(|mut rest| {
@@ -38,7 +38,7 @@ fn key_hints<'a>(text: &'a str, keys: &Keymap, language: crate::i18n::Language) 
                     .or_else(|| group.split_once(' '));
                 match hint {
                     Some((k, label)) => {
-                        spans.push(Span::styled(keys.hint(k, language), key));
+                        spans.push(Span::styled(keys.hint(k), key));
                         spans.push(Span::raw(" "));
                         spans.push(Span::raw(label));
                     }
@@ -89,22 +89,21 @@ impl App {
     pub(super) fn render(&mut self, frame: &mut Frame<'_>, list_state: &mut ListState) {
         let area = frame.area();
         if let Some(Menu::BrowseFolders(browser)) = &mut self.menu {
-            Self::render_browser(frame, area, browser, self.language, &self.home, &self.keys);
+            Self::render_browser(frame, area, browser, &self.home, &self.keys);
             return;
         }
         let [header, body, footer] = self.regions(area);
         let (list, preview) = self.split_panes(body);
         self.page_height = usize::from(body.height.saturating_sub(2));
         let search = if self.full_text {
-            text::FULL_TEXT.get(self.language)
+            text::FULL_TEXT.get()
         } else {
-            text::TITLE_FOLDER.get(self.language)
+            text::TITLE_FOLDER.get()
         };
         let query = if self.editing || !self.query.is_empty() {
-            text::search(search, &self.query, if self.editing { "▏" } else { "" })
-                .get(self.language)
+            text::search(search, &self.query, if self.editing { "▏" } else { "" }).get()
         } else {
-            text::search_scope(search).get(self.language)
+            text::search_scope(search).get()
         };
         frame.render_widget(
             Paragraph::new(vec![
@@ -129,12 +128,12 @@ impl App {
                 frame,
                 list,
                 list_state,
-                text::CONVERSATIONS.get(self.language),
+                text::CONVERSATIONS.get(),
                 items,
                 if self.query.trim().is_empty() {
-                    text::NO_CONVERSATIONS.get(self.language)
+                    text::NO_CONVERSATIONS.get()
                 } else {
-                    text::NO_MATCHES.get(self.language)
+                    text::NO_MATCHES.get()
                 },
             );
             if let Some(live) = &self.live {
@@ -142,7 +141,6 @@ impl App {
                     frame,
                     preview,
                     self.pane_block("", true),
-                    self.language,
                     self.focus == Focus::Terminal,
                 );
             } else if !preview.is_empty() {
@@ -157,28 +155,28 @@ impl App {
             self.render_preview(frame, preview, None);
         }
 
-        let mut list_keys = text::LIST_HINT.get(self.language).to_owned();
-        let mut narrow_keys = text::NARROW_LIST_HINT.get(self.language).to_owned();
+        let mut list_keys = text::LIST_HINT.get().to_owned();
+        let mut narrow_keys = text::NARROW_LIST_HINT.get().to_owned();
         if matches!(self.selected(), Some(Row::Conversation { entry }) if entry.child_count > 0) {
             for keys in [&mut list_keys, &mut narrow_keys] {
-                keys.insert_str(0, text::TREE_HINT.get(self.language));
+                keys.insert_str(0, text::TREE_HINT.get());
             }
         }
         let keys = if self.focus == Focus::Terminal {
-            text::TERMINAL_HINT.get(self.language)
+            text::TERMINAL_HINT.get()
         } else if self.editing {
-            text::SEARCH_HINT.get(self.language)
+            text::SEARCH_HINT.get()
         } else if matches!(self.menu, Some(Menu::Input(..))) {
-            text::INPUT_HINT.get(self.language)
+            text::INPUT_HINT.get()
         } else if self.menu.is_some() {
-            text::MENU_HINT.get(self.language)
+            text::MENU_HINT.get()
         } else if !matches!(self.view, View::Conversations) {
             if matches!(self.view, View::Usage) {
-                text::USAGE_HINT.get(self.language)
+                text::USAGE_HINT.get()
             } else if matches!(self.view, View::Keys) {
                 self.key_page_hint()
             } else {
-                text::VIEW_HINT.get(self.language)
+                text::VIEW_HINT.get()
             }
         } else if usize::from(area.width) >= 75.max(Line::from(list_keys.as_str()).width()) {
             &list_keys
@@ -192,18 +190,17 @@ impl App {
         if self.focus == Focus::Terminal {
             lines.push(Line::from(keys));
         } else {
-            lines.extend(key_hints(keys, &self.keys, self.language));
+            lines.extend(key_hints(keys, &self.keys));
         }
         lines.extend(key_hints(
             if self.focus == Focus::Terminal {
-                text::FOCUS_HINT.get(self.language)
+                text::FOCUS_HINT.get()
             } else if self.editing || matches!(self.menu, Some(Menu::Input(..))) {
-                text::TEXT_FOOTER_HINT.get(self.language)
+                text::TEXT_FOOTER_HINT.get()
             } else {
-                text::FOOTER_HINT.get(self.language)
+                text::FOOTER_HINT.get()
             },
             &self.keys,
-            self.language,
         ));
         frame.render_widget(Paragraph::new(lines), footer);
 
@@ -220,23 +217,23 @@ impl App {
     fn render_view(&self, frame: &mut Frame<'_>, body: Rect, state: &mut ListState) {
         let (title, empty, items): (_, _, Vec<_>) = match self.view {
             View::HiddenFolders => (
-                text::HIDDEN_FOLDERS.get(self.language),
-                text::NO_HIDDEN_FOLDERS.get(self.language),
+                text::HIDDEN_FOLDERS.get(),
+                text::NO_HIDDEN_FOLDERS.get(),
                 self.catalog
                     .hidden_folders()
                     .map(|folder| ListItem::new(Self::folder_name(folder, &self.home)))
                     .collect(),
             ),
             View::Trash => (
-                text::TRASH.get(self.language),
-                text::EMPTY_TRASH.get(self.language),
+                text::TRASH.get(),
+                text::EMPTY_TRASH.get(),
                 self.catalog
                     .trash()
                     .into_iter()
                     .map(|row| {
                         let date = chrono::DateTime::from_timestamp_millis(row.deleted_at)
                             .map_or_else(
-                                || text::UNKNOWN_DATE.get(self.language).to_owned(),
+                                || text::UNKNOWN_DATE.get().to_owned(),
                                 |at| {
                                     at.with_timezone(&local_offset(at.timestamp()))
                                         .format("%Y-%m-%d")
@@ -255,11 +252,7 @@ impl App {
                     })
                     .collect(),
             ),
-            View::Keys => (
-                text::KEYS_TITLE.get(self.language),
-                "",
-                self.key_items(state),
-            ),
+            View::Keys => (text::KEYS_TITLE.get(), "", self.key_items(state)),
             View::Conversations | View::Schedules | View::Usage => return,
         };
         state.select((!items.is_empty()).then_some(self.view_selected));
@@ -285,7 +278,6 @@ impl App {
         let [header, body, footer] = self.regions(area);
         let (list, details) = self.schedule_panes(body);
         self.page_height = usize::from(list.height.saturating_sub(2));
-        let language = self.language;
         frame.render_widget(Line::from("sheepdg").bold(), header);
 
         let items = self
@@ -306,9 +298,9 @@ impl App {
             frame,
             list,
             state,
-            text::SCHEDULES.get(language),
+            text::SCHEDULES.get(),
             items,
-            text::NO_SCHEDULES.get(language),
+            text::NO_SCHEDULES.get(),
         );
         let log = self
             .schedule_log
@@ -316,12 +308,12 @@ impl App {
             .filter(|(key, _)| selected.is_some_and(|row| row.key == *key));
         if let Some((_, log)) = log {
             let lines: Vec<_> = if log.is_empty() {
-                vec![Line::from(text::NO_SCHEDULE_LOG.get(language))]
+                vec![Line::from(text::NO_SCHEDULE_LOG.get())]
             } else {
                 log.iter().map(|line| Line::from(line.as_str())).collect()
             };
             let paragraph = Paragraph::new(lines)
-                .block(self.pane_block(text::SCHEDULE_LOG.get(language), true))
+                .block(self.pane_block(text::SCHEDULE_LOG.get(), true))
                 .wrap(Wrap { trim: false });
             let bottom = paragraph
                 .line_count(details.width.saturating_sub(2))
@@ -331,14 +323,14 @@ impl App {
             let (rule, last, next, folder) = Self::schedule_values(row);
             let lines = [
                 Line::from(format!("{} · {}", row.name, self.schedule_status(row))).bold(),
-                Line::from(format!("{}  {rule}", text::SCHEDULE_RULE.get(language))),
-                Line::from(format!("{}  {last}", text::SCHEDULE_LAST_RUN.get(language))),
-                Line::from(format!("{}  {next}", text::SCHEDULE_NEXT_RUN.get(language))),
-                Line::from(format!("{}  {folder}", text::SCHEDULE_FOLDER.get(language))),
+                Line::from(format!("{}  {rule}", text::SCHEDULE_RULE.get())),
+                Line::from(format!("{}  {last}", text::SCHEDULE_LAST_RUN.get())),
+                Line::from(format!("{}  {next}", text::SCHEDULE_NEXT_RUN.get())),
+                Line::from(format!("{}  {folder}", text::SCHEDULE_FOLDER.get())),
             ];
             frame.render_widget(
                 Paragraph::new(lines.to_vec())
-                    .block(self.pane_block(text::SCHEDULE_DETAILS.get(language), true))
+                    .block(self.pane_block(text::SCHEDULE_DETAILS.get(), true))
                     .wrap(Wrap { trim: true }),
                 details,
             );
@@ -353,12 +345,8 @@ impl App {
         } else {
             text::SCHEDULE_HINT
         };
-        lines.extend(key_hints(hint.get(language), &self.keys, language));
-        lines.extend(key_hints(
-            text::SCHEDULE_FOOTER.get(language),
-            &self.keys,
-            language,
-        ));
+        lines.extend(key_hints(hint.get(), &self.keys));
+        lines.extend(key_hints(text::SCHEDULE_FOOTER.get(), &self.keys));
         frame.render_widget(Paragraph::new(lines), footer);
 
         if let Some(menu) = &self.menu {
@@ -373,10 +361,10 @@ impl App {
             Some(false) => text::SCHEDULE_PAUSED,
             None => text::SCHEDULE_UNKNOWN,
         }
-        .get(self.language);
+        .get();
         match row.last_succeeded {
             Some(true) => format!("{status} ✓"),
-            Some(false) => format!("{status} ✗ {}", text::SCHEDULE_FAILED.get(self.language)),
+            Some(false) => format!("{status} ✗ {}", text::SCHEDULE_FAILED.get()),
             None => status.into(),
         }
     }
@@ -441,15 +429,12 @@ impl App {
         };
         let messages = self.preview.as_ref().map_or(&[][..], |(_, _, rows)| rows);
         let text = match (hit, row) {
-            (Some(hit), _) => vec![
-                Line::from(text::SEARCH_MATCH.get(self.language)).bold(),
-                Line::from(hit),
-            ],
+            (Some(hit), _) => vec![Line::from(text::SEARCH_MATCH.get()).bold(), Line::from(hit)],
             (None, Some(Row::Conversation { entry })) if !messages.is_empty() => {
                 let mut lines = Vec::new();
                 for message in messages {
                     let role = match message.role {
-                        Role::User => text::YOU.get(self.language),
+                        Role::User => text::YOU.get(),
                         Role::Assistant => entry.conversation.agent.name(),
                     };
                     lines.push(Line::from(role).bold());
@@ -460,12 +445,12 @@ impl App {
                 lines
             }
             (None, Some(Row::Conversation { .. })) => {
-                vec![Line::from(text::NO_PREVIEW.get(self.language))]
+                vec![Line::from(text::NO_PREVIEW.get())]
             }
-            _ => vec![Line::from(text::SELECT_CONVERSATION.get(self.language))],
+            _ => vec![Line::from(text::SELECT_CONVERSATION.get())],
         };
         let paragraph = Paragraph::new(text)
-            .block(self.pane_block(text::PREVIEW.get(self.language), true))
+            .block(self.pane_block(text::PREVIEW.get(), true))
             .wrap(Wrap { trim: false });
         let offset = paragraph
             .line_count(preview.width.saturating_sub(2))
@@ -506,27 +491,22 @@ impl App {
                 },
                 if entry.any_running() { "● " } else { "" },
                 if entry.conversation.subagent {
-                    text::SUBAGENT.get(self.language)
+                    text::SUBAGENT.get()
                 } else {
                     entry.conversation.agent.name()
                 },
-                row_title(entry, self.language)
-                    .lines()
-                    .next()
-                    .unwrap_or_default(),
+                row_title(entry).lines().next().unwrap_or_default(),
             ),
-            Row::Shell { terminal, .. } => format!(
-                "  ● [{}] {}",
-                text::SHELL.get(self.language),
-                terminal.shell_label(),
-            ),
+            Row::Shell { terminal, .. } => {
+                format!("  ● [{}] {}", text::SHELL.get(), terminal.shell_label(),)
+            }
             Row::More {
                 count, expanded, ..
             } => {
                 if *expanded {
-                    text::COLLAPSE.get(self.language).into()
+                    text::COLLAPSE.get().into()
                 } else {
-                    text::more(count).get(self.language)
+                    text::more(count).get()
                 }
             }
         }
@@ -536,7 +516,6 @@ impl App {
         frame: &mut Frame<'_>,
         area: Rect,
         browser: &mut FolderBrowser,
-        language: crate::i18n::Language,
         home: &Path,
         keymap: &Keymap,
     ) {
@@ -546,8 +525,7 @@ impl App {
         } else {
             text::BROWSER_HINT
         };
-        let hints = Paragraph::new(key_hints(keys.get(language), keymap, language))
-            .wrap(Wrap { trim: true });
+        let hints = Paragraph::new(key_hints(keys.get(), keymap)).wrap(Wrap { trim: true });
         let hint_height = hints
             .line_count(area.width)
             .min(usize::from(area.height.saturating_sub(4 + search_height)));
@@ -558,10 +536,7 @@ impl App {
             Constraint::Length(search_height),
         ])
         .areas(area);
-        frame.render_widget(
-            Line::from(text::OPEN_FOLDER.get(language).trim()).bold(),
-            header,
-        );
+        frame.render_widget(Line::from(text::OPEN_FOLDER.get().trim()).bold(), header);
         frame.render_widget(hints, footer);
 
         let path = Self::folder_name(&browser.directory, home).replace(char::is_control, "�");
@@ -581,7 +556,7 @@ impl App {
             } else {
                 text::BROWSER_EMPTY
             };
-            frame.render_widget(Line::from(message.get(language)).yellow(), list_area);
+            frame.render_widget(Line::from(message.get()).yellow(), list_area);
         } else {
             let list = List::new(
                 entries.map(|name| name.to_string_lossy().replace(char::is_control, "�")),
@@ -598,49 +573,49 @@ impl App {
             Menu::BrowseFolders(_) => return,
             Menu::Conversation(_, title, running) => {
                 let label = if *running {
-                    text::CONNECT_OPTION.get(self.language)
+                    text::CONNECT_OPTION.get()
                 } else {
-                    text::RESUME_OPTION.get(self.language)
+                    text::RESUME_OPTION.get()
                 };
                 (
-                    text::CONVERSATION_MENU.get(self.language),
+                    text::CONVERSATION_MENU.get(),
                     title.lines().next().unwrap_or_default().to_owned(),
                     vec![
                         Line::from(label),
-                        Line::from(text::RENAME_OPTION.get(self.language)),
-                        Line::from(text::TRASH_OPTION.get(self.language)),
-                        Line::from(text::CONVERSATION_MANAGE_OPTION.get(self.language)),
+                        Line::from(text::RENAME_OPTION.get()),
+                        Line::from(text::TRASH_OPTION.get()),
+                        Line::from(text::CONVERSATION_MANAGE_OPTION.get()),
                     ],
                 )
             }
             Menu::Shell(terminal) => (
-                text::SHELL_MENU.get(self.language),
+                text::SHELL_MENU.get(),
                 terminal.name.clone(),
                 vec![
-                    Line::from(text::FOCUS_SHELL_OPTION.get(self.language)),
-                    Line::from(text::CLOSE_SHELL_OPTION.get(self.language)),
+                    Line::from(text::FOCUS_SHELL_OPTION.get()),
+                    Line::from(text::CLOSE_SHELL_OPTION.get()),
                 ],
             ),
             Menu::ConfirmCloseShell(terminal) => (
-                text::CONFIRM_CLOSE_SHELL.get(self.language),
+                text::CONFIRM_CLOSE_SHELL.get(),
                 terminal.name.clone(),
                 vec![
-                    Line::from(text::CLOSE_SHELL_WARNING.get(self.language)).fg(Color::Yellow),
-                    Line::from(text::CONFIRM_OPTION.get(self.language)),
+                    Line::from(text::CLOSE_SHELL_WARNING.get()).fg(Color::Yellow),
+                    Line::from(text::CONFIRM_OPTION.get()),
                 ],
             ),
             Menu::Folder(folder) => (
-                text::FOLDER_MENU.get(self.language),
+                text::FOLDER_MENU.get(),
                 Self::folder_name(folder, &self.home),
                 vec![
-                    Line::from(text::NEW_OPTION.get(self.language)),
+                    Line::from(text::NEW_OPTION.get()),
                     Line::from(if self.catalog.pinned(folder) {
-                        text::UNPIN_OPTION.get(self.language)
+                        text::UNPIN_OPTION.get()
                     } else {
-                        text::PIN_OPTION.get(self.language)
+                        text::PIN_OPTION.get()
                     }),
-                    Line::from(text::HIDE_OPTION.get(self.language)),
-                    Line::from(text::FOLDER_MANAGE_OPTION.get(self.language)),
+                    Line::from(text::HIDE_OPTION.get()),
+                    Line::from(text::FOLDER_MANAGE_OPTION.get()),
                 ],
             ),
             Menu::Schedule(_, name, enabled) => {
@@ -651,48 +626,36 @@ impl App {
                         } else {
                             text::SCHEDULE_ENABLE_OPTION
                         }
-                        .get(self.language),
+                        .get(),
                     )
                 });
                 (
-                    text::SCHEDULE_ACTIONS.get(self.language),
+                    text::SCHEDULE_ACTIONS.get(),
                     name.lines().next().unwrap_or_default().to_owned(),
                     toggle
                         .into_iter()
-                        .chain(
-                            text::SCHEDULE_OPTIONS
-                                .get(self.language)
-                                .lines()
-                                .map(Line::from),
-                        )
+                        .chain(text::SCHEDULE_OPTIONS.get().lines().map(Line::from))
                         .collect(),
                 )
             }
             Menu::Trashed(_, title, _) => (
-                text::TRASH_MENU.get(self.language),
+                text::TRASH_MENU.get(),
                 title.lines().next().unwrap_or_default().to_owned(),
                 vec![
-                    Line::from(text::RESTORE_OPTION.get(self.language)),
-                    Line::from(text::PURGE_OPTION.get(self.language)),
+                    Line::from(text::RESTORE_OPTION.get()),
+                    Line::from(text::PURGE_OPTION.get()),
                 ],
             ),
             Menu::ConfirmDelete(_, title, running, kind) => {
                 let (heading, warning) = match kind {
-                    DeleteKind::Trash => (
-                        text::CONFIRM_TRASH.get(self.language),
-                        text::TRASH_WARNING.get(self.language),
-                    ),
-                    DeleteKind::Permanent => (
-                        text::CONFIRM_PURGE.get(self.language),
-                        text::PURGE_WARNING.get(self.language),
-                    ),
+                    DeleteKind::Trash => (text::CONFIRM_TRASH.get(), text::TRASH_WARNING.get()),
+                    DeleteKind::Permanent => (text::CONFIRM_PURGE.get(), text::PURGE_WARNING.get()),
                 };
                 let mut lines: Vec<_> = warning.lines().map(Line::from).collect();
                 if *running {
-                    lines
-                        .push(Line::from(text::CLOSE_WARNING.get(self.language)).fg(Color::Yellow));
+                    lines.push(Line::from(text::CLOSE_WARNING.get()).fg(Color::Yellow));
                 }
-                lines.push(Line::from(text::CONFIRM_OPTION.get(self.language)));
+                lines.push(Line::from(text::CONFIRM_OPTION.get()));
                 (
                     heading,
                     title.lines().next().unwrap_or_default().to_owned(),
@@ -700,84 +663,78 @@ impl App {
                 )
             }
             Menu::Manage => (
-                text::MANAGE_MENU.get(self.language),
+                text::MANAGE_MENU.get(),
                 String::new(),
                 vec![
-                    Line::from(text::OPEN_FOLDER_OPTION.get(self.language)),
-                    Line::from(text::HIDDEN_FOLDERS_OPTION.get(self.language)),
-                    Line::from(text::OPEN_TRASH_OPTION.get(self.language)),
-                    Line::from(text::KEYS_OPTION.get(self.language)),
-                    Line::from(text::CLOSE_IDLE_OPTION.get(self.language)),
+                    Line::from(text::OPEN_FOLDER_OPTION.get()),
+                    Line::from(text::HIDDEN_FOLDERS_OPTION.get()),
+                    Line::from(text::OPEN_TRASH_OPTION.get()),
+                    Line::from(text::KEYS_OPTION.get()),
+                    Line::from(text::CLOSE_IDLE_OPTION.get()),
                     Line::from(
                         if self.keep_awake {
                             text::KEEP_AWAKE_ON
                         } else {
                             text::KEEP_AWAKE_OFF
                         }
-                        .get(self.language),
+                        .get(),
                     ),
-                    Line::from(text::LANGUAGE_OPTION.get(self.language)),
+                    Line::from(text::LANGUAGE_OPTION.get()),
                 ],
             ),
             Menu::ConfirmCloseIdle(idle) => (
-                text::CONFIRM_CLOSE_IDLE.get(self.language),
-                text::close_idle_count(idle.len()).get(self.language),
+                text::CONFIRM_CLOSE_IDLE.get(),
+                text::close_idle_count(idle.len()).get(),
                 text::CLOSE_IDLE_NOTE
-                    .get(self.language)
+                    .get()
                     .lines()
                     .map(Line::from)
                     .collect(),
             ),
             Menu::Key(shortcut) => (
-                text::KEY_MENU_TITLE.get(self.language),
-                shortcut.description(self.language).into(),
-                text::KEY_OPTIONS
-                    .get(self.language)
-                    .lines()
-                    .map(Line::from)
-                    .collect(),
+                text::KEY_MENU_TITLE.get(),
+                shortcut.description().into(),
+                text::KEY_OPTIONS.get().lines().map(Line::from).collect(),
             ),
             Menu::KeyConflict(conflict) => {
                 let (message, lines) = self.conflict_lines(conflict);
-                (text::KEY_CONFLICT.get(self.language), message, lines)
+                (text::KEY_CONFLICT.get(), message, lines)
             }
             Menu::ResetKeys => (
-                text::RESET_KEYS.get(self.language),
-                text::RESET_KEYS_NOTE.get(self.language).into(),
-                vec![Line::from(text::RESET_KEYS_CONFIRM.get(self.language))],
+                text::RESET_KEYS.get(),
+                text::RESET_KEYS_NOTE.get().into(),
+                vec![Line::from(text::RESET_KEYS_CONFIRM.get())],
             ),
             Menu::ConfirmUsageReset(agent) => {
                 let (title, lines) = self.usage_reset_confirmation(*agent);
                 (title, String::new(), lines)
             }
             Menu::Input(InputKind::OpenFolder, input) => (
-                text::OPEN_FOLDER.get(self.language),
+                text::OPEN_FOLDER.get(),
                 input.display(width.saturating_sub(2)),
-                vec![Line::from(text::OPEN_FOLDER_HINT.get(self.language))],
+                vec![Line::from(text::OPEN_FOLDER_HINT.get())],
             ),
             Menu::Input(InputKind::ScheduleTime(_), input) => (
-                text::SCHEDULE_TIME.get(self.language),
+                text::SCHEDULE_TIME.get(),
                 input.display(width.saturating_sub(2)),
                 text::SCHEDULE_TIME_NOTE
-                    .get(self.language)
+                    .get()
                     .lines()
                     .map(Line::from)
                     .collect(),
             ),
             Menu::Input(InputKind::Rename(_), input) => (
-                text::RENAME.get(self.language),
+                text::RENAME.get(),
                 input.display(width.saturating_sub(2)),
-                vec![Line::from(text::RENAME_HINT.get(self.language))],
+                vec![Line::from(text::RENAME_HINT.get())],
             ),
             Menu::New(folder) => (
-                text::NEW_CONVERSATION.get(self.language),
+                text::NEW_CONVERSATION.get(),
                 Self::folder_name(folder, &self.home),
                 Program::all()
                     .iter()
                     .enumerate()
-                    .map(|(i, program)| {
-                        Line::from(format!("{}  {}", i + 1, program.label(self.language)))
-                    })
+                    .map(|(i, program)| Line::from(format!("{}  {}", i + 1, program.label())))
                     .collect(),
             ),
         };
@@ -785,7 +742,7 @@ impl App {
             lines.insert(0, Line::from(context).bold());
         }
         if !matches!(menu, Menu::Input(..)) {
-            lines.push(Line::from(text::CANCEL_OPTION.get(self.language)));
+            lines.push(Line::from(text::CANCEL_OPTION.get()));
         }
         let mut paragraph = Paragraph::new(lines);
         if matches!(menu, Menu::ConfirmUsageReset(_)) {

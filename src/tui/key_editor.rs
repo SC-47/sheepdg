@@ -8,7 +8,7 @@ use ratatui::{
 };
 
 use super::{
-    keys::{Binding, KeyChanges, Keymap, Problem, Shortcut},
+    keys::{Binding, Keymap, Problem, Shortcut},
     Action, App, Menu,
 };
 use crate::i18n::text;
@@ -31,17 +31,6 @@ pub(super) struct Conflict {
 }
 
 impl App {
-    /// Uses the saved shortcuts, with a warning for those that are invalid or
-    /// conflict with another.
-    pub fn with_keys(mut self, changes: &KeyChanges) -> Self {
-        let (keys, rejected) = Keymap::load(changes);
-        self.keys = keys;
-        if !rejected.is_empty() {
-            self.status(text::keys_rejected(rejected.join(", ")).get(self.language));
-        }
-        self
-    }
-
     fn selected_shortcut(&self) -> Option<Shortcut> {
         Shortcut::all().nth(self.view_selected)
     }
@@ -49,7 +38,7 @@ impl App {
     pub(super) fn open_key_menu(&mut self) {
         match self.selected_shortcut() {
             Some(shortcut) if shortcut.fixed() => {
-                self.status(text::KEY_FIXED.get(self.language).into());
+                self.status(text::KEY_FIXED.get().into());
             }
             shortcut => self.menu = shortcut.map(Menu::Key),
         }
@@ -85,7 +74,7 @@ impl App {
         // Such as Ctrl with an arrow, or `F` and `1`, which would be saved as F1.
         if !key.can_be_saved() {
             capture.first = None;
-            self.status(text::KEY_UNSUPPORTED.get(self.language).into());
+            self.status(text::KEY_UNSUPPORTED.get().into());
             self.capture = Some(capture);
             return None;
         }
@@ -96,7 +85,7 @@ impl App {
                 Problem::NeedsModifier => text::KEY_NEEDS_MODIFIER,
             };
             self.capture_key(shortcut, add);
-            self.status(message.get(self.language).into());
+            self.status(message.get().into());
             return None;
         }
         let mut keys = if add {
@@ -128,7 +117,7 @@ impl App {
 
     fn save_keys(&mut self) -> Option<Action> {
         self.menu = None;
-        self.status(text::KEYS_SAVED.get(self.language).into());
+        self.status(text::KEYS_SAVED.get().into());
         Some(Action::SaveKeys(self.keys.changes()))
     }
 
@@ -166,14 +155,13 @@ impl App {
     }
 
     pub(super) fn conflict_lines(&self, conflict: &Conflict) -> (String, Vec<Line<'static>>) {
-        let language = self.language;
         let mut lines: Vec<_> = conflict
             .others
             .iter()
-            .map(|other| Line::from(other.description(language)).yellow())
+            .map(|other| Line::from(other.description()).yellow())
             .collect();
         lines.push(Line::default());
-        lines.push(Line::from(text::KEY_CHOOSE_ANOTHER.get(language)));
+        lines.push(Line::from(text::KEY_CHOOSE_ANOTHER.get()));
         if self.can_take_over(conflict) {
             let mut others = conflict.others.iter();
             let keep = others.all(|other| self.keys.keeps_a_key(*other, &conflict.keys));
@@ -183,15 +171,11 @@ impl App {
                 } else {
                     text::KEY_TAKE_LAST
                 }
-                .get(language),
+                .get(),
             ));
         }
-        let keys: Vec<_> = conflict
-            .keys
-            .iter()
-            .map(|key| key.label(language))
-            .collect();
-        (text::key_taken(keys.join(" / ")).get(language), lines)
+        let keys: Vec<_> = conflict.keys.iter().map(|key| key.label()).collect();
+        (text::key_taken(keys.join(" / ")).get(), lines)
     }
 
     pub(super) fn key_items(&self, state: &mut ListState) -> Vec<ListItem<'static>> {
@@ -204,7 +188,7 @@ impl App {
                         Some(first) => format!("{first}…"),
                         None => "…".into(),
                     },
-                    _ => self.keys.label(shortcut, self.language),
+                    _ => self.keys.label(shortcut),
                 };
                 let changed = if self.keys.changed(shortcut) {
                     "* "
@@ -215,7 +199,7 @@ impl App {
                 let line = Line::from(format!(
                     "{changed}{keys}{}  {}",
                     " ".repeat(14_usize.saturating_sub(width)),
-                    shortcut.description(self.language)
+                    shortcut.description()
                 ));
                 ListItem::new(if shortcut.fixed() {
                     line.dark_gray()
@@ -234,6 +218,6 @@ impl App {
             Some(_) => text::KEY_CAPTURE_HINT,
             None => text::KEY_PAGE_HINT,
         }
-        .get(self.language)
+        .get()
     }
 }
