@@ -67,12 +67,7 @@ impl Search {
         let (sender, results) = mpsc::sync_channel(64);
         worker::spawn(512 * 1024, move || {
             for row in rows {
-                let hit = row.transcript.as_ref().and_then(|path| {
-                    let format = &row.agent.spec().format;
-                    crate::transcript::find(path, format, &row, &matcher)
-                        .ok()
-                        .flatten()
-                });
+                let hit = row.agent.find(&row, &matcher);
                 // Also report files without a hit, to notice a stopped search.
                 if sender.send(hit.map(|hit| (row.key(), hit))).is_err() {
                     break;

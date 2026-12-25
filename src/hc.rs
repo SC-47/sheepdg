@@ -62,6 +62,9 @@ impl HcTerminal {
         self.state == "live"
             && self.labels.contains_key("sheepdg")
             && self.finished()
+            && self
+                .agent()
+                .is_none_or(|(agent, _)| agent.history().is_some())
             && !terminals.iter().any(|helper| {
                 helper.parent.as_ref() == Some(&self.address)
                     && helper.state == "live"
@@ -76,8 +79,11 @@ impl HcTerminal {
             .or(self.cwd.as_deref())
     }
 
+    /// Whether this is a row of its own: a shell, or an agent whose
+    /// conversation is not listed or not known yet.
     fn is_shell(&self) -> bool {
         matches!(self.agent.as_deref(), Some("bash" | "zsh" | "fish" | "sh"))
+            || matches!(self.agent(), Some((_, false))) && self.session_key().is_none()
     }
 
     pub(crate) fn shell_folder(&self) -> Option<&Path> {
@@ -104,7 +110,7 @@ impl HcTerminal {
     }
 
     /// The agent that sheepdg started here, and whether it is incognito.
-    fn agent(&self) -> Option<(Agent, bool)> {
+    pub(crate) fn agent(&self) -> Option<(Agent, bool)> {
         if self.state != "live" || self.labels.get("sheepdg")? != "1" {
             return None;
         }
@@ -131,6 +137,7 @@ impl HcTerminal {
     /// The agent and its start if its conversation is not known yet.
     pub(crate) fn pending_launch(&self) -> Option<(Agent, i64)> {
         let (agent, _) = self.agent().filter(|_| self.session_key().is_none())?;
+        agent.history()?;
         let launched = self.labels.get("launch_ms");
         let launched = launched.and_then(|time| time.parse().ok());
         Some((agent, launched.or(self.created_ms)?))

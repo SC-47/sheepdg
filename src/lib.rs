@@ -2,8 +2,12 @@
 
 mod agent;
 mod claude;
+mod codebuddy;
 mod codex;
+mod database;
 mod model;
+mod pi;
+mod qwen;
 mod search;
 mod transcript;
 mod worker;

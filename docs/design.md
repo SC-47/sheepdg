@@ -1,6 +1,6 @@
 # sheepdg 設計
 
-sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code 和 Codex 對話的終端機工具。
+sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code、Codex 和其他程式開發代理對話的終端機工具。
 原始碼依 MIT 授權公開於 [GitHub](https://github.com/SC-47/sheepdg)。
 
 ## 基本
@@ -16,6 +16,7 @@ sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code 和 Codex 對話�
 
 - Claude Code：`$CLAUDE_CONFIG_DIR`（預設 `~/.claude`）。對話在 `projects/<路徑非英數字元換成 ->/<uuid>.jsonl`；`history.jsonl` 只在永久刪除時清掉對應的行。resume：在該資料夾執行 `claude --resume <uuid>`。
 - Codex：`$CODEX_HOME`（預設 `~/.codex`）。threads 在最新的 `state_*.sqlite`（有 `cwd` 等欄位），另有 `sessions/`、`archived_sessions/`、`session_index.jsonl`、`history.jsonl`。resume：`codex resume <id>`。刪除：`codex delete --force <id>`。
+- 其他代理：每個代理是 `src/agent.rs` 的一行。讀得到歷史的，由各自的檔案說明格式（`pi.rs`、`qwen.rs`、`codebuddy.rs`、`claude.rs`、`database.rs`）；其餘只能啟動，執行時以終端機列出。只讀取，不刪除，讀取失敗不影響別的代理。
 - 測試使用合成的對話紀錄。
 - 無痕資料夾（sheepdg 狀態資料夾內的 `incognito`）、其子資料夾及其中的對話不會出現在清單或搜尋結果。
 
@@ -39,7 +40,7 @@ sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code 和 Codex 對話�
 
 - 列出有對話的資料夾和釘選的資料夾。預設不釘選任何資料夾。釘選的資料夾依釘選順序排在清單最前面，開啟清單時選取第一列。
 - 資料夾可以從清單隱藏（取消隱藏要有辦法做）。
-- 在資料夾開新對話可選：Claude、Codex、無痕 Claude（`claude-incognito`）、無痕 Codex（`codex-incognito`）、bash。
+- 在資料夾開新對話可選：Claude、Codex、無痕 Claude（`claude-incognito`）、無痕 Codex（`codex-incognito`）、bash，以及其他已安裝的代理。
   無痕兩個不管選哪個資料夾，腳本都固定在 sheepdg 狀態資料夾內的 `incognito` 跑，資料夾不存在時自動建立。
 
 ## 操作

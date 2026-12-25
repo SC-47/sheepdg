@@ -2,7 +2,7 @@
 name = "sheepdg"
 version = "0.5.0"
 edition = "2021"
-description = "A terminal interface for managing Claude Code and Codex conversations in Herdr"
+description = "A terminal interface for managing Claude Code, Codex and other coding agent conversations in Herdr"
 repository = "https://github.com/SC-47/sheepdg"
 license = "MIT"
 

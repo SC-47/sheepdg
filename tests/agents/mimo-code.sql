@@ -1,0 +1,14 @@
+CREATE TABLE project (id text PRIMARY KEY, worktree text NOT NULL);
+CREATE TABLE session (id text PRIMARY KEY, project_id text NOT NULL, parent_id text, directory text NOT NULL, title text NOT NULL, title_source text NOT NULL DEFAULT 'user', time_created integer NOT NULL, time_updated integer NOT NULL, time_archived integer);
+CREATE TABLE message (id text PRIMARY KEY, session_id text NOT NULL, agent_id text NOT NULL DEFAULT 'main', time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL);
+CREATE TABLE part (id text PRIMARY KEY, message_id text NOT NULL, session_id text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL);
+CREATE TABLE external_import (source text NOT NULL, source_key text NOT NULL, session_id text NOT NULL, PRIMARY KEY (source, source_key));
+INSERT INTO project VALUES ('prj_1','/work/demo');
+INSERT INTO session VALUES ('ses_1','prj_1',NULL,'/work/demo','Fix the parser','generated',1767225600000,1767225660000,NULL);
+INSERT INTO session VALUES ('ses_2','prj_1',NULL,'/work/demo','Auto Dream','user',1767225600000,1767225650000,NULL);
+INSERT INTO message VALUES ('msg_1','ses_1','main',1767225601000,1767225601000,'{"role":"user","time":{"created":1767225601000}}');
+INSERT INTO part VALUES ('prt_1','msg_1','ses_1',1767225601000,1767225601000,'{"type":"text","text":"Fix the parser"}');
+INSERT INTO message VALUES ('msg_2','ses_1','explore-1',1767225601500,1767225601500,'{"role":"user","time":{"created":1767225601500}}');
+INSERT INTO part VALUES ('prt_2','msg_2','ses_1',1767225601500,1767225601500,'{"type":"text","text":"Task written by the main agent for its sub-agent"}');
+INSERT INTO message VALUES ('msg_3','ses_1','main',1767225602000,1767225602000,'{"role":"assistant","parentID":"msg_1","time":{"created":1767225602000}}');
+INSERT INTO part VALUES ('prt_3','msg_3','ses_1',1767225602000,1767225602000,'{"type":"text","text":"The parser is fixed."}');

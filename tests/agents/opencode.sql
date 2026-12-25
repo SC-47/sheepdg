@@ -1,0 +1,13 @@
+CREATE TABLE project (id text PRIMARY KEY, worktree text NOT NULL);
+CREATE TABLE session (id text PRIMARY KEY, project_id text NOT NULL, parent_id text, directory text NOT NULL, title text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, time_archived integer);
+CREATE TABLE message (id text PRIMARY KEY, session_id text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL);
+CREATE TABLE part (id text PRIMARY KEY, message_id text NOT NULL, session_id text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL);
+INSERT INTO project VALUES ('prj_1','/work/demo');
+INSERT INTO session VALUES ('ses_1','prj_1',NULL,'/work/demo','Fix the parser',1767225600000,1767225660000,NULL);
+INSERT INTO session VALUES ('ses_2','prj_1','ses_1','/work/demo','Explore (@explore subagent)',1767225610000,1767225620000,NULL);
+INSERT INTO message VALUES ('msg_1','ses_1',1767225601000,1767225601000,'{"role":"user","time":{"created":1767225601000},"summary":{"diffs":[]}}');
+INSERT INTO part VALUES ('prt_1','msg_1','ses_1',1767225601000,1767225601000,'{"type":"text","text":"Fix the parser"}');
+INSERT INTO part VALUES ('prt_2','msg_1','ses_1',1767225601000,1767225601000,'{"type":"text","synthetic":true,"text":"Called the Read tool with the following input"}');
+INSERT INTO message VALUES ('msg_2','ses_1',1767225602000,1767225660000,'{"role":"assistant","parentID":"msg_1","time":{"created":1767225602000}}');
+INSERT INTO part VALUES ('prt_3','msg_2','ses_1',1767225602000,1767225602000,'{"type":"tool","callID":"c1","tool":"read","state":{"status":"completed","input":{},"output":"..."}}');
+INSERT INTO part VALUES ('prt_4','msg_2','ses_1',1767225603000,1767225603000,'{"type":"text","text":"The parser is fixed."}');

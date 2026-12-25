@@ -22,6 +22,8 @@ pub struct Catalog {
     shells: Vec<HcTerminal>,
     idle: Vec<String>,
     working: bool,
+    /// Why the conversations of an agent may be missing.
+    pub(crate) problem: Option<String>,
 }
 
 #[derive(Clone)]
@@ -249,6 +251,7 @@ impl Catalog {
             shells: Vec::new(),
             idle: Vec::new(),
             working: false,
+            problem: None,
         };
         catalog.set_terminals(terminals);
         catalog

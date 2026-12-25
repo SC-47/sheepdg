@@ -6,7 +6,7 @@
 
 **給 coding agent 對話用的終端機介面。**
 
-瀏覽和管理 Claude Code 與 Codex 的對話，每段對話都在 [herdr](https://herdr.dev) 終端機中執行。sheepdg 將兩種對話依資料夾分組，介面支援英文與繁體中文。執行中的對話排在前面，並標上 ●。每個資料夾最多先顯示五筆對話，其餘收在「更多…」。
+瀏覽和管理 Claude Code、Codex 和[許多其他代理](#其他代理)的對話，每段對話都在 [herdr](https://herdr.dev) 終端機中執行。sheepdg 將對話依資料夾分組，介面支援英文與繁體中文。執行中的對話排在前面，並標上 ●。每個資料夾最多先顯示五筆對話，其餘收在「更多…」。
 
 ![電腦模式的對話清單、執行中的對話和訊息預覽](docs/screenshots/zh-TW/main-list.png)
 
@@ -77,7 +77,7 @@ systemctl --user enable --now sheepdg-cleanup.timer
 
 ## 使用方式
 
-sheepdg 分成左右兩欄。左欄是對話清單，右欄顯示所選對話：執行中的對話會立刻顯示符合欄寬的即時終端機畫面，其他對話顯示訊息內容。按鍵仍由清單接收，開啟對話或點一下終端機後，按鍵、貼上和滑鼠才會傳給 Claude Code 或 Codex。按 F12 或點清單可回到清單。改選別的對話時，原本的對話會繼續在 hc 裡執行。拖拉中間的分隔線，或按 `<` 和 `>`，可以調整欄寬，sheepdg 會記住寬度。
+sheepdg 分成左右兩欄。左欄是對話清單，右欄顯示所選對話：執行中的對話會立刻顯示符合欄寬的即時終端機畫面，其他對話顯示訊息內容。按鍵仍由清單接收，開啟對話或點一下終端機後，按鍵、貼上和滑鼠才會傳給代理。按 F12 或點清單可回到清單。改選別的對話時，原本的對話會繼續在 hc 裡執行。拖拉中間的分隔線，或按 `<` 和 `>`，可以調整欄寬，sheepdg 會記住寬度。
 
 ### 快捷鍵
 
@@ -116,9 +116,9 @@ sheepdg 分成左右兩欄。左欄是對話清單，右欄顯示所選對話：
 | 選單 | 選項 |
 | --- | --- |
 | 對話操作 | **1** 開啟或繼續對話 · **2** 改名 · **3** 移至垃圾桶 · **4** 管理 |
-| 命令列操作 | **1** 切換至終端機 · **2** 確認後關閉終端機 |
+| 終端機操作 | **1** 切換至終端機 · **2** 確認後關閉終端機 |
 | 資料夾操作 | **1** 開新對話 · **2** 釘選或取消釘選 · **3** 隱藏 · **4** 管理 |
-| 開新對話 | **1** Claude · **2** Codex · **3** 無痕 Claude · **4** 無痕 Codex · **5** Bash |
+| 開新對話 | **1** Claude · **2** Codex · **3** 無痕 Claude · **4** 無痕 Codex · **5** Bash · **6** 起為其他已安裝的代理 |
 | 管理 | **1** 開啟資料夾 · **2** 隱藏資料夾 · **3** 垃圾桶 · **4** 快捷鍵 · **5** 關閉閒置對話 · **6** 執行中不要睡眠 · **7** 切換語言 |
 
 資料夾瀏覽器從所選列的資料夾開始，若無法使用該資料夾，就從家目錄開始。畫面只列出子資料夾，預設隱藏名稱以 `.` 開頭的資料夾。
@@ -142,6 +142,21 @@ sheepdg 分成左右兩欄。左欄是對話清單，右欄顯示所選對話：
 Herdr 中仍在執行的 bash、zsh、fish 和 sh 終端機，會以 ● 顯示在各自的工作資料夾。選取命令列項目即可監看，點選右側窗格或按 Enter 可將焦點移至終端機。標題與資料夾搜尋會比對終端機的標題、名稱和路徑。全文搜尋僅涵蓋對話。
 
 無痕選項需要 Herdr 的 `PATH` 上有 `claude-incognito` 和 `codex-incognito`。它們固定在 sheepdg 狀態資料夾內的 `incognito` 啟動，sheepdg 會在需要時自動建立。sheepdg 會從主清單和搜尋結果隱藏該資料夾、其子資料夾和其中的對話與命令列終端機。agent 實際寫入哪些紀錄由無痕指令決定。
+
+## 其他代理
+
+啟動 sheepdg 時，指令已在 `PATH` 上的代理會出現在「開新對話」選單的 Bash 之後。第九個選項以後，按畫面上顯示的字母選取。
+
+| 支援程度 | 代理 |
+| --- | --- |
+| 列出、預覽、搜尋和接續對話 | CodeBuddy、Devin、Kilo Code、MiMo Code、OMP、OpenCode、OpenCode 2、Pi、Prime Agent、Qoder、Qoder CN、Qwen Code、ZCode |
+| 啟動與監看 | Aider、Amp、Ante、Antigravity、Auggie、Autohand、Cline、Codebuff、Command Code、Continue、Crush、Cursor、Droid、DSH、Freebuff、Gemini、GitHub Copilot、Goose、Grok、Hermes、Jcode、Kimi、Kiro、MiniMax Code、Mistral Vibe、Muse、OpenClaude、OpenClaw、Reasonix、Rovo Dev、Trae |
+
+第二類代理執行時會以終端機列出，不會顯示過去的對話，所以 sheepdg 不會因閒置而關閉它的終端機。
+
+sheepdg 只從預設資料夾讀取這些代理的紀錄，不會刪除。將對話移至垃圾桶只是在 sheepdg 裡隱藏它。如果讀不到某個代理的紀錄，清單會保留上次讀到的內容，手動更新時會顯示原因。
+
+這些代理是用依照原始碼或文件製作的範例檔測試，沒有用代理本身測試。
 
 ## 使用額度
 
@@ -171,6 +186,7 @@ Codex 還有重置次數時，按 `3` 或點「使用一次重置」，可先查
 - Linux 的設定檔位於 `$XDG_CONFIG_HOME/sheepdg`（預設 `~/.config/sheepdg`），狀態檔位於 `$XDG_DATA_HOME/sheepdg`（預設 `~/.local/share/sheepdg`）。
 - macOS 的兩個檔案都位於 `~/Library/Application Support/sheepdg`。
 - Claude Code 的對話紀錄來自 `~/.claude` 下的 `projects/`。可用 `CLAUDE_CONFIG_DIR` 指定其他根目錄。
+- `PI_CODING_AGENT_DIR`、`PRIME_AGENT_CODING_AGENT_DIR`、`QWEN_HOME`、`CODEBUDDY_CONFIG_DIR`、`QODER_CONFIG_DIR` 和 `QODERCN_CONFIG_DIR` 可指定各該代理的資料夾。
 - Codex 對話資訊來自最新的 `state_*.sqlite` 和 `session_index.jsonl`。對話紀錄來自 `sessions/`、`archived_sessions/`，以及資料庫列出的路徑。預設根目錄為 `~/.codex`，可用 `CODEX_HOME` 指定其他路徑。
 
 在「管理」選 **7** 可在英文與繁體中文之間切換，選擇會儲存到 `config.toml`。也可以手動修改設定檔最外層的 `language`，`"en"` 為英文（預設），`"zh-TW"` 為繁體中文。手動修改後會在下次執行 sheepdg 時生效。這項設定也適用於命令列說明與清理輸出。
@@ -238,7 +254,8 @@ scripts/screenshots.sh
 ## 致謝
 
 - [Herdr](https://herdr.dev) 與 [herdr-core](https://github.com/herdrdev/herdr-core) 提供 sheepdg 啟動並嵌入介面的終端機工作階段。
-- [Claude Code](https://github.com/anthropics/claude-code) 與 [OpenAI Codex CLI](https://github.com/openai/codex) 是 sheepdg 管理對話的兩個程式開發代理。
+- [Claude Code](https://github.com/anthropics/claude-code) 與 [OpenAI Codex CLI](https://github.com/openai/codex) 是 sheepdg 主要管理的兩個程式開發代理。
+- [Orca](https://github.com/stablyai/orca) 提供了許多其他代理的啟動方式。
 - [Ratatui](https://github.com/ratatui/ratatui) 繪製終端機介面。
 
 其他 Rust 套件的授權聲明見 [THIRD-PARTY-LICENSES](THIRD-PARTY-LICENSES)。

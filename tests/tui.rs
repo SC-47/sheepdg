@@ -1694,3 +1694,76 @@ fn idle_conversations_are_closed_after_a_confirmation() {
     );
     assert_eq!(app.key(KeyCode::Char('1')), None);
 }
+
+#[test]
+fn other_agents_are_offered_if_installed_and_listed_while_they_run() {
+    let home = PathBuf::from("/fixture");
+    let paths = Paths::new(home.clone(), &home, &home);
+    let terminal = |agent: &str| -> HcTerminal {
+        serde_json::from_value(serde_json::json!({
+            "address": agent, "name": agent, "state": "live", "cwd": "/fixture/farm",
+            "status": {"state": "done"}, "created_ms": 1,
+            "labels": {"sheepdg": "1", "agent": agent}
+        }))
+        .unwrap()
+    };
+    let terminals = vec![terminal("gemini"), terminal("pi")];
+    let catalog = |rows, terminals| Catalog::new(&paths, State::default(), rows, terminals);
+    let mut app = App::new(catalog(vec![], terminals), home);
+    let list = screen(&mut app, 100, 14);
+    assert!(list.contains("● [Gemini] gemini · gemini"), "{list}");
+    assert!(list.contains("● [Pi] pi · pi"), "{list}");
+
+    // Gemini could not go on after its terminal is closed.
+    press(&mut app, ['m', '5'].map(KeyCode::Char));
+    assert_eq!(
+        app.key(KeyCode::Char('1')),
+        Some(Action::CloseIdle(vec!["pi".into()]))
+    );
+
+    app.agents = Agent::ALL[2..].to_vec();
+    let farm = PathBuf::from("/fixture/farm");
+    for (key, agent) in [('6', 2), ('9', 5), ('a', 6), ('p', 21), ('r', 22)] {
+        press(&mut app, [KeyCode::Char('c')]);
+        let program = Program::Agent(Agent::ALL[agent]);
+        assert_eq!(
+            app.key(KeyCode::Char(key)),
+            Some(Action::Launch(LaunchTarget::New(farm.clone(), program)))
+        );
+    }
+
+    // The cursor stays when the terminal turns into a conversation.
+    press(&mut app, [KeyCode::Char('G')]);
+    assert!(
+        matches!(app.selected(), Some(Row::Shell { terminal, .. }) if terminal.address == "pi")
+    );
+    let mut row = Conversation::new(Agent::Pi, "id");
+    row.folder = farm;
+    let mut pi = terminal("pi");
+    pi.labels.insert("session_id".into(), "id".into());
+    app.update_catalog(catalog(vec![row], vec![terminal("gemini"), pi]));
+    assert!(matches!(
+        app.selected(),
+        Some(Row::Conversation { entry }) if entry.conversation.id == "id"
+    ));
+}
+
+#[test]
+fn records_that_sheepdg_cannot_delete_stay_in_the_trash() {
+    let home = PathBuf::from("/fixture");
+    let paths = Paths::new(home.clone(), &home, &home);
+    let row = Conversation::new(Agent::Pi, "id");
+    let mut state = State::default();
+    state.trash(&row.key(), 1);
+    let mut app = App::new(Catalog::new(&paths, state, vec![row], vec![]), home);
+    press(
+        &mut app,
+        [KeyCode::Char('m'), KeyCode::Char('3'), KeyCode::Enter],
+    );
+    let menu = screen(&mut app, 100, 14);
+    assert!(
+        menu.contains("1  Restore") && !menu.contains("2  "),
+        "{menu}"
+    );
+    assert_eq!(app.key(KeyCode::Char('2')), None);
+}

@@ -1,0 +1,14 @@
+CREATE TABLE session (id text primary key, project_id text not null, workspace_id text, parent_id text, directory text not null, title text not null, revert text, time_created integer not null, time_updated integer not null, time_archived integer, task_type text not null default 'interactive', title_source text not null default 'first_input', time_deleted integer);
+CREATE TABLE session_purge (session_id text primary key, state text not null);
+CREATE TABLE message (id text primary key, session_id text not null, time_created integer not null, time_updated integer not null, data text not null, sequence integer);
+CREATE TABLE part (id text primary key, message_id text not null, session_id text not null, time_created integer not null, time_updated integer not null, data text not null, sequence integer);
+INSERT INTO session VALUES ('sess_1','work-demo',NULL,NULL,'/work/demo','Fix the parser',NULL,1767225600000,1767225660000,NULL,'interactive','generated',NULL);
+INSERT INTO session VALUES ('sess_2','work-demo',NULL,'sess_1','/work/demo','Fix the parser(2)',NULL,1767225600000,1767225630000,NULL,'fork','generated',NULL);
+INSERT INTO session VALUES ('sess_3','work-demo',NULL,'sess_1','/work/demo','Explore',NULL,1767225600000,1767225620000,NULL,'subagent_child','first_input',NULL);
+INSERT INTO session VALUES ('sess_4','work-demo',NULL,NULL,'/work/demo','Deleted',NULL,1767225600000,1767225610000,NULL,'interactive','custom',1767225611000);
+INSERT INTO message VALUES ('msg_1','sess_1',1767225601000,1767225601000,'{"role":"user","time":{"created":1767225601000},"semantics":{"origin":"real_user","kind":"user_prompt","uiVisibility":"visible","providerVisibility":"visible","transcriptVisibility":"visible"}}',0);
+INSERT INTO part VALUES ('part_1','msg_1','sess_1',1767225601000,1767225601000,'{"type":"text","text":"Fix the parser"}',0);
+INSERT INTO message VALUES ('msg_2','sess_1',1767225601000,1767225601000,'{"role":"user","synthetic":true,"source":"todo_reminder","time":{"created":1767225601000},"semantics":{"origin":"agent_runtime","kind":"todo_reminder","uiVisibility":"hidden","providerVisibility":"visible","transcriptVisibility":"hidden"}}',1);
+INSERT INTO part VALUES ('part_2','msg_2','sess_1',1767225601000,1767225601000,'{"type":"text","text":"<system-reminder>Todo list</system-reminder>"}',0);
+INSERT INTO message VALUES ('msg_3','sess_1',1767225602000,1767225602000,'{"role":"assistant","parentID":"msg_1","time":{"created":1767225602000},"semantics":{"origin":"agent_runtime","kind":"assistant_response","uiVisibility":"visible","providerVisibility":"visible","transcriptVisibility":"visible"}}',2);
+INSERT INTO part VALUES ('part_3','msg_3','sess_1',1767225602000,1767225602000,'{"type":"text","text":"The parser is fixed."}',0);

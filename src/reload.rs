@@ -96,7 +96,10 @@ fn reload_loop(
             loaded = next.clone();
             Catalog::from_rows(paths, next.state, next.conversations, Vec::new())
                 .with_live_terminals(paths, hc, terminals)
-                .map(Some)
+                .map(|mut catalog| {
+                    catalog.problem = transcripts.values().find_map(|read| read.problem.clone());
+                    Some(catalog)
+                })
         })();
         let failed = result.is_err();
 

@@ -242,6 +242,9 @@ pub mod text {
         CODEX_RESET_TITLE => " Confirm Codex reset ", " 確認重置 Codex 額度 ";
         CODEX_RESET_WARNING => "Using a reset cannot be undone.", "使用後無法復原。";
         CODEX_RESET_CONFIRM => "Reset", "重置";
+        TRASH_KEEPS_FILES => "sheepdg cannot delete this agent's records.", "sheepdg 無法刪除此代理的紀錄。";
+        CANNOT_DELETE => "sheepdg cannot delete this agent's conversations", "sheepdg 無法刪除此代理的對話";
+        CANNOT_RESUME => "sheepdg cannot resume this agent's conversations", "sheepdg 無法繼續此代理的對話";
         CLAUDE_RESET_TITLE => " Claude Code limit reset ", " Claude Code 額度重置 ";
         CLAUDE_RESET_OPTION => "2  Open Claude Code's limit reset", "2  開啟 Claude Code 的額度重置";
         CLAUDE_RESET_WARNING => "Opens /limit-reset on the right. Depending on your plan, Claude Code may use a reset right away.", "將在右側開啟 /limit-reset。依你的方案，Claude Code 可能會立刻使用一次重置。";
@@ -296,7 +299,7 @@ pub mod text {
         RESUME => "Resume conversation", "繼續對話";
         CONVERSATION_MENU => " Conversation actions ", " 對話操作 ";
         SHELL => "Shell", "命令列";
-        SHELL_MENU => " Shell actions ", " 命令列操作 ";
+        SHELL_MENU => " Terminal actions ", " 終端機操作 ";
         FOCUS_SHELL => "Focus terminal", "切換至終端機";
         CLOSE_SHELL => "Close terminal…", "關閉終端機…";
         CONFIRM_CLOSE_SHELL => " Confirm close terminal ", " 確認關閉終端機 ";
@@ -380,6 +383,7 @@ pub mod text {
         key_taken(key) => "\"{key}\" is already used by:", "「{key}」已用於：";
         keys_rejected(names) => "These shortcuts are invalid and use their defaults: {names}", "以下快捷鍵設定無效，已改用預設：{names}";
         close_idle_count(count) => "{count} idle conversations", "{count} 個閒置對話";
+        agent_unreadable(agent, error) => "Cannot read the conversations of {agent}: {error}", "無法讀取 {agent} 的對話：{error}";
         closed_idle(count) => "Closed {count} idle conversations", "已關閉 {count} 個閒置對話";
         systemd_failed(detail) => "systemd reported: {detail}", "systemd 回報：{detail}";
         invalid_schedule_time(time) => "systemd does not accept the time \"{time}\"", "systemd 不接受時間「{time}」";

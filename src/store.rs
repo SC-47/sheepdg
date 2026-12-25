@@ -34,6 +34,7 @@ impl State {
         let ids = match key.agent {
             Agent::Claude => &self.incognito_claude,
             Agent::Codex => &self.incognito_codex,
+            _ => return false,
         };
         ids.contains(&key.id)
     }
@@ -42,6 +43,7 @@ impl State {
         let ids = match key.agent {
             Agent::Claude => &mut self.incognito_claude,
             Agent::Codex => &mut self.incognito_codex,
+            _ => return,
         };
         ids.insert(key.id.clone());
     }

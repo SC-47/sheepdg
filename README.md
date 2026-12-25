@@ -6,7 +6,7 @@
 
 **A TUI for coding agent conversations.**
 
-Browse and manage Claude Code and Codex conversations, each running in a [herdr](https://herdr.dev) terminal. sheepdg groups both agents' conversations by folder and supports English and Traditional Chinese. Running conversations appear first and carry a ●. Each folder shows up to five conversations, with the rest under **More…**. Forks, subagents, and other conversations started by another one are nested under it.
+Browse and manage the conversations of Claude Code, Codex and [many other agents](#other-agents), each running in a [herdr](https://herdr.dev) terminal. sheepdg groups them by folder and supports English and Traditional Chinese. Running conversations appear first and carry a ●. Each folder shows up to five conversations, with the rest under **More…**. Forks, subagents, and other conversations started by another one are nested under it.
 
 ![Desktop conversation list with a running session and message preview](docs/screenshots/en/main-list.png)
 
@@ -77,7 +77,7 @@ If you use custom agent or XDG paths, make those environment variables available
 
 ## Usage
 
-sheepdg shows two panes. The conversation list is on the left. The right pane shows the selected conversation: a running one shows its live terminal at once, fitted to the pane, and any other shows its messages. Keys stay with the list until you open the conversation or click its terminal. Your keys, paste and mouse then go to Claude Code or Codex. Press F12 or click the list to return to the list. The conversation keeps running in hc when you pick another one. Drag the divider, or press `<` and `>`, to resize the panes. sheepdg remembers the width.
+sheepdg shows two panes. The conversation list is on the left. The right pane shows the selected conversation: a running one shows its live terminal at once, fitted to the pane, and any other shows its messages. Keys stay with the list until you open the conversation or click its terminal. Your keys, paste and mouse then go to the agent. Press F12 or click the list to return to the list. The conversation keeps running in hc when you pick another one. Drag the divider, or press `<` and `>`, to resize the panes. sheepdg remembers the width.
 
 ### Keys
 
@@ -118,7 +118,7 @@ Open a row's menu and press the number for the action.
 | Conversation | **1** Open or resume · **2** Rename · **3** Move to Trash · **4** Manage |
 | Shell | **1** Focus terminal · **2** Close terminal after confirmation |
 | Folder | **1** New conversation · **2** Pin or unpin · **3** Hide · **4** Manage |
-| New conversation | **1** Claude · **2** Codex · **3** Incognito Claude · **4** Incognito Codex · **5** Bash |
+| New conversation | **1** Claude · **2** Codex · **3** Incognito Claude · **4** Incognito Codex · **5** Bash · **6** and later, other installed agents |
 | Manage | **1** Open a folder · **2** Hidden folders · **3** Trash · **4** Keyboard shortcuts · **5** Close idle conversations · **6** Stay awake while agents work · **7** Switch the language |
 
 The folder browser starts in the selected row's folder, or in your home directory if that folder is unavailable. It lists subdirectories and hides dot directories by default.
@@ -142,6 +142,21 @@ Pinned folders (◆) appear first, in the order you pinned them. Nothing is pinn
 Live bash, zsh, fish, and sh terminals from Herdr appear with ● under their working folders. Select a shell to watch it, then click its pane or press Enter to focus it. Title and folder search matches shell titles, names, and paths. Full-text search covers conversations only.
 
 Incognito options require the `claude-incognito` and `codex-incognito` commands on Herdr's path. They always launch in the `incognito` folder under sheepdg's state directory, which sheepdg creates when needed. sheepdg hides that folder, its subfolders, and their conversations and shells from the main list and search. The wrappers control what the agents record.
+
+## Other agents
+
+An agent whose command is in your `PATH` when sheepdg starts appears in the **New conversation** menu after Bash. After the ninth option, press the letter shown.
+
+| Support | Agents |
+| --- | --- |
+| List, preview, search and resume | CodeBuddy, Devin, Kilo Code, MiMo Code, OMP, OpenCode, OpenCode 2, Pi, Prime Agent, Qoder, Qoder CN, Qwen Code, ZCode |
+| Start and watch | Aider, Amp, Ante, Antigravity, Auggie, Autohand, Cline, Codebuff, Command Code, Continue, Crush, Cursor, Droid, DSH, Freebuff, Gemini, GitHub Copilot, Goose, Grok, Hermes, Jcode, Kimi, Kiro, MiniMax Code, Mistral Vibe, Muse, OpenClaude, OpenClaw, Reasonix, Rovo Dev, Trae |
+
+An agent of the second group is listed as a terminal while it runs. Its past conversations are not shown, so sheepdg does not close its terminal for being idle.
+
+sheepdg only reads the records of these agents, in their default folders, and never deletes them. Moving a conversation to Trash hides it in sheepdg. If the records of an agent cannot be read, the last known ones stay in the list and a refresh shows the reason.
+
+These agents are tested with sample files made from their source code or documentation, not with the agents themselves.
 
 ## Usage limits
 
@@ -172,6 +187,7 @@ Schedules lists your own systemd timers from `~/.config/systemd/user`, with thei
 - Both files are under `~/Library/Application Support/sheepdg` on macOS.
 - Claude Code transcripts come from `projects/` under `~/.claude`. Override this root with `CLAUDE_CONFIG_DIR`.
 - Codex reads thread metadata from the latest `state_*.sqlite` and from `session_index.jsonl`. It reads transcripts from `sessions/`, `archived_sessions/`, and the paths listed in the database. The default root is `~/.codex`. Override it with `CODEX_HOME`.
+- `PI_CODING_AGENT_DIR`, `PRIME_AGENT_CODING_AGENT_DIR`, `QWEN_HOME`, `CODEBUDDY_CONFIG_DIR`, `QODER_CONFIG_DIR`, and `QODERCN_CONFIG_DIR` move the folders of those agents.
 
 Choose option **7** in Manage to switch between English and Traditional Chinese. The choice is saved to `config.toml`. You can also set the top-level `language` to `"en"` for English (the default) or `"zh-TW"` for Traditional Chinese. Manual edits take effect the next time you run sheepdg. This setting also applies to command-line help and cleanup output.
 
@@ -200,7 +216,7 @@ Permanent deletion removes the Trash entry and any sheepdg rename after the agen
 
 The timer runs `sheepdg cleanup` hourly. Use `sheepdg cleanup --dry-run` to list the actions without applying them. By default, cleanup:
 
-- Closes live Herdr terminals with a `sheepdg` label that have reported `idle` or `done` for over 24 hours. This step keeps their conversation records for resuming later.
+- Closes live Herdr terminals with a `sheepdg` label whose agent can resume and that have reported `idle` or `done` for over 24 hours. This step keeps their conversation records for resuming later.
 - Permanently deletes conversations that have been in Trash for over 30 days.
 - Permanently deletes other Codex conversations last updated over 30 days ago. Claude Code's own `cleanupPeriodDays` setting governs age-based retention for Claude conversations outside Trash.
 
@@ -238,7 +254,8 @@ The script builds sheepdg and runs the tapes in `docs/tapes/` with invented conv
 ## Acknowledgements
 
 - [Herdr](https://herdr.dev) and [herdr-core](https://github.com/herdrdev/herdr-core) provide the terminal sessions that sheepdg launches and embeds.
-- [Claude Code](https://github.com/anthropics/claude-code) and [OpenAI Codex CLI](https://github.com/openai/codex) are the coding agents whose conversations sheepdg manages.
+- [Claude Code](https://github.com/anthropics/claude-code) and [OpenAI Codex CLI](https://github.com/openai/codex) are the coding agents that sheepdg manages first.
+- [Orca](https://github.com/stablyai/orca) shows how to start many of the other agents.
 - [Ratatui](https://github.com/ratatui/ratatui) renders the terminal interface.
 
 License notices for the other Rust crates are in [THIRD-PARTY-LICENSES](THIRD-PARTY-LICENSES).

@@ -1,5 +1,6 @@
 //! Claude Code's conversations: `projects/<folder>/<id>.jsonl`, and
-//! `projects/<folder>/<id>/subagents/**/agent-*.jsonl` for its subagents.
+//! `projects/<folder>/<id>/subagents/**/agent-*.jsonl` for its subagents. Qoder
+//! writes the same files.
 
 use std::{
     fs,
@@ -11,7 +12,7 @@ use std::{
 use serde_json::Value;
 
 use crate::{
-    agent::Spec,
+    agent::{History, Source, Spec},
     ensure,
     error::Result,
     i18n::{text as texts, LocalizedContext},
@@ -27,31 +28,79 @@ pub(crate) const SPEC: Spec = Spec {
     id: "claude",
     name: "Claude",
     start: &["claude"],
-    id_option: Some("--session-id"),
-    resume: &["claude", "--resume"],
-    home: (".claude", "CLAUDE_CONFIG_DIR"),
-    folders: &["projects"],
-    list,
-    format: Format {
-        fold,
-        message,
-        hidden_text,
-    },
-    delete,
-    usage: crate::usage::claude,
+    history: Some(History {
+        id_option: Some("--session-id"),
+        delete: Some(delete),
+        ..history(
+            &["claude", "--resume"],
+            (".claude", Some("CLAUDE_CONFIG_DIR")),
+        )
+    }),
+    usage: Some(crate::usage::claude),
 };
 
-fn list(home: &Path, transcripts: &mut Transcripts) -> Result<Vec<Arc<Conversation>>> {
+pub(crate) const QODER: Spec = Spec {
+    id: "qoder",
+    name: "Qoder",
+    start: &["qodercli"],
+    history: Some(history(
+        &["qodercli", "--resume"],
+        (".qoder", Some("QODER_CONFIG_DIR")),
+    )),
+    usage: None,
+};
+
+pub(crate) const QODER_CN: Spec = Spec {
+    id: "qoder-cn",
+    name: "Qoder CN",
+    start: &["qoderclicn"],
+    history: Some(history(
+        &["qoderclicn", "--resume"],
+        (".qoder-cn", Some("QODERCN_CONFIG_DIR")),
+    )),
+    usage: None,
+};
+
+const fn history(
+    resume: &'static [&'static str],
+    home: (&'static str, Option<&'static str>),
+) -> History {
+    History {
+        id_option: None,
+        resume,
+        resumes_file: false,
+        home,
+        source: Source::Files {
+            folders: &["projects"],
+            list,
+            format: FORMAT,
+        },
+        delete: None,
+    }
+}
+
+pub(crate) const FORMAT: Format = Format {
+    fold,
+    message,
+    hidden_text,
+};
+
+pub(crate) fn list(
+    agent: Agent,
+    format: &Format,
+    home: &Path,
+    transcripts: &mut Transcripts,
+) -> Result<Vec<Arc<Conversation>>> {
     let root = home.join("projects");
     let mut files = jsonl_files(&root)?;
     files.retain(|path| owner(&root, path).is_some());
-    let mut conversations = transcripts.read(files, &SPEC.format, |path| {
+    let mut conversations = transcripts.read(files, format, |path| {
         let id = path.file_stem().unwrap_or_default().to_string_lossy();
-        let mut row = Conversation::new(Agent::Claude, &id);
+        let mut row = Conversation::new(agent, &id);
         if let Some(Some(parent)) = owner(&root, path) {
             row.subagent = true;
             row.agent_title = description(path);
-            row.parent = Some(key(parent));
+            row.parent = Some(SessionKey { agent, id: parent });
         }
         row
     })?;
@@ -81,13 +130,6 @@ fn description(transcript: &Path) -> Option<String> {
     text(&meta["description"]).map(str::to_owned)
 }
 
-fn key(id: String) -> SessionKey {
-    SessionKey {
-        agent: Agent::Claude,
-        id,
-    }
-}
-
 /// Whether a row belongs to another conversation that is recorded in this file.
 fn foreign(value: &Value, row: &Conversation) -> bool {
     // A subagent's rows carry the ID of the conversation that started it.
@@ -106,7 +148,10 @@ fn fold(value: &Value, draft: &mut Draft) {
     if draft.row.parent.is_none() {
         draft.row.parent = origin(value)
             .filter(|id| *id != draft.row.id)
-            .map(|id| key(id.to_owned()));
+            .map(|id| SessionKey {
+                agent: draft.row.agent,
+                id: id.to_owned(),
+            });
     }
     if let Some(at) = timestamp(&value["timestamp"]) {
         draft.record_time(at);
@@ -188,7 +233,7 @@ fn hidden_text(value: &Value, row: &Conversation) -> Vec<String> {
 }
 
 /// What the user typed, without the notes that Claude Code adds around it.
-fn user_text(mut content: &str) -> Option<&str> {
+pub(crate) fn user_text(mut content: &str) -> Option<&str> {
     const REMINDER_START: &str = "<system-reminder>";
     const REMINDER_END: &str = "</system-reminder>";
     content = content.trim();

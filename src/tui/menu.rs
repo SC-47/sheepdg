@@ -97,7 +97,12 @@ impl Menu {
     /// Leaves out a number, so that the later ones stay the same.
     pub fn skip(mut self) -> Self {
         if let Body::Options(_, next) = &mut self.body {
-            *next += 1;
+            // `q` quits.
+            *next = match *next {
+                b'9' => b'a',
+                b'p' => b'r',
+                key => key + 1,
+            };
         }
         self
     }
@@ -110,6 +115,10 @@ impl Menu {
     ) -> Self {
         self.body = Body::Input(TextInput::new(value), Box::new(done));
         self
+    }
+
+    pub fn offers(&self, key: char) -> bool {
+        matches!(&self.body, Body::Options(options, _) if options.iter().any(|row| row.key == key))
     }
 
     pub fn is_input(&self) -> bool {
@@ -229,11 +238,10 @@ impl App {
 
     pub(super) fn new_menu(&self, folder: PathBuf) -> Menu {
         let mut menu = Menu::new(text::NEW_CONVERSATION).about(&self.folder_name(&folder));
-        let agents = || Agent::ALL.iter().copied();
-        let programs = agents()
-            .map(Program::Agent)
-            .chain(agents().map(Program::Incognito))
-            .chain([Program::Shell]);
+        let programs = (Agent::MAIN.map(Program::Agent).into_iter())
+            .chain(Agent::MAIN.map(Program::Incognito))
+            .chain([Program::Shell])
+            .chain(self.agents.iter().copied().map(Program::Agent));
         for program in programs {
             let label = match program {
                 Program::Incognito(agent) => text::incognito(agent.name()).get(),
@@ -308,7 +316,7 @@ impl App {
     }
 
     pub(super) fn trashed_menu(key: SessionKey, title: &str, running: bool) -> Menu {
-        let restored = key.clone();
+        let (restored, deletes) = (key.clone(), key.agent.deletes());
         let confirm = confirm_deletion(
             text::CONFIRM_PURGE,
             text::PURGE_WARNING,
@@ -316,10 +324,13 @@ impl App {
             running,
             Action::Purge(key, running),
         );
-        Menu::new(text::TRASH_MENU)
+        let menu = Menu::new(text::TRASH_MENU)
             .about(title)
-            .option(text::RESTORE.get(), |_| Some(Action::Restore(restored)))
-            .option(text::PURGE.get(), |app| app.open_menu(confirm))
+            .option(text::RESTORE.get(), |_| Some(Action::Restore(restored)));
+        if !deletes {
+            return menu.note(text::TRASH_KEEPS_FILES);
+        }
+        menu.option(text::PURGE.get(), |app| app.open_menu(confirm))
     }
 
     /// For an option that leads to another menu.

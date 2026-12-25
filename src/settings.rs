@@ -31,8 +31,9 @@ impl Paths {
         let (config_dir, data_dir) = base_dirs(&home);
         let mut paths = Self::new(home, &config_dir, &data_dir);
         for &agent in Agent::ALL {
-            let (_, variable) = agent.spec().home;
-            if let Some(value) = env::var_os(variable).filter(|value| !value.is_empty()) {
+            let variable = agent.history().and_then(|history| history.home.1);
+            let value = variable.and_then(env::var_os);
+            if let Some(value) = value.filter(|value| !value.is_empty()) {
                 paths.set_agent_home(agent, value.into());
             }
         }
@@ -44,7 +45,7 @@ impl Paths {
         Self {
             agent_homes: Agent::ALL
                 .iter()
-                .map(|&agent| (agent, home.join(agent.spec().home.0)))
+                .filter_map(|&agent| Some((agent, home.join(agent.history()?.home.0))))
                 .collect(),
             home,
             data_dir: data_dir.join("sheepdg"),
@@ -52,7 +53,7 @@ impl Paths {
         }
     }
 
-    /// Where an agent keeps its files.
+    /// Where an agent that has a history keeps it.
     pub fn agent_home(&self, agent: Agent) -> &Path {
         &self.agent_homes[&agent]
     }

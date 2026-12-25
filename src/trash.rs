@@ -1,8 +1,11 @@
 use std::collections::BTreeSet;
 
 use crate::{
-    bail, ensure, error::Result, hc::link_pending, i18n::text, now_ms, HcTerminal, Herdr, Paths,
-    SessionKey, State, Store,
+    bail, ensure,
+    error::Result,
+    hc::link_pending,
+    i18n::{text, LocalizedContext},
+    now_ms, HcTerminal, Herdr, Paths, SessionKey, State, Store,
 };
 
 pub fn move_to_trash(paths: &Paths, hc: &impl Herdr, key: &SessionKey, close: bool) -> Result<()> {
@@ -55,6 +58,8 @@ pub(crate) fn live_terminals(paths: &Paths, hc: &impl Herdr) -> Result<Vec<HcTer
 
 /// Deletes the records of a conversation in the trash, and forgets it.
 pub(crate) fn purge(paths: &Paths, state: &mut State, key: &SessionKey) -> Result<()> {
+    let delete = key.agent.history().and_then(|history| history.delete);
+    let delete = delete.localized_context(|| text::CANNOT_DELETE)?;
     let id = key.id.as_bytes();
     ensure!(
         id.first().is_some_and(u8::is_ascii_alphanumeric)
@@ -63,7 +68,7 @@ pub(crate) fn purge(paths: &Paths, state: &mut State, key: &SessionKey) -> Resul
                 .all(|c| c.is_ascii_alphanumeric() || *c == b'-' || *c == b'_'),
         text::invalid_session_id(&key.id).diagnostic()
     );
-    (key.agent.spec().delete)(paths.agent_home(key.agent), &key.id)?;
+    delete(paths.agent_home(key.agent), &key.id)?;
     state.restore(key);
     state.rename(key, None);
     Ok(())

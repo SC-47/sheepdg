@@ -164,16 +164,10 @@ mod files {
 
     impl Roots {
         fn new(paths: &Paths) -> Self {
-            let homes = crate::Agent::ALL
-                .iter()
-                .map(|&agent| paths.agent_home(agent));
-            let mut flat: Vec<_> = homes.map(Path::to_owned).collect();
+            let (mut flat, nested) = crate::agent::watched_folders(paths);
             flat.extend(paths.config_file.parent().map(Path::to_owned));
             flat.push(paths.data_dir.clone());
-            Self {
-                flat,
-                nested: crate::agent::conversation_folders(paths).collect(),
-            }
+            Self { flat, nested }
         }
 
         /// Adds watches for every directory that exists now. A directory that

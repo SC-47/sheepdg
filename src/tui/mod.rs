@@ -9,7 +9,9 @@ use ratatui::{layout::Rect, widgets::ListState};
 use crate::i18n::{text, Language};
 use crate::schedules::{ScheduleChange, ScheduleKey};
 use crate::search::{Matcher, Progress, Search};
-use crate::{Catalog, Config, HcTerminal, ListedConversation, Message, OpenedTerminal, SessionKey};
+use crate::{
+    Agent, Catalog, Config, HcTerminal, ListedConversation, Message, OpenedTerminal, SessionKey,
+};
 use browser::FolderBrowser;
 pub use keys::KeyChanges;
 use keys::{Keymap, Shortcut};
@@ -130,7 +132,8 @@ impl RowId {
             (Self::Conversation(key), Row::Conversation { entry }) => {
                 key.agent == entry.conversation.agent && key.id == entry.conversation.id
             }
-            (Self::Shell(address), Row::Shell { terminal, .. }) => *address == terminal.address,
+            // Its conversation takes the place of a new terminal once it is known.
+            (Self::Shell(address), row) => row.address() == Some(address),
             _ => false,
         }
     }
@@ -157,6 +160,8 @@ pub struct App {
     menu: Option<Menu>,
     selected: usize,
     browser: Option<FolderBrowser>,
+    /// The agents that a new conversation can use besides the main ones.
+    pub agents: Vec<Agent>,
     /// What is shown instead of the conversations.
     page: Option<&'static dyn page::Page>,
     page_list: ListState,
@@ -202,6 +207,7 @@ impl App {
             menu: None,
             selected: 0,
             browser: None,
+            agents: Vec::new(),
             page: None,
             page_list: ListState::default(),
             page_area: Rect::default(),
@@ -457,6 +463,9 @@ impl App {
         if self.live.as_ref().is_some_and(|p| p.failed()) {
             self.live = None;
         }
+        if let Some(problem) = &catalog.problem {
+            self.status = Some(problem.clone());
+        }
         self.update_catalog(catalog);
     }
 
@@ -548,7 +557,11 @@ impl App {
         if self.pending_sequence.is_some() {
             return None;
         }
-        let shortcut = sequence.or(shortcut)?;
+        // Menus with many options continue after the numbers with letters.
+        let shortcut = match (&self.menu, key) {
+            (Some(menu), KeyCode::Char(key)) if menu.offers(key) => Shortcut::Number,
+            _ => sequence.or(shortcut)?,
+        };
         if self.focus == Focus::List && !matches!(shortcut, Shortcut::Narrow | Shortcut::Widen) {
             self.opened = None;
         }
@@ -817,7 +830,7 @@ fn row_title<'a>(row: &ListedConversation<'a>) -> &'a str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Agent, Conversation, Paths, State};
+    use crate::{Conversation, Paths, State};
 
     #[test]
     fn catalog_update_keeps_the_selected_conversation_visible_at_its_screen_row() {

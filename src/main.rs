@@ -33,7 +33,7 @@ use sheepdg::{
     schedules::{self, ScheduleChange},
     trash::{move_to_trash, purge_trash},
     tui::{launch, links, Action, App, FolderAction, LaunchTarget},
-    Config, HcClient, Herdr, Paths, Store,
+    Agent, Config, HcClient, Herdr, Paths, Store,
 };
 
 fn main() -> ExitCode {
@@ -114,6 +114,7 @@ fn run(paths: &Paths, herdr: &HcClient, config: Result<Config>) -> Result<()> {
         pending: VecDeque::new(),
     };
     let mut app = App::new(catalog, paths.home.clone());
+    app.agents = Agent::installed(&env::var_os("PATH").unwrap_or_default());
     match config {
         Ok(config) => app = app.with_config(&config),
         Err(error) => app.status(explain(&error)),

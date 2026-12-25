@@ -288,7 +288,9 @@ impl App {
                 row_title(entry).lines().next().unwrap_or_default(),
             ),
             Row::Shell { terminal, .. } => {
-                format!("  ● [{}] {}", text::SHELL.get(), terminal.shell_label(),)
+                let agent = terminal.agent().filter(|(_, incognito)| !incognito);
+                let kind = agent.map_or(text::SHELL.get(), |(agent, _)| agent.name());
+                format!("  ● [{kind}] {}", terminal.shell_label())
             }
             Row::More {
                 count, expanded, ..

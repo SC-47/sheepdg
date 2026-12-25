@@ -12,7 +12,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
 use crate::{
-    agent::Spec,
+    agent::{History, Source, Spec},
     ensure,
     error::Result,
     i18n::{
@@ -30,19 +30,26 @@ pub(crate) const SPEC: Spec = Spec {
     id: "codex",
     name: "Codex",
     start: &["codex"],
-    id_option: None,
-    resume: &["codex", "resume"],
-    home: (".codex", "CODEX_HOME"),
-    folders: &["sessions", "archived_sessions"],
-    list,
-    format: Format {
-        fold,
-        message,
-        hidden_text,
-    },
-    delete,
-    usage: crate::usage::codex,
+    history: Some(History {
+        id_option: None,
+        resume: &["codex", "resume"],
+        resumes_file: false,
+        home: (".codex", Some("CODEX_HOME")),
+        source: Source::Files {
+            folders: FOLDERS,
+            list,
+            format: Format {
+                fold,
+                message,
+                hidden_text,
+            },
+        },
+        delete: Some(delete),
+    }),
+    usage: Some(crate::usage::codex),
 };
+
+const FOLDERS: &[&str] = &["sessions", "archived_sessions"];
 
 /// What Codex's database says about a conversation.
 #[derive(Default)]
@@ -59,7 +66,12 @@ struct Thread {
     internal: bool,
 }
 
-fn list(home: &Path, transcripts: &mut Transcripts) -> Result<Vec<Arc<Conversation>>> {
+fn list(
+    _: Agent,
+    format: &Format,
+    home: &Path,
+    transcripts: &mut Transcripts,
+) -> Result<Vec<Arc<Conversation>>> {
     let mut threads = match newest_db(home)? {
         Some(path) => read_threads(&path).localized_context(|| read_path(path.display()))?,
         None => BTreeMap::new(),
@@ -76,7 +88,7 @@ fn list(home: &Path, transcripts: &mut Transcripts) -> Result<Vec<Arc<Conversati
     .localized_context(|| read_path(index_path.display()))?;
 
     let mut files = BTreeSet::new();
-    for folder in SPEC.folders {
+    for folder in FOLDERS {
         files.extend(jsonl_files(&home.join(folder))?);
     }
     files.extend(
@@ -84,7 +96,7 @@ fn list(home: &Path, transcripts: &mut Transcripts) -> Result<Vec<Arc<Conversati
             .values()
             .filter_map(|thread| Some(home.join(thread.rollout_path.as_ref()?))),
     );
-    let rollouts = transcripts.read(files.into_iter().collect(), &SPEC.format, |_| {
+    let rollouts = transcripts.read(files.into_iter().collect(), format, |_| {
         Conversation::new(Agent::Codex, "")
     })?;
     let mut rows = newest(rollouts);

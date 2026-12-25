@@ -68,9 +68,12 @@ pub(crate) enum ResetOutcome {
 pub(crate) fn start(paths: &Paths) -> Receiver<Usage> {
     let (results, receiver) = mpsc::channel();
     for &agent in Agent::ALL {
+        let Some(read) = agent.spec().usage else {
+            continue;
+        };
         let (results, paths) = (results.clone(), paths.clone());
         worker::spawn(256 * 1024, move || {
-            let _ = results.send((agent.spec().usage)(paths.agent_home(agent)));
+            let _ = results.send(read(paths.agent_home(agent)));
         });
     }
     receiver

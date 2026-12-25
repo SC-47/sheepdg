@@ -166,6 +166,7 @@ impl App {
             && self.usage_row(agent).is_some_and(|row| match agent {
                 Agent::Codex => row.reset_credits.is_some_and(|credits| credits.count > 0),
                 Agent::Claude => matches!(row.limits, Ok(Some(_))),
+                _ => false,
             })
     }
 
@@ -271,7 +272,7 @@ impl App {
                 Agent::Claude if matches!(row.limits, Ok(Some(_))) => {
                     Some(Line::from(text::CLAUDE_RESET_OPTION.get()))
                 }
-                Agent::Claude => None,
+                _ => None,
             };
             if let Some(option) = option {
                 if self.can_reset_usage(row.agent) {

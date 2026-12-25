@@ -25,7 +25,7 @@ use crate::{
     Conversation, Message, Role,
 };
 
-const PREVIEW_MESSAGES: usize = 5;
+pub(crate) const PREVIEW_MESSAGES: usize = 5;
 /// The first message is looked for in this much of a file. A parent is named
 /// before it.
 const HEAD: u64 = 1 << 20;
@@ -63,9 +63,15 @@ impl Draft {
     }
 }
 
-/// The transcripts of an agent, so that a reload reads only what was added.
+/// What was read of an agent, so that a reload reads only what was added.
 #[derive(Default)]
-pub struct Transcripts(HashMap<PathBuf, Known>);
+pub struct Transcripts {
+    files: HashMap<PathBuf, Known>,
+    pub(crate) database: Option<crate::database::Read>,
+    /// The last conversations, and why there are no newer ones.
+    pub(crate) last: Vec<Arc<Conversation>>,
+    pub(crate) problem: Option<String>,
+}
 
 struct Known {
     size: u64,
@@ -87,17 +93,17 @@ impl Transcripts {
         format: &Format,
         new: impl Fn(&Path) -> Conversation,
     ) -> Result<Vec<Arc<Conversation>>> {
-        if self.0.is_empty() {
+        if self.files.is_empty() {
             files.iter().for_each(|path| expect_to_read(path));
         }
         let mut read = HashMap::new();
         for path in files {
-            let known = Known::read(self.0.remove(&path), &path, format, || new(&path))
+            let known = Known::read(self.files.remove(&path), &path, format, || new(&path))
                 .localized_context(|| read_path(path.display()))?;
             read.extend(known.map(|known| (path, known)));
         }
-        self.0 = read;
-        Ok(self.0.values().map(|known| known.row.clone()).collect())
+        self.files = read;
+        Ok(self.files.values().map(|known| known.row.clone()).collect())
     }
 }
 
@@ -441,7 +447,7 @@ mod tests {
 
     fn read(transcripts: &mut Transcripts, path: &Path) -> Arc<Conversation> {
         transcripts
-            .read(vec![path.to_owned()], &claude::SPEC.format, |_| {
+            .read(vec![path.to_owned()], &claude::FORMAT, |_| {
                 Conversation::new(Agent::Claude, "id")
             })
             .unwrap()
@@ -526,7 +532,7 @@ mod tests {
             ("two words", None),
             ("needle", None),
         ] {
-            let found = find(&path, &claude::SPEC.format, &row, &Matcher::new(query)).unwrap();
+            let found = find(&path, &claude::FORMAT, &row, &Matcher::new(query)).unwrap();
             assert_eq!(found, expected, "{query:?}");
         }
     }

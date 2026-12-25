@@ -83,7 +83,7 @@ pub fn run(
     let codex_before = now.saturating_sub(i64::from(config.codex_days) * DAY_MS);
     let trash = state
         .trashed_sessions()
-        .filter(|(_, deleted_at)| *deleted_at < trash_before)
+        .filter(|(key, deleted_at)| key.agent.deletes() && *deleted_at < trash_before)
         .map(|(key, deleted_at)| (key, Some(deleted_at)));
     let codex_rows = Agent::Codex.conversations(paths, &mut Default::default())?;
     // Codex deletes a conversation together with all those below it.

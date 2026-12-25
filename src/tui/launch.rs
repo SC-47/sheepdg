@@ -29,13 +29,16 @@ pub fn open(herdr: &impl Herdr, entry: &ListedConversation<'_>) -> Result<Opened
         return Ok(opened);
     }
 
-    let agent = session.agent.spec();
+    let history = session.agent.history();
+    let history = history.localized_context(|| text::CANNOT_RESUME)?;
+    let file = session.transcript.as_ref().filter(|_| history.resumes_file);
+    let target = file.map_or(session.id.as_str().into(), |file| file.to_string_lossy());
     herdr.start(StartTerminal {
         folder: &session.folder,
         name: row_title(entry),
-        agent: agent.id,
+        agent: session.agent.spec().id,
         session: Some(&key),
-        argv: &[agent.resume, &[&session.id]].concat(),
+        argv: &[history.resume, &[&target]].concat(),
     })
 }
 
@@ -64,7 +67,7 @@ pub fn start(
     };
     let mut argv = agent.map_or(vec![label.as_str()], |agent| agent.spec().start.to_vec());
     let id = new_session_id();
-    let id_option = agent.and_then(|agent| Some((agent, agent.spec().id_option?)));
+    let id_option = agent.and_then(|agent| Some((agent, agent.history()?.id_option?)));
     let key = id_option.map(|(agent, option)| {
         argv.extend([option, &id]);
         SessionKey {

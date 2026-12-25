@@ -68,11 +68,7 @@ impl Conversation {
 
     /// The most recent messages, oldest first.
     pub fn messages(&self) -> Vec<Message> {
-        let read = |path| crate::transcript::preview(path, &self.agent.spec().format, self).ok();
-        self.transcript
-            .as_deref()
-            .and_then(read)
-            .unwrap_or_default()
+        self.agent.preview(self).unwrap_or_default()
     }
 
     pub fn title<'a>(&'a self, rename: Option<&'a str>) -> Option<&'a str> {
