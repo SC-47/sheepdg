@@ -417,7 +417,7 @@ fn desktop_open_resume_and_new() {
     let expected = [
         ("j\r", "live-chat", None),
         (
-            "jo",
+            "j\r",
             "claude-draft",
             Some(run_args(
                 &fixture.work,
@@ -543,7 +543,6 @@ fn desktop_open_resume_and_new() {
         }
     }
     assert_eq!(actual, expected_calls);
-    assert!(fixture.paths.data_dir.join("state.json").is_file());
     assert!(fixture.paths.incognito_folder().is_dir());
 }
 
@@ -756,7 +755,7 @@ fn full_text_search_without_rg_finds_messages_older_than_the_preview() {
     tui.expect_screen("Search match");
     tui.send("\x1b");
     tui.expect_screen("Live Chat");
-    tui.send("\x12/^older-codex-needl[e]$\r");
+    tui.send("/OLDER-codex-needle\r");
     tui.expect_screen("Codex Notes");
     tui.send("j");
     tui.expect_screen("OLDER-CODEX-NEEDLE");
@@ -826,20 +825,18 @@ fn rename_persists_and_empty_input_restores_the_agent_title() {
 }
 
 #[test]
-fn add_pin_hide_and_unhide_folder() {
+fn open_pin_hide_and_unhide_folder() {
     let fixture = Fixture::new();
     let added = fixture.home.join("手動加入");
     fs::create_dir(&added).unwrap();
     let mut tui = fixture.start();
-    tui.send("m1~pmissing\r");
+    tui.send("m1:~/missing\r");
     tui.expect_screen("Folder does not exist");
     tui.send("m1~/手動加入\ra");
-    tui.expect_screen("~/手動加入");
-    tui.send("\r2");
+    tui.expect_screen("Folder actions");
+    tui.send("2");
     tui.expect_screen("Folder pinned");
-    tui.send("/手動加入\r\r2");
-    tui.expect_screen("Folder unpinned");
-    tui.send("\r3");
+    tui.send("/手動加入\r\r3");
     tui.expect_screen("No matching conversations");
     tui.send("m2");
     tui.expect_screen("Hidden folders");
@@ -1053,18 +1050,18 @@ fn shell_focus_and_close_use_the_live_terminal() {
     tui.expect_screen("Scratch · t26");
     tui.send("j");
     tui.expect_screen("LIVE t26");
-    for focus in ["cpo", "\r1", "\x1b[<0;55;6M"] {
+    for focus in ["\r", " 1", "\x1b[<0;55;6M"] {
         tui.expect_screen("Watching ·");
         tui.send(focus);
         tui.expect_screen("Input ·");
         tui.back_to_list();
     }
     tui.expect_screen("Watching ·");
-    tui.send("\r2");
+    tui.send(" 2");
     tui.expect_screen("Confirm close terminal");
     assert!(shell.exists());
     tui.send("0");
-    tui.send("\r2");
+    tui.send(" 2");
     tui.expect_screen("Confirm close terminal");
     assert!(!fixture.calls().iter().any(|call| call[0] == "kill"));
     tui.send("1");
@@ -1086,8 +1083,8 @@ fn tui_reads_traditional_chinese_from_config() {
     fs::write(&fixture.paths.config_file, "language = \"zh-TW\"\n").unwrap();
     let mut tui = fixture.start();
     tui.expect_screen("資料夾與對話");
-    tui.send("m1pnonexistent\r");
-    tui.expect_screen("操作失敗：資料夾不存在或無法開啟");
+    tui.send("m1:nonexistent\r");
+    tui.expect_screen("資料夾不存在或無法開啟");
     tui.quit();
 }
 
@@ -1095,16 +1092,16 @@ fn tui_reads_traditional_chinese_from_config() {
 fn tui_switches_language_and_saves_it_for_the_next_launch() {
     let fixture = Fixture::new();
     let mut tui = fixture.start();
-    tui.expect_screen("Ctrl+L Language");
-    tui.send("\x0c"); // Ctrl+L
+    tui.expect_screen("m Manage");
+    tui.send("m7");
     tui.expect_screen("已切換為繁體中文");
-    tui.send("m1pnonexistent\r");
-    tui.expect_screen("操作失敗：資料夾不存在或無法開啟");
+    tui.send("m1:nonexistent\r");
+    tui.expect_screen("資料夾不存在或無法開啟");
     tui.quit();
 
     let mut tui = fixture.start();
     tui.expect_screen("資料夾與對話");
-    tui.send("\x0c");
+    tui.send("m7");
     tui.expect_screen("Switched to English");
     tui.quit();
     assert_eq!(

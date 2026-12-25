@@ -64,7 +64,7 @@ impl App {
     }
 
     pub(super) fn selected_terminal(&self) -> Option<OpenedTerminal> {
-        if self.focus == Focus::Preview || !matches!(self.view, View::Conversations) {
+        if !matches!(self.view, View::Conversations) {
             return None;
         }
         if let Some(opened) = &self.opened {

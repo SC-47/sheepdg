@@ -2,7 +2,6 @@ use std::{
     collections::VecDeque,
     env,
     io::{self, Stdout},
-    path::{Path, PathBuf},
     pin::Pin,
     process::ExitCode,
     sync::{mpsc, Arc},
@@ -217,32 +216,20 @@ fn perform(
 ) -> Result<()> {
     let language = app.language();
     let new_session = matches!(action, Action::Launch(LaunchTarget::New(..)));
-    let (opened, folder) = match action {
-        Action::Launch(target) => {
-            let store = Store::new(paths);
-            match target {
-                LaunchTarget::Open(key) => {
-                    let entry = app
-                        .conversation(&key)
-                        .localized_context(|| text::MISSING_CONVERSATION)?;
-                    let folder = entry.conversation.folder.clone();
-                    let opened = store.update(|state| {
-                        sheepdg::ensure!(
-                            state.deleted_at(&key).is_none(),
-                            text::ALREADY_TRASHED.diagnostic()
-                        );
-                        let opened = launch::open_with_language(herdr, &entry, language)?;
-                        state.remember_folder(folder);
-                        Ok(opened)
-                    })?;
-                    (opened, None)
-                }
-                LaunchTarget::New(folder, program) => (
-                    launch::start(herdr, paths, &folder, program)?,
-                    (!program.incognito()).then_some(folder),
-                ),
+    let opened = match action {
+        Action::Launch(target) => match target {
+            LaunchTarget::Open(key) => {
+                let entry = app
+                    .conversation(&key)
+                    .localized_context(|| text::MISSING_CONVERSATION)?;
+                sheepdg::ensure!(
+                    Store::new(paths).load()?.deleted_at(&key).is_none(),
+                    text::ALREADY_TRASHED.diagnostic()
+                );
+                launch::open_with_language(herdr, &entry, language)?
             }
-        }
+            LaunchTarget::New(folder, program) => launch::start(herdr, paths, &folder, program)?,
+        },
         Action::CloseShell(address) => {
             herdr.kill(&address)?;
             return reload.request(
@@ -272,31 +259,6 @@ fn perform(
                 Ok(())
             })?;
             return reload.request(app, AfterRefresh::None);
-        }
-        Action::AddFolder(input) => {
-            sheepdg::ensure!(
-                !input.as_os_str().is_empty(),
-                text::PATH_REQUIRED.diagnostic()
-            );
-            let folder = if input.as_os_str() == "~" {
-                paths.home.clone()
-            } else {
-                input
-                    .to_str()
-                    .and_then(|path| path.strip_prefix('~'))
-                    .and_then(|rest| rest.strip_prefix(std::path::is_separator))
-                    .map(|relative| paths.home.join(relative))
-                    .unwrap_or(input)
-            };
-            let folder = std::fs::canonicalize(&folder)
-                .localized_context(|| text::folder_unavailable(folder.display()))?;
-            sheepdg::ensure!(folder.is_dir(), text::NOT_A_FOLDER.diagnostic());
-            sheepdg::ensure!(
-                !folder.starts_with(paths.incognito_folder()),
-                text::INCOGNITO_FOLDER.diagnostic()
-            );
-            remember_folder(paths, &folder)?;
-            return reload.request(app, AfterRefresh::SelectFolder(folder));
         }
         Action::Folder(folder, change) => {
             let message = Store::new(paths).update(|state| {
@@ -396,15 +358,10 @@ fn perform(
         Action::Refresh => return reload.request(app, AfterRefresh::None),
         Action::Quit => return Ok(()),
     };
-    let remember = folder
-        .as_deref()
-        .map(|folder| remember_folder(paths, folder))
-        .transpose();
-
     let after = AfterRefresh::Launch(opened.address.clone());
     app.open_terminal(opened, new_session);
     let refresh = reload.request(app, after);
-    if let Err(error) = remember.map(|_| ()).and(refresh) {
+    if let Err(error) = refresh {
         app.append_status(text::refresh_failed(language.error(error.as_ref())).get(language));
     }
     Ok(())
@@ -417,18 +374,10 @@ fn refresh_schedules(app: &mut App, paths: &Paths) {
     }
 }
 
-fn remember_folder(paths: &Paths, folder: &Path) -> Result<()> {
-    Store::new(paths).update(|state| {
-        state.remember_folder(folder.to_path_buf());
-        Ok(())
-    })
-}
-
 enum AfterRefresh {
     None,
     Index,
     Launch(String),
-    SelectFolder(PathBuf),
     Status(String),
 }
 
@@ -469,7 +418,6 @@ impl RefreshQueue {
                     AfterRefresh::None => {}
                     AfterRefresh::Index => app.clear_status(),
                     AfterRefresh::Launch(address) => app.select_opened_shell(&address),
-                    AfterRefresh::SelectFolder(folder) => app.select_folder(&folder),
                     AfterRefresh::Status(message) => app.status(message),
                 }
             }

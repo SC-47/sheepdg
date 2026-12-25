@@ -96,7 +96,7 @@ fn catalog_keeps_private_hidden_and_trashed_sessions_out() {
     let work = paths.home.join("work");
     let incognito = paths.incognito_folder();
     let hidden = paths.home.join("hidden");
-    let recent = paths.home.join("recent");
+    let pinned = paths.home.join("pinned");
     let sessions = vec![
         session(Agent::Claude, "interactive", &work, 1),
         session(Agent::Codex, "script", &work, 2),
@@ -110,17 +110,14 @@ fn catalog_keeps_private_hidden_and_trashed_sessions_out() {
     state.toggle_pin(incognito);
     state.toggle_pin(hidden.clone());
     state.hidden_folders.insert(hidden);
-    state.remember_folder(recent.clone());
+    state.toggle_pin(pinned.clone());
     state.trash(&sessions[5].key(), 42);
     let catalog = Catalog::new(&paths, state, sessions, vec![]);
     let groups = catalog.groups();
-    assert_eq!(groups[0].folder, work);
-    assert_eq!(groups.len(), 2);
-    assert!(groups
-        .iter()
-        .any(|group| group.folder == recent && group.recent_rank == Some(0)));
+    let folders: Vec<_> = groups.iter().map(|group| group.folder).collect();
+    assert_eq!(folders, [&pinned, &work]);
     assert_eq!(
-        groups[0]
+        groups[1]
             .visible()
             .iter()
             .map(|row| row.conversation.id.as_str())

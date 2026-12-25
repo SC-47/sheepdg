@@ -143,7 +143,6 @@ pub mod text {
         NO_CONVERSATIONS => "No conversations yet", "尚無對話";
         NO_MATCHES => "No matching conversations", "找不到符合的對話";
         TERMINAL_HINT => "Input goes to the terminal", "輸入會傳送到終端機";
-        PREVIEW_HINT => "↑↓ Scroll  gg/G Top/bottom  Esc Back", "↑↓ 捲動　gg/G 頂端／底端　Esc 返回";
         SEARCH_HINT => "Enter Apply  Esc Clear", "Enter 確定　Esc 清除";
         INPUT_HINT => "Enter Save  Esc Cancel", "Enter 儲存　Esc 取消";
         MENU_HINT => "Number Select  0/Esc Cancel", "數字 選擇　0／Esc 取消";
@@ -154,31 +153,22 @@ pub mod text {
         SUBAGENT_READ_ONLY => "Subagents are preview only. Open the conversation above it instead.", "子代理只能預覽，請改開上層對話。";
         NARROW_LIST_HINT => "Enter Open  Space Menu  / Find  gs Schedules  gu Usage", "Enter 開啟　空白 選單　/ 搜尋　gs 排程　gu 額度";
         FOCUS_HINT => "F12 Back to list", "F12 回清單";
-        FOOTER_HINT => "F12 Back to list  ? Help  < > Resize  p Preview  m Manage  q Quit", "F12 回清單  ? 說明  < > 調欄寬  p 預覽  m 管理  q 離開";
-        TEXT_FOOTER_HINT => "F12 Back to list  < > Resize  p Preview  m Manage  q Quit", "F12 回清單  < > 調欄寬  p 預覽  m 管理  q 離開";
-        LIST_FOOTER_HINT => "F12 Back to list  ? Help  Ctrl+L Language  < > Resize  p View  m Manage  q Quit", "F12 回清單  ? 說明  Ctrl+L 語言  < > 調欄寬  p 預覽  m 管理  q 離開";
-        HELP_TITLE => " Keyboard shortcuts ", " 鍵盤快捷鍵 ";
-        HELP_CLOSE => "Close", "關閉";
+        FOOTER_HINT => "F12 Back to list  ? Shortcuts  < > Resize  m Manage  q Quit", "F12 回清單  ? 快捷鍵  < > 調欄寬  m 管理  q 離開";
+        TEXT_FOOTER_HINT => "F12 Back to list  < > Resize  m Manage  q Quit", "F12 回清單  < > 調欄寬  m 管理  q 離開";
         SPACE_KEY => "Space", "空白";
-        KEY_UP => "Move up in the list or scroll up in the full-width preview or help", "在清單向上移動，或向上捲動全寬預覽與說明";
-        KEY_DOWN => "Move down in the list or scroll down in the full-width preview or help", "在清單向下移動，或向下捲動全寬預覽與說明";
-        KEY_FIRST => "Jump to the first row or the top of the full-width preview", "跳到首列或全寬預覽頂端";
-        KEY_LAST => "Jump to the last row or the bottom of the full-width preview", "跳到末列或全寬預覽底端";
-        KEY_HALF_DOWN => "Move or scroll down half a page", "向下移動或捲動半頁";
-        KEY_HALF_UP => "Move or scroll up half a page", "向上移動或捲動半頁";
-        KEY_SCROLL_DOWN => "Scroll the preview or help down one line", "向下捲動預覽或說明一行";
-        KEY_SCROLL_UP => "Scroll the preview or help up one line", "向上捲動預覽或說明一行";
-        KEY_NEXT => "Jump to the next search match, wrapping at the end", "跳到下一筆搜尋結果，到底後從頭繼續";
-        KEY_PREVIOUS => "Jump to the previous search match, wrapping at the start", "跳到上一筆搜尋結果，到頂後從尾端繼續";
-        KEY_ENTER => "Open, select, confirm text, or close the full-width preview", "開啟、選取、確認輸入，或關閉全寬預覽";
+        KEY_UP => "Move up in the list", "在清單向上移動";
+        KEY_DOWN => "Move down in the list", "在清單向下移動";
+        KEY_FIRST => "Jump to the first row", "跳到首列";
+        KEY_LAST => "Jump to the last row", "跳到末列";
+        KEY_HALF_DOWN => "Move down half a page", "向下移動半頁";
+        KEY_HALF_UP => "Move up half a page", "向上移動半頁";
+        KEY_SCROLL_DOWN => "Scroll the preview down one line", "向下捲動預覽一行";
+        KEY_SCROLL_UP => "Scroll the preview up one line", "向上捲動預覽一行";
+        KEY_ENTER => "Open, select, or confirm text", "開啟、選取，或確認輸入";
         KEY_MENU => "Open the row menu or expand or collapse more rows", "開啟該列選單，或展開、收起更多列";
-        KEY_OPEN => "Open the selected conversation or focus the selected shell", "開啟所選對話或將焦點移至所選的命令列終端機";
         KEY_NEW => "Open the new-conversation menu", "開啟新對話選單";
-        KEY_PREVIEW => "Toggle the full-width preview", "切換全寬預覽";
         KEY_SEARCH => "Search titles and folders, or full text when enabled", "搜尋標題與資料夾，或在啟用全文搜尋時搜尋全文";
         KEY_FULL_TEXT => "Toggle full-text search", "切換全文搜尋";
-        KEY_REGEX => "Toggle regular expressions", "切換正規表示式";
-        KEY_LANGUAGE => "Switch the interface language", "切換介面語言";
         KEY_RELOAD => "Reload the list", "重新載入清單";
         KEY_SCHEDULES => "Open the schedules from the main list", "從主清單開啟排程";
         KEY_MANAGE => "Open Manage", "開啟管理";
@@ -194,14 +184,13 @@ pub mod text {
         KEY_RIGHT => "Expand child conversations, or move the text cursor right", "展開子對話，或將文字游標向右移";
         KEY_HOME => "Move the text cursor to the beginning", "將文字游標移到開頭";
         KEY_END => "Move the text cursor to the end", "將文字游標移到結尾";
-        KEY_HELP => "Open or close this help", "開啟或關閉此說明";
-        KEY_QUIT => "Quit sheepdg or close help", "離開 sheepdg 或關閉說明";
+        KEY_QUIT => "Quit sheepdg", "離開 sheepdg";
         LANGUAGE_SWITCHED => "Switched to English", "已切換為繁體中文";
         HIDDEN_FOLDERS => " Hidden folders ", " 隱藏資料夾 ";
         NO_HIDDEN_FOLDERS => "No hidden folders", "沒有隱藏的資料夾";
         TRASH => " Trash · Date deleted ", " 垃圾桶 · 刪除日期 ";
         KEY_USAGE => "Open the subscription limits of Claude and Codex from the main list", "從主清單開啟 Claude 與 Codex 的使用額度";
-        KEY_KEYS => "Open the shortcut settings from the main list", "從主清單開啟快捷鍵設定";
+        KEY_KEYS => "See or change the shortcuts", "查看或修改快捷鍵";
         KEY_COLLAPSE => "Collapse child conversations or go to the parent", "收合子對話或移到上層對話";
         KEY_EXPAND => "Expand child conversations", "展開子對話";
         KEYS_TITLE => " Keyboard shortcuts (* changed) ", " 快捷鍵（* 已修改） ";
@@ -218,6 +207,7 @@ pub mod text {
         KEY_AMBIGUOUS => "Terminals cannot tell this key from Enter, Tab, Esc or Backspace. Press another.", "終端機無法分辨此鍵與 Enter、Tab、Esc 或 Backspace，請換一個。";
         KEY_NEEDS_MODIFIER => "This shortcut also works while typing. Use Ctrl or a function key.", "這個功能在輸入文字時也有效，請使用 Ctrl 組合鍵或 F 鍵。";
         KEY_UNSUPPORTED => "This key cannot be a shortcut. Press another.", "此鍵無法設為快捷鍵，請換一個。";
+        KEY_FIXED => "Menus and text entry need this key, so it cannot be changed.", "選單和文字輸入需要此鍵，無法修改。";
         KEYS_SAVED => "Shortcuts saved", "已儲存快捷鍵";
         RESET_KEYS => " Restore all defaults ", " 全部還原預設 ";
         RESET_KEYS_NOTE => "Every shortcut returns to its default key.", "所有快捷鍵都會恢復成預設按鍵。";
@@ -225,6 +215,7 @@ pub mod text {
         CLOSE_IDLE_OPTION => "5  Close idle conversations", "5  關閉閒置對話";
         KEEP_AWAKE_ON => "6  Stay awake while agents work: on", "6  執行中不要睡眠：開";
         KEEP_AWAKE_OFF => "6  Stay awake while agents work: off", "6  執行中不要睡眠：關";
+        LANGUAGE_OPTION => "7  切換為繁體中文", "7  Switch to English";
         KEEP_AWAKE_FAILED => "Could not keep the computer awake", "無法讓電腦保持喚醒";
         CONFIRM_CLOSE_IDLE => " Close idle conversations ", " 關閉閒置對話 ";
         CLOSE_IDLE_NOTE => "Frees their memory. You can resume them later.\nTheir background commands stop.\n1  Close", "釋放記憶體，之後可以接續對話。\n對話中的背景指令會停止。\n1  關閉";
@@ -254,7 +245,7 @@ pub mod text {
         SCHEDULES => " Schedules ", " 排程 ";
         NO_SCHEDULES => "No schedules found", "找不到排程";
         SCHEDULE_HINT => "↑↓ Move  Enter Actions  r Refresh  Esc Back", "↑↓ 移動　Enter 操作　r 更新　Esc 返回";
-        SCHEDULE_FOOTER => "? Help  q Quit", "? 說明　q 離開";
+        SCHEDULE_FOOTER => "? Shortcuts  q Quit", "? 快捷鍵　q 離開";
         SCHEDULE_DETAILS => " Schedule details ", " 排程詳情 ";
         SCHEDULE_RULE => "Rule", "規則";
         SCHEDULE_LAST_RUN => "Last run", "上次執行";
@@ -284,9 +275,6 @@ pub mod text {
         EMPTY_TRASH => "Trash is empty", "垃圾桶是空的";
         UNKNOWN_DATE => "Unknown date", "日期不明";
         YOU => "You", "你";
-        REGEX_ON => "  [Ctrl+R Regex on]", "  [Ctrl+R 正規表示式開啟]";
-        REGEX_OFF => "  [Ctrl+R Regex off]", "  [Ctrl+R 正規表示式關閉]";
-        INVALID_REGEX => "Invalid regular expression", "無效的正規表示式";
         SEARCH_MATCH => "Search match", "搜尋命中";
         NO_PREVIEW => "No messages to preview", "沒有可預覽的訊息";
         SELECT_CONVERSATION => "Select a conversation to see recent messages", "選取對話查看最近訊息";
@@ -304,8 +292,7 @@ pub mod text {
         SHELL_CLOSED => "Terminal closed", "終端機已關閉";
         RENAME_OPTION => "2  Rename", "2  改名";
         TRASH_OPTION => "3  Move to Trash", "3  移至垃圾桶";
-        PREVIEW_OPTION => "4  Preview", "4  預覽";
-        CONVERSATION_MANAGE_OPTION => "5  Manage", "5  管理";
+        CONVERSATION_MANAGE_OPTION => "4  Manage", "4  管理";
         FOLDER_MENU => " Folder actions ", " 資料夾操作 ";
         NEW_OPTION => "1  New conversation", "1  開新對話";
         UNPIN_OPTION => "2  Unpin", "2  取消釘選";
@@ -322,12 +309,12 @@ pub mod text {
         CLOSE_WARNING => "The terminal will close first", "確認後會先關閉終端機";
         CONFIRM_OPTION => "1  Confirm", "1  確認";
         MANAGE_MENU => " Manage ", " 管理 ";
-        ADD_FOLDER_OPTION => "1  Add folder", "1  新增資料夾";
+        OPEN_FOLDER_OPTION => "1  Open a folder", "1  開啟資料夾";
         HIDDEN_FOLDERS_OPTION => "2  Hidden folders", "2  隱藏資料夾";
         OPEN_TRASH_OPTION => "3  Trash", "3  垃圾桶";
-        ADD_FOLDER => " Add folder ", " 新增資料夾 ";
-        ADD_FOLDER_HINT => "Enter the path to an existing folder", "輸入現有資料夾的路徑";
-        BROWSER_HINT => "A Add current folder  Space/a Add selected  p/: Type path  Esc Close\nj/k/↑/↓ Move  l/→/Enter Open  h/←/Backspace Parent  gg/G Top/bottom\n/ Search  n/N Next/previous  . Toggle hidden  ~ Home  Ctrl+d/Ctrl+u Half page", "A 新增目前資料夾　Space/a 新增所選　p/: 輸入路徑　Esc 關閉\nj/k/↑/↓ 移動　l/→/Enter 進入　h/←/Backspace 上層　gg/G 頂端／底端\n/ 搜尋　n/N 下一筆／上一筆　. 切換隱藏項目　~ 家目錄　Ctrl+d/Ctrl+u 翻半頁";
+        OPEN_FOLDER => " Open a folder ", " 開啟資料夾 ";
+        OPEN_FOLDER_HINT => "Enter the path to an existing folder", "輸入現有資料夾的路徑";
+        BROWSER_HINT => "A Use current folder  Space/a Use selected  : Type path  Esc Close\nj/k/↑/↓ Move  l/→/Enter Open  h/←/Backspace Parent  gg/G Top/bottom\n/ Search  . Toggle hidden  ~ Home  Ctrl+d/Ctrl+u Half page", "A 使用目前資料夾　Space/a 使用所選　: 輸入路徑　Esc 關閉\nj/k/↑/↓ 移動　l/→/Enter 進入　h/←/Backspace 上層　gg/G 頂端／底端\n/ 搜尋　. 切換隱藏項目　~ 家目錄　Ctrl+d/Ctrl+u 翻半頁";
         BROWSER_SEARCH_KEYS => "Enter Jump to match  Esc Cancel", "Enter 跳至符合項目　Esc 取消";
         BROWSER_EMPTY => "No subdirectories", "沒有子資料夾";
         BROWSER_UNREADABLE => "Unable to read this folder", "無法讀取此資料夾";
@@ -354,7 +341,6 @@ pub mod text {
         INDEXING => "Reading full conversation text…", "正在讀取對話全文…";
         PATH_REQUIRED => "Enter a folder path", "請輸入資料夾路徑";
         NOT_A_FOLDER => "The specified path is not a folder", "指定路徑不是資料夾";
-        INCOGNITO_FOLDER => "Incognito folders are excluded from the list", "無痕資料夾不會加入清單";
         PINNED => "Folder pinned", "已釘選";
         UNPINNED => "Folder unpinned", "已取消釘選";
         HIDDEN => "Folder hidden", "已隱藏資料夾";
@@ -391,7 +377,6 @@ pub mod text {
     }
 
     messages! {
-        no_active_search(key) => "No active search. Press {key} to search.", "目前沒有搜尋。按 {key} 開始搜尋。";
         key_taken(key) => "\"{key}\" is already used by:", "「{key}」已用於：";
         keys_rejected(names) => "These shortcuts are invalid and use their defaults: {names}", "以下快捷鍵設定無效，已改用預設：{names}";
         close_idle_count(count) => "{count} idle conversations", "{count} 個閒置對話";

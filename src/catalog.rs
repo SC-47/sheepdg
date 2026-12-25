@@ -126,8 +126,6 @@ pub(crate) struct TrashedConversation<'a> {
 
 pub struct FolderGroup<'a> {
     pub folder: &'a Path,
-    pub pinned: bool,
-    pub recent_rank: Option<usize>,
     conversations: Vec<ListedConversation<'a>>,
     pub shells: Vec<&'a HcTerminal>,
 }
@@ -523,21 +521,10 @@ impl Catalog {
         let mut groups = BTreeMap::<&Path, FolderGroup<'_>>::new();
         let group = |folder| FolderGroup {
             folder,
-            pinned: self.pinned(folder),
-            recent_rank: self
-                .state
-                .recent_folders
-                .iter()
-                .position(|recent| recent == folder),
             conversations: Vec::new(),
             shells: Vec::new(),
         };
-        for folder in self
-            .state
-            .pinned_folders
-            .iter()
-            .chain(&self.state.recent_folders)
-        {
+        for folder in &self.state.pinned_folders {
             if self.visible_folder(folder) && include(folder, None) {
                 groups.entry(folder).or_insert_with(|| group(folder));
             }
@@ -657,7 +644,7 @@ impl HistoryCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::search::matcher;
+    use crate::search::Matcher;
 
     #[test]
     fn wrapper_cwd_links_private_codex_threads_without_hiding_the_folder() {
@@ -724,7 +711,7 @@ mod tests {
                 .map(|row| row.conversation.id.as_str())
                 .collect();
             assert_eq!(ids, ["public"]);
-            let hits = catalog.search(&matcher("needle", false).unwrap()).unwrap();
+            let hits = catalog.search(&Matcher::new("needle")).unwrap();
             assert_eq!(hits.into_values().collect::<Vec<_>>(), ["public needle"]);
         }
     }
@@ -759,17 +746,8 @@ mod tests {
             &first.conversations[0],
             &second.conversations[0]
         ));
-        assert!(second
-            .search(&matcher("before", false).unwrap())
-            .unwrap()
-            .is_empty());
-        assert_eq!(
-            second
-                .search(&matcher("after", false).unwrap())
-                .unwrap()
-                .len(),
-            1
-        );
+        assert!(second.search(&Matcher::new("before")).unwrap().is_empty());
+        assert_eq!(second.search(&Matcher::new("after")).unwrap().len(), 1);
 
         let third = Catalog::reload_history(&paths, false, &second.conversations, &mut cache, None)
             .unwrap();

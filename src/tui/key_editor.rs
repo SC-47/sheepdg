@@ -43,11 +43,16 @@ impl App {
     }
 
     fn selected_shortcut(&self) -> Option<Shortcut> {
-        Shortcut::editable().nth(self.view_selected)
+        Shortcut::all().nth(self.view_selected)
     }
 
     pub(super) fn open_key_menu(&mut self) {
-        self.menu = self.selected_shortcut().map(Menu::Key);
+        match self.selected_shortcut() {
+            Some(shortcut) if shortcut.fixed() => {
+                self.status(text::KEY_FIXED.get(self.language).into());
+            }
+            shortcut => self.menu = shortcut.map(Menu::Key),
+        }
     }
 
     pub(super) fn capture_key(&mut self, shortcut: Shortcut, add: bool) {
@@ -191,7 +196,7 @@ impl App {
 
     pub(super) fn key_items(&self, state: &mut ListState) -> Vec<ListItem<'static>> {
         state.select(Some(self.view_selected));
-        Shortcut::editable()
+        Shortcut::all()
             .enumerate()
             .map(|(row, shortcut)| {
                 let keys = match &self.capture {
@@ -212,7 +217,9 @@ impl App {
                     " ".repeat(14_usize.saturating_sub(width)),
                     shortcut.description(self.language)
                 ));
-                ListItem::new(if self.keys.keys(shortcut).is_empty() {
+                ListItem::new(if shortcut.fixed() {
+                    line.dark_gray()
+                } else if self.keys.keys(shortcut).is_empty() {
                     line.red()
                 } else {
                     line

@@ -7,6 +7,11 @@ use std::{
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::widgets::ListState;
 
+use crate::{
+    error::Result,
+    i18n::{text, LocalizedContext},
+};
+
 use super::{keys::Shortcut, Action, App, InputKind, Menu, TextInput};
 
 pub(super) struct FolderBrowser {
@@ -45,7 +50,7 @@ impl FolderBrowser {
         self.directories = entries
             .into_iter()
             .flatten()
-            .filter_map(Result::ok)
+            .flatten()
             .filter(|entry| {
                 entry
                     .file_type()
@@ -104,7 +109,7 @@ impl FolderBrowser {
         }
     }
 
-    fn jump_to_match(&mut self, reverse: bool) {
+    fn jump_to_match(&mut self) {
         let Some(current) = self.list.selected() else {
             return;
         };
@@ -113,8 +118,7 @@ impl FolderBrowser {
         }
         let count = self.visible.len();
         for step in 1..=count {
-            let offset = if reverse { count - step } else { step };
-            let index = (current + offset) % count;
+            let index = (current + step) % count;
             let name = &self.directories[self.visible[index]];
             if name
                 .to_string_lossy()
@@ -134,7 +138,7 @@ impl FolderBrowser {
                     if !prompt.value.is_empty() {
                         self.search_pattern = prompt.value.to_lowercase();
                     }
-                    self.jump_to_match(false);
+                    self.jump_to_match();
                 }
             }
             Some(Shortcut::Escape) => self.search_prompt = None,
@@ -181,9 +185,6 @@ impl App {
             (Some(Shortcut::Search), _, _) => {
                 browser.search_prompt = Some(TextInput::new(String::new()));
             }
-            (Some(Shortcut::Next | Shortcut::Previous), _, _) => {
-                browser.jump_to_match(shortcut == Some(Shortcut::Previous));
-            }
             (Some(Shortcut::Enter | Shortcut::CursorRight | Shortcut::Expand), _, _) => {
                 if let Some(path) = browser.selected_path() {
                     browser.open(&path);
@@ -199,10 +200,10 @@ impl App {
                 browser.update_visible();
             }
             (_, KeyCode::Char('~'), true) => browser.open(&self.home),
-            (Some(Shortcut::Preview), _, _) | (_, KeyCode::Char(':'), true) => {
+            (_, KeyCode::Char(':'), true) => {
                 let path = browser.directory.join("");
                 self.menu = Some(Menu::Input(
-                    InputKind::AddFolder,
+                    InputKind::OpenFolder,
                     TextInput::new(path.to_string_lossy().into_owned()),
                 ));
             }
@@ -213,12 +214,32 @@ impl App {
                     browser.selected_path()?
                 };
                 if folder.is_absolute() {
-                    self.menu = None;
-                    return Some(Action::AddFolder(folder));
+                    self.menu = Some(Menu::Folder(folder));
                 }
             }
             _ => browser.navigate(shortcut),
         }
         None
+    }
+
+    /// Opens the menu of a folder whose path was typed.
+    pub(super) fn open_typed_folder(&mut self, input: &str) {
+        let find = || -> Result<PathBuf> {
+            crate::ensure!(!input.is_empty(), text::PATH_REQUIRED.diagnostic());
+            let folder = match input.strip_prefix('~') {
+                Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+                    self.home.join(rest.trim_start_matches('/'))
+                }
+                _ => input.into(),
+            };
+            let folder = fs::canonicalize(&folder)
+                .localized_context(|| text::folder_unavailable(folder.display()))?;
+            crate::ensure!(folder.is_dir(), text::NOT_A_FOLDER.diagnostic());
+            Ok(folder)
+        };
+        match find() {
+            Ok(folder) => self.menu = Some(Menu::Folder(folder)),
+            Err(error) => self.status(self.language.error(error.as_ref())),
+        }
     }
 }

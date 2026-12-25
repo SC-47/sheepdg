@@ -30,7 +30,7 @@ impl Binding {
                 !event
                     .modifiers
                     .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-                    && matches!(event.code, Char('1'..='6'))
+                    && matches!(event.code, Char('1'..='9'))
             }
         }
     }
@@ -46,7 +46,7 @@ impl Binding {
             Ctrl(' ') => format!("Ctrl+{}", text::SPACE_KEY.get(language)),
             Ctrl(key) => format!("Ctrl+{}", key.to_ascii_uppercase()),
             Sequence(first, second) => format!("{first}{second}"),
-            Number => "1–6".into(),
+            Number => "1–9".into(),
         }
     }
 }
@@ -73,21 +73,15 @@ shortcuts! {
     HalfUp => [Ctrl('u')] text::KEY_HALF_UP;
     ScrollDown => [Ctrl('e'), Plain(Char(']'))] text::KEY_SCROLL_DOWN;
     ScrollUp => [Ctrl('y'), Plain(Char('['))] text::KEY_SCROLL_UP;
-    Next => [Plain(Char('n'))] text::KEY_NEXT;
-    Previous => [Plain(Char('N'))] text::KEY_PREVIOUS;
     Enter => [Plain(Enter)] text::KEY_ENTER;
     Menu => [Plain(Char(' '))] text::KEY_MENU;
-    Open => [Plain(Char('o'))] text::KEY_OPEN;
     New => [Plain(Char('c'))] text::KEY_NEW;
-    Preview => [Plain(Char('p'))] text::KEY_PREVIEW;
     Search => [Plain(Char('/'))] text::KEY_SEARCH;
     FullText => [Plain(Char('f'))] text::KEY_FULL_TEXT;
-    Regex => [Ctrl('r')] text::KEY_REGEX;
-    Language => [Ctrl('l')] text::KEY_LANGUAGE;
     Reload => [Plain(Char('r'))] text::KEY_RELOAD;
     Schedules => [Sequence('g', 's')] text::KEY_SCHEDULES;
     Usage => [Sequence('g', 'u')] text::KEY_USAGE;
-    Keys => [Sequence('g', ',')] text::KEY_KEYS;
+    Keys => [Plain(Char('?')), Sequence('g', ',')] text::KEY_KEYS;
     Manage => [Plain(Char('m'))] text::KEY_MANAGE;
     Number => [Number] text::KEY_NUMBER;
     Cancel => [Plain(Char('0'))] text::KEY_CANCEL;
@@ -103,7 +97,6 @@ shortcuts! {
     CursorRight => [Plain(Right)] text::KEY_RIGHT;
     CursorStart => [Plain(Home)] text::KEY_HOME;
     CursorEnd => [Plain(End)] text::KEY_END;
-    Help => [Plain(Char('?'))] text::KEY_HELP;
     Quit => [Plain(Char('q'))] text::KEY_QUIT;
 }
 
@@ -122,7 +115,7 @@ const FIXED: &[Shortcut] = &[
 ];
 
 /// Shortcuts that also work while text is typed, so a letter cannot be used.
-const WHILE_TYPING: &[Shortcut] = &[Shortcut::Focus, Shortcut::Regex];
+const WHILE_TYPING: &[Shortcut] = &[Shortcut::Focus];
 
 /// Without a key for these, the user could not leave a terminal or sheepdg.
 const REQUIRED: &[Shortcut] = &[Shortcut::Focus, Shortcut::Quit];
@@ -334,27 +327,23 @@ impl Keymap {
                 .collect(),
         }
     }
-
-    pub(super) fn help_lines(
-        &self,
-        language: Language,
-    ) -> impl Iterator<Item = (String, &'static str)> + '_ {
-        self.0
-            .iter()
-            .map(move |(shortcut, keys)| (labels(keys, language), shortcut.description(language)))
-    }
 }
 
 impl Shortcut {
     /// Shortcuts that open a page from the main list.
     pub(super) const PAGES: &'static [Self] = &[Self::Schedules, Self::Usage, Self::Keys];
 
-    /// Every shortcut that can be changed, in the order of the help page.
-    pub(super) fn editable() -> impl Iterator<Item = Self> {
-        SHORTCUTS
-            .iter()
-            .map(|(shortcut, ..)| *shortcut)
-            .filter(|shortcut| !FIXED.contains(shortcut))
+    /// Every shortcut, in the order of the shortcut page.
+    pub(super) fn all() -> impl Iterator<Item = Self> {
+        SHORTCUTS.iter().map(|(shortcut, ..)| *shortcut)
+    }
+
+    fn editable() -> impl Iterator<Item = Self> {
+        Self::all().filter(|shortcut| !shortcut.fixed())
+    }
+
+    pub(super) fn fixed(self) -> bool {
+        FIXED.contains(&self)
     }
 
     fn defaults(self) -> &'static [Binding] {
@@ -492,8 +481,8 @@ impl Binding {
             (Plain(Char(key)), Sequence(first, _)) | (Sequence(first, _), Plain(Char(key))) => {
                 key == first
             }
-            (Number, Plain(Char('1'..='6')) | Sequence('1'..='6', _))
-            | (Plain(Char('1'..='6')) | Sequence('1'..='6', _), Number) => true,
+            (Number, Plain(Char('1'..='9')) | Sequence('1'..='6', _))
+            | (Plain(Char('1'..='9')) | Sequence('1'..='6', _), Number) => true,
             _ => self == other,
         }
     }

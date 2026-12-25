@@ -1,4 +1,4 @@
-use std::{fs, path::PathBuf};
+use std::fs;
 
 use sheepdg::{Agent, Config, Paths, SessionKey, Store};
 use tempfile::{tempdir_in, TempDir};
@@ -45,9 +45,6 @@ fn store_round_trips_all_fields_and_explicit_unpin() {
             assert!(state.toggle_pin(chat.clone()));
             assert!(!state.toggle_pin(chat.clone()));
             state.hidden_folders.insert(folder.clone());
-            state.remember_folder(folder.clone());
-            state.remember_folder(PathBuf::from("/elsewhere"));
-            state.remember_folder(folder.clone());
             state.trash(&claude, 1234);
             Ok(())
         })
@@ -56,10 +53,6 @@ fn store_round_trips_all_fields_and_explicit_unpin() {
     let state = Store::new(&paths).load().unwrap();
     assert!(state.pinned_folders.is_empty());
     assert!(state.hidden_folders.contains(&folder));
-    assert_eq!(
-        state.recent_folders,
-        [folder.clone(), PathBuf::from("/elsewhere")]
-    );
     assert_eq!(state.rename_for(&claude), Some("My title"));
     assert_eq!(state.rename_for(&codex), Some("Other title"));
     assert_eq!(state.deleted_at(&claude), Some(1234));

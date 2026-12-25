@@ -16,32 +16,34 @@ pub(crate) struct Index {
     documents: Vec<(SessionKey, Range<u64>)>,
 }
 
-pub(crate) struct Matcher {
-    regex: Regex,
-    line_literal: bool,
-}
+/// Finds text whatever its letter case.
+pub(crate) struct Matcher(Regex);
 
 impl Matcher {
+    pub(crate) fn new(query: &str) -> Self {
+        let mut regex = RegexBuilder::new(&regex::escape(query));
+        Self(
+            regex
+                .case_insensitive(true)
+                .size_limit(usize::MAX)
+                .build()
+                .expect("escaped text is a valid expression"),
+        )
+    }
+
     pub(crate) fn is_match(&self, text: &str) -> bool {
-        self.regex.is_match(text)
+        self.0.is_match(text)
     }
 
     pub(crate) fn match_snippet(&self, line: &str) -> Option<String> {
-        let hit = self.regex.find(line)?;
+        let hit = self.0.find(line)?;
         Some(snippet(line, line[..hit.start()].chars().count()))
     }
 
     fn document_snippet(&self, content: &str) -> Option<String> {
-        if !self.line_literal {
-            return content.lines().find_map(|line| self.match_snippet(line));
-        }
-
-        if let Some(hit) = self.match_snippet(content.lines().next()?) {
-            return Some(hit);
-        }
-        // A literal without line breaks can only match within one line.
-        // Scan the document at once to avoid running the regex on each line.
-        let hit = self.regex.find(content)?.start();
+        // The query has no line breaks, so it matches within one line. Scanning
+        // the document at once avoids running the regex on each line.
+        let hit = self.0.find(content)?.start();
         let start = content[..hit].rfind('\n').map_or(0, |newline| newline + 1);
         let line = content[start..].lines().next()?;
         Some(snippet(line, content[start..hit].chars().count()))
@@ -118,7 +120,7 @@ impl Index {
             let mut document = (&mut reader).take(range.end - range.start);
             while document.limit() > 0 {
                 block.clear();
-                // End each batch at a line boundary so regex anchors, UTF-8
+                // End each batch at a line boundary so UTF-8
                 // and snippet context are independent of the batch size.
                 while block.len() < 64 * 1024 && document.limit() > 0 {
                     if document.read_line(&mut block)? == 0 {
@@ -135,18 +137,6 @@ impl Index {
         crate::catalog::release_scan_pages();
         Ok(hits)
     }
-}
-
-pub(crate) fn matcher(query: &str, regex: bool) -> Result<Matcher, regex::Error> {
-    let pattern = if regex {
-        query.to_owned()
-    } else {
-        regex::escape(query)
-    };
-    Ok(Matcher {
-        regex: RegexBuilder::new(&pattern).case_insensitive(true).build()?,
-        line_literal: !regex && !query.is_empty() && !query.contains(['\r', '\n']),
-    })
 }
 
 fn snippet(line: &str, offset: usize) -> String {
@@ -197,10 +187,7 @@ mod tests {
             .record(key, None, Some(Path::new("/private/project")), &["newer"])
             .unwrap();
         let snapshot = builder.finish();
-        assert!(snapshot
-            .find(&matcher(".", true).unwrap())
-            .unwrap()
-            .is_empty());
+        assert!(snapshot.find(&Matcher::new("e")).unwrap().is_empty());
     }
 
     #[test]
@@ -221,7 +208,7 @@ mod tests {
             (codex.clone(), "first line\nÉCHEC Exact?\n".into()),
         ]))
         .unwrap();
-        let phrase = matcher("échec exact?", false).unwrap();
+        let phrase = Matcher::new("échec exact?");
         assert_eq!(
             index.find(&phrase).unwrap(),
             BTreeMap::from([
@@ -229,18 +216,6 @@ mod tests {
                 (codex.clone(), "ÉCHEC Exact?".into()),
             ])
         );
-        let regex = matcher(r"^échec\s+ex.ct[!?]$", true).unwrap();
-        assert_eq!(
-            index.find(&regex).unwrap(),
-            BTreeMap::from([
-                (claude, "Échec Exact!".into()),
-                (codex, "ÉCHEC Exact?".into())
-            ])
-        );
-        assert!(index
-            .find(&matcher("first line\nÉCHEC", false).unwrap())
-            .unwrap()
-            .is_empty());
     }
 
     #[test]
@@ -258,19 +233,13 @@ mod tests {
             ),
         )]))
         .unwrap();
-        for (query, regex, expected) in [
-            (
-                "échec",
-                false,
-                Some(format!("…{}ÉCHEC suite", "界".repeat(36))),
-            ),
-            ("^échec", true, Some("échec again".into())),
-            ("suite\r", false, None),
-            ("last\r", false, Some("last ".into())),
-            ("\r\néchec", false, None),
-            ("^$", true, None),
+        for (query, expected) in [
+            ("échec", Some(format!("…{}ÉCHEC suite", "界".repeat(36)))),
+            ("AGAIN", Some("échec again".into())),
+            ("last", Some("last ".into())),
+            ("none", None),
         ] {
-            let hits = index.find(&matcher(query, regex).unwrap()).unwrap();
+            let hits = index.find(&Matcher::new(query)).unwrap();
             assert_eq!(hits.get(&key), expected.as_ref(), "{query:?}");
         }
     }

@@ -9,10 +9,7 @@ use ratatui::{
 };
 
 use super::{agent_name, row_title, App, DeleteKind, Focus, InputKind, Menu, Program, Row, View};
-use super::{
-    browser::FolderBrowser,
-    keys::{Keymap, Shortcut},
-};
+use super::{browser::FolderBrowser, keys::Keymap};
 use crate::i18n::text;
 use crate::{schedules::Schedule, Role};
 
@@ -72,9 +69,6 @@ impl App {
     }
 
     fn split_panes(&self, body: Rect) -> (Rect, Rect) {
-        if self.focus == Focus::Preview {
-            return (Rect::new(body.x, body.y, 0, body.height), body);
-        }
         let width = ((u32::from(body.width) * u32::from(self.list_percent) + 50) / 100) as u16;
         (
             Rect::new(body.x, body.y, width, body.height),
@@ -106,27 +100,15 @@ impl App {
         } else {
             text::TITLE_FOLDER.get(self.language)
         };
-        let mut query = if self.editing || !self.query.is_empty() {
+        let query = if self.editing || !self.query.is_empty() {
             text::search(search, &self.query, if self.editing { "▏" } else { "" })
                 .get(self.language)
         } else {
             text::search_scope(search).get(self.language)
         };
-        if self.regex || self.editing {
-            query.push_str(if self.regex {
-                text::REGEX_ON.get(self.language)
-            } else {
-                text::REGEX_OFF.get(self.language)
-            });
-        }
-        let mut heading = String::from("sheepdg");
-        if self.regex && !self.query.trim().is_empty() && self.matcher.is_none() {
-            heading.push_str("  ·  ");
-            heading.push_str(text::INVALID_REGEX.get(self.language));
-        }
         frame.render_widget(
             Paragraph::new(vec![
-                Line::from(heading).bold(),
+                Line::from("sheepdg").bold(),
                 Line::from(query).style(if self.editing {
                     Style::new().fg(Color::Yellow)
                 } else {
@@ -136,10 +118,7 @@ impl App {
             header,
         );
 
-        if self.focus == Focus::Preview {
-            let selected = self.selected();
-            self.preview_back = self.render_preview(frame, preview, selected.as_ref());
-        } else if matches!(self.view, View::Conversations) {
+        if matches!(self.view, View::Conversations) {
             let rows = self.rows();
             list_state.select((!rows.is_empty()).then_some(self.selected));
             let items = rows
@@ -187,8 +166,6 @@ impl App {
         }
         let keys = if self.focus == Focus::Terminal {
             text::TERMINAL_HINT.get(self.language)
-        } else if self.focus == Focus::Preview {
-            text::PREVIEW_HINT.get(self.language)
         } else if self.editing {
             text::SEARCH_HINT.get(self.language)
         } else if matches!(self.menu, Some(Menu::Input(..))) {
@@ -220,8 +197,6 @@ impl App {
         lines.extend(key_hints(
             if self.focus == Focus::Terminal {
                 text::FOCUS_HINT.get(self.language)
-            } else if self.language_shortcut_available() {
-                text::LIST_FOOTER_HINT.get(self.language)
             } else if self.editing || matches!(self.menu, Some(Menu::Input(..))) {
                 text::TEXT_FOOTER_HINT.get(self.language)
             } else {
@@ -240,51 +215,6 @@ impl App {
             };
             self.render_menu(frame, area, menu);
         }
-        if let Some(scroll) = self.help_scroll {
-            self.page_height = usize::from(area.height.saturating_sub(2));
-            self.help_scroll = Some(self.render_help(frame, area, scroll));
-        }
-    }
-
-    fn render_help(&self, frame: &mut Frame<'_>, area: Rect, scroll: usize) -> usize {
-        let width = area.width.min(78);
-        let area = Rect::new(
-            area.x + (area.width - width) / 2,
-            area.y,
-            width,
-            area.height,
-        );
-        let close_keys = [Shortcut::Escape, Shortcut::Quit, Shortcut::Help]
-            .map(|shortcut| self.keys.label(shortcut, self.language))
-            .join(" / ");
-        let block = Block::bordered()
-            .title(text::HELP_TITLE.get(self.language))
-            .title_bottom(Line::from(format!(
-                " {close_keys} {} ",
-                text::HELP_CLOSE.get(self.language)
-            )));
-        let inner = block.inner(area);
-        let lines: Vec<_> = self
-            .keys
-            .help_lines(self.language)
-            .map(|(keys, action)| {
-                Line::from(vec![
-                    Span::styled(keys, Style::new().fg(Color::Cyan).bold()),
-                    Span::raw("  "),
-                    Span::raw(action),
-                ])
-            })
-            .collect();
-        let paragraph = Paragraph::new(lines).wrap(Wrap { trim: true });
-        let scroll = scroll.min(
-            paragraph
-                .line_count(inner.width)
-                .saturating_sub(usize::from(inner.height)),
-        );
-        frame.render_widget(Clear, area);
-        frame.render_widget(block, area);
-        frame.render_widget(paragraph.scroll((scroll as u16, 0)), inner);
-        scroll
     }
 
     fn render_view(&self, frame: &mut Frame<'_>, body: Rect, state: &mut ListState) {
@@ -433,10 +363,6 @@ impl App {
 
         if let Some(menu) = &self.menu {
             self.render_menu(frame, body, menu);
-        }
-        if let Some(scroll) = self.help_scroll {
-            self.page_height = usize::from(area.height.saturating_sub(2));
-            self.help_scroll = Some(self.render_help(frame, area, scroll));
         }
     }
 
@@ -632,7 +558,7 @@ impl App {
         ])
         .areas(area);
         frame.render_widget(
-            Line::from(text::ADD_FOLDER.get(language).trim()).bold(),
+            Line::from(text::OPEN_FOLDER.get(language).trim()).bold(),
             header,
         );
         frame.render_widget(hints, footer);
@@ -682,7 +608,6 @@ impl App {
                         Line::from(label),
                         Line::from(text::RENAME_OPTION.get(self.language)),
                         Line::from(text::TRASH_OPTION.get(self.language)),
-                        Line::from(text::PREVIEW_OPTION.get(self.language)),
                         Line::from(text::CONVERSATION_MANAGE_OPTION.get(self.language)),
                     ],
                 )
@@ -777,7 +702,7 @@ impl App {
                 text::MANAGE_MENU.get(self.language),
                 String::new(),
                 vec![
-                    Line::from(text::ADD_FOLDER_OPTION.get(self.language)),
+                    Line::from(text::OPEN_FOLDER_OPTION.get(self.language)),
                     Line::from(text::HIDDEN_FOLDERS_OPTION.get(self.language)),
                     Line::from(text::OPEN_TRASH_OPTION.get(self.language)),
                     Line::from(text::KEYS_OPTION.get(self.language)),
@@ -790,6 +715,7 @@ impl App {
                         }
                         .get(self.language),
                     ),
+                    Line::from(text::LANGUAGE_OPTION.get(self.language)),
                 ],
             ),
             Menu::ConfirmCloseIdle(idle) => (
@@ -823,10 +749,10 @@ impl App {
                 let (title, lines) = self.usage_reset_confirmation(*agent);
                 (title, String::new(), lines)
             }
-            Menu::Input(InputKind::AddFolder, input) => (
-                text::ADD_FOLDER.get(self.language),
+            Menu::Input(InputKind::OpenFolder, input) => (
+                text::OPEN_FOLDER.get(self.language),
                 input.display(width.saturating_sub(2)),
-                vec![Line::from(text::ADD_FOLDER_HINT.get(self.language))],
+                vec![Line::from(text::OPEN_FOLDER_HINT.get(self.language))],
             ),
             Menu::Input(InputKind::ScheduleTime(_), input) => (
                 text::SCHEDULE_TIME.get(self.language),

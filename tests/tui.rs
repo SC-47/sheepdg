@@ -149,12 +149,21 @@ fn folder_browser_fixture(language: Language, selected: bool) -> (App, tempfile:
     let paths = Paths::new(home.clone(), &home, &home);
     let mut state = State::default();
     if selected {
-        state.remember_folder(home.join("project"));
+        state.toggle_pin(home.join("project"));
     }
     let catalog = Catalog::new(&paths, state, vec![], vec![]);
     let mut app = App::new(catalog, home).with_language(language);
     press(&mut app, "m1".chars().map(KeyCode::Char));
     (app, fixture)
+}
+
+/// Starts a conversation from the menu of the folder that was just chosen.
+fn chosen_folder(app: &mut App) -> PathBuf {
+    press(app, [KeyCode::Char('1')]);
+    match app.key(KeyCode::Char('1')) {
+        Some(Action::Launch(LaunchTarget::New(folder, Program::Claude))) => folder,
+        other => panic!("no folder chosen: {other:?}"),
+    }
 }
 
 #[test]
@@ -175,7 +184,7 @@ fn folder_browser_traditional_chinese() {
 }
 
 #[test]
-fn folder_browser_navigates_and_adds_the_highlighted_directory() {
+fn folder_browser_navigates_and_opens_the_highlighted_directory() {
     let (mut app, fixture) = folder_browser_fixture(Language::English, true);
     let project = fs::canonicalize(fixture.path()).unwrap().join("project");
     let rendered = screen(&mut app, 100, 16);
@@ -188,18 +197,15 @@ fn folder_browser_navigates_and_adds_the_highlighted_directory() {
     press(&mut app, [KeyCode::Backspace]);
     press(&mut app, "Gggjl".chars().map(KeyCode::Char));
     assert!(screen(&mut app, 100, 16).contains("child"));
-    press(&mut app, "h.".chars().map(KeyCode::Char));
-    assert_eq!(
-        app.key(KeyCode::Char(' ')),
-        Some(Action::AddFolder(project.join(".git")))
-    );
-    assert!(!screen(&mut app, 100, 16).contains("Add current folder"));
+    press(&mut app, "h. ".chars().map(KeyCode::Char));
+    assert!(!screen(&mut app, 100, 16).contains("Use current folder"));
+    assert_eq!(chosen_folder(&mut app), project.join(".git"));
 }
 
 #[test]
 fn folder_browser_search_moves_from_the_cursor_and_wraps_without_filtering() {
     let (mut app, _fixture) = folder_browser_fixture(Language::English, true);
-    press(&mut app, "nNj/".chars().map(KeyCode::Char));
+    press(&mut app, "j/".chars().map(KeyCode::Char));
     app.paste("TA");
     let rendered = screen(&mut app, 100, 16);
     assert!(rendered.contains("Enter Jump to match  Esc Cancel"));
@@ -213,27 +219,17 @@ fn folder_browser_search_moves_from_the_cursor_and_wraps_without_filtering() {
     assert!(rendered.contains("gamma"));
     assert!(!rendered.contains("/TA"));
 
-    press(&mut app, [KeyCode::Char('n')]);
-    assert!(screen(&mut app, 100, 16).contains("› beta"));
-    press(&mut app, [KeyCode::Char('N')]);
-    assert!(screen(&mut app, 100, 16).contains("› zeta"));
-    press(&mut app, [KeyCode::Char('N')]);
-    assert!(screen(&mut app, 100, 16).contains("› beta"));
-
+    // An empty query repeats the last one.
     press(&mut app, [KeyCode::Char('/'), KeyCode::Enter]);
-    assert!(screen(&mut app, 100, 16).contains("› zeta"));
-    press(&mut app, [KeyCode::Char('n')]);
+    assert!(screen(&mut app, 100, 16).contains("› beta"));
     press(&mut app, "/gamma".chars().map(KeyCode::Char));
     press(&mut app, [KeyCode::Esc]);
     assert!(screen(&mut app, 100, 16).contains("› beta"));
-    press(&mut app, "lnhn".chars().map(KeyCode::Char));
-    assert!(screen(&mut app, 100, 16).contains("› beta"));
-
     press(&mut app, "/missing".chars().map(KeyCode::Char));
-    press(&mut app, [KeyCode::Enter, KeyCode::Char('n')]);
+    press(&mut app, [KeyCode::Enter]);
     assert!(screen(&mut app, 100, 16).contains("› beta"));
     press(&mut app, [KeyCode::Esc]);
-    assert!(!screen(&mut app, 100, 16).contains("Add current folder"));
+    assert!(!screen(&mut app, 100, 16).contains("Use current folder"));
 }
 
 #[test]
@@ -252,28 +248,32 @@ fn folder_browser_requires_two_consecutive_g_keys_to_jump_to_top() {
 }
 
 #[test]
-fn folder_browser_jumps_to_home_and_adds_current_or_typed_path() {
+fn folder_browser_jumps_to_home_and_opens_current_or_typed_path() {
     let (mut app, fixture) = folder_browser_fixture(Language::English, false);
     let home = fs::canonicalize(fixture.path()).unwrap();
     press(&mut app, [KeyCode::Enter, KeyCode::Left, KeyCode::Enter]);
-    press(&mut app, [KeyCode::Char('~')]);
-    assert_eq!(
-        app.key(KeyCode::Char('A')),
-        Some(Action::AddFolder(home.clone()))
-    );
+    press(&mut app, "~A".chars().map(KeyCode::Char));
+    assert_eq!(chosen_folder(&mut app), home);
 
-    press(&mut app, "m1p".chars().map(KeyCode::Char));
+    for (typed, status) in [
+        ("missing", "does not exist"),
+        ("project/notes.txt", "not a folder"),
+    ] {
+        press(&mut app, "m1:".chars().map(KeyCode::Char));
+        app.paste(typed);
+        press(&mut app, [KeyCode::Enter]);
+        assert!(screen(&mut app, 100, 16).contains(status), "{typed}");
+    }
+    press(&mut app, "m1:".chars().map(KeyCode::Char));
     app.paste("project");
-    assert_eq!(
-        app.key(KeyCode::Enter),
-        Some(Action::AddFolder(home.join("project")))
-    );
+    press(&mut app, [KeyCode::Enter]);
+    assert_eq!(chosen_folder(&mut app), home.join("project"));
 
     press(&mut app, "m1/zz".chars().map(KeyCode::Char));
     press(&mut app, [KeyCode::Esc]);
-    assert!(screen(&mut app, 100, 16).contains("Add current folder"));
+    assert!(screen(&mut app, 100, 16).contains("Use current folder"));
     press(&mut app, [KeyCode::Esc]);
-    assert!(!screen(&mut app, 100, 16).contains("Add current folder"));
+    assert!(!screen(&mut app, 100, 16).contains("Use current folder"));
 }
 
 #[test]
@@ -288,10 +288,8 @@ fn folder_browser_scrolls_by_half_of_its_visible_list() {
     ctrl(&mut app, 'd');
     ctrl(&mut app, 'd');
     ctrl(&mut app, 'u');
-    assert_eq!(
-        app.key(KeyCode::Char('a')),
-        Some(Action::AddFolder(home.join("dir-05")))
-    );
+    press(&mut app, [KeyCode::Char('a')]);
+    assert_eq!(chosen_folder(&mut app), home.join("dir-05"));
 }
 
 #[test]
@@ -303,25 +301,6 @@ fn folder_browser_handles_a_directory_that_cannot_be_listed() {
         [KeyCode::Char('~'), KeyCode::Enter, KeyCode::Char('a')],
     );
     assert!(screen(&mut app, 100, 16).contains("Unable to read this folder"));
-}
-
-#[test]
-fn added_folder_can_be_selected_after_catalog_refresh() {
-    let (mut app, fixture) = folder_browser_fixture(Language::English, true);
-    let home = fs::canonicalize(fixture.path()).unwrap();
-    let project = home.join("project");
-    let Some(Action::AddFolder(added)) = app.key(KeyCode::Char('a')) else {
-        panic!("expected the highlighted folder to be added");
-    };
-    let added = fs::canonicalize(&added).unwrap();
-    let paths = Paths::new(home.clone(), &home, &home);
-    let mut state = State::default();
-    state.toggle_pin(project.clone());
-    state.remember_folder(added.clone());
-    app.replace_catalog(Catalog::new(&paths, state, vec![], vec![]));
-    assert!(matches!(app.selected(), Some(Row::Folder(folder)) if folder == project));
-    app.select_folder(&added);
-    assert!(matches!(app.selected(), Some(Row::Folder(folder)) if folder == added));
 }
 
 fn selected_index(app: &App) -> usize {
@@ -383,7 +362,7 @@ fn schedules_shortcut_requires_consecutive_g_and_s() {
 }
 
 #[test]
-fn vim_preview_navigation_scrolls_by_lines_and_half_pages() {
+fn the_preview_scrolls_by_lines() {
     let mut fixture = app(1, false, false);
     press(&mut fixture, [KeyCode::Down]);
     let Some(Row::Conversation { entry }) = fixture.selected() else {
@@ -408,84 +387,29 @@ fn vim_preview_navigation_scrolls_by_lines_and_half_pages() {
     ctrl(&mut app, 'e');
     assert!(screen(&mut app, 100, 14).contains("line 24"));
 
-    press(&mut app, "pgg".chars().map(KeyCode::Char));
-    let top = screen(&mut app, 100, 14);
-    assert!(top.contains("line 01"));
-    assert!(!top.contains("Folders and conversations"));
-    assert!(!top.contains("line 08"));
-    ctrl(&mut app, 'd');
-    assert!(screen(&mut app, 100, 14).contains("line 04"));
-    assert!(!screen(&mut app, 100, 14).contains("line 03"));
-    ctrl(&mut app, 'y');
-    assert!(screen(&mut app, 100, 14).contains("line 03"));
-    press(&mut app, [KeyCode::Char(']')]);
-    assert!(!screen(&mut app, 100, 14).contains("line 03"));
-    press(&mut app, [KeyCode::Char('[')]);
-    assert!(screen(&mut app, 100, 14).contains("line 03"));
-    ctrl(&mut app, 'e');
-    assert!(!screen(&mut app, 100, 14).contains("line 03"));
-    ctrl(&mut app, 'u');
-    assert!(screen(&mut app, 100, 14).contains("line 01"));
-    press(&mut app, [KeyCode::Char('G')]);
+    press(&mut app, "[[".chars().map(KeyCode::Char));
+    assert!(!screen(&mut app, 100, 14).contains("line 23"));
+    press(&mut app, "]]".chars().map(KeyCode::Char));
     assert!(screen(&mut app, 100, 14).contains("line 24"));
 }
 
 #[test]
-fn search_navigation_wraps_between_matching_rows() {
-    let mut app = app(3, false, true);
-    press(&mut app, [KeyCode::Down]);
-    let previous = selected_index(&app);
-    for key in ['n', 'N'] {
-        press(&mut app, [KeyCode::Char(key)]);
-        assert_eq!(selected_index(&app), previous);
-        assert!(screen(&mut app, 100, 16).contains("No active search"));
-    }
-    assert_eq!(
-        app.key_event(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL)),
-        Some(Action::SaveLanguage(Language::TraditionalChinese))
-    );
-    press(&mut app, [KeyCode::Char('n')]);
-    assert!(screen(&mut app, 100, 16).contains("目前沒有搜尋"));
-
-    press(&mut app, "/Chat".chars().map(KeyCode::Char));
-    press(
-        &mut app,
-        [KeyCode::Enter, KeyCode::Char('g'), KeyCode::Char('g')],
-    );
-    for (key, index) in [('n', 1), ('n', 2), ('n', 3), ('n', 1), ('N', 3), ('N', 2)] {
-        press(&mut app, [KeyCode::Char(key)]);
-        assert_eq!(selected_index(&app), index);
-    }
-    press(&mut app, [KeyCode::Esc]);
-    press(&mut app, "/farm".chars().map(KeyCode::Char));
-    press(
-        &mut app,
-        [KeyCode::Enter, KeyCode::Char('G'), KeyCode::Char('n')],
-    );
-    assert_eq!(selected_index(&app), 0);
-}
-
-#[test]
-fn help_is_localized_scrollable_and_consumes_quit() {
-    for (language, title, half_page) in [
-        (Language::English, "Keyboard shortcuts", "half a page"),
-        (Language::TraditionalChinese, "鍵盤快捷鍵", "半頁"),
+fn the_shortcut_page_lists_every_key_in_both_languages() {
+    for (language, title, fixed) in [
+        (Language::English, "Keyboard shortcuts", "cannot be changed"),
+        (Language::TraditionalChinese, "快捷鍵", "無法修改"),
     ] {
         let mut app = app_with_state(1, false, false, State::default(), language);
-        for close in [KeyCode::Esc, KeyCode::Char('q'), KeyCode::Char('?')] {
-            assert_eq!(
-                app.key_event(KeyEvent::new(KeyCode::Char('?'), KeyModifiers::SHIFT)),
-                None
-            );
-            let shown = screen(&mut app, 80, 16);
-            assert!(shown.contains(title));
-            assert!(shown.contains("Ctrl+D"));
-            assert!(shown.contains(half_page));
-            ctrl(&mut app, 'd');
-            assert_ne!(screen(&mut app, 80, 16), shown);
-            press(&mut app, [close]);
-            assert!(!screen(&mut app, 80, 16).contains(title));
-        }
+        let question = KeyEvent::new(KeyCode::Char('?'), KeyModifiers::SHIFT);
+        assert_eq!(app.key_event(question), None);
+        let shown = screen(&mut app, 80, 50);
+        assert!(shown.contains(title) && shown.contains("Ctrl+D"), "{shown}");
+        press(
+            &mut app,
+            [KeyCode::Char('G'), KeyCode::Char('k'), KeyCode::Enter],
+        );
+        assert!(screen(&mut app, 80, 50).contains(fixed));
+        press(&mut app, [KeyCode::Esc]);
         assert_eq!(app.key(KeyCode::Char('q')), Some(Action::Quit));
     }
 }
@@ -493,7 +417,7 @@ fn help_is_localized_scrollable_and_consumes_quit() {
 #[test]
 fn vim_bindings_are_text_or_ignored_in_text_entry() {
     let mut app = app(1, false, false);
-    let keys = "gggsddGnNc?[]q";
+    let keys = "gggsGc?[]q";
     let type_keys = |app: &mut App| {
         press(app, keys.chars().map(KeyCode::Char));
         for key in ['d', 'u', 'e', 'y'] {
@@ -530,34 +454,23 @@ fn focus_hint_survives_status_and_window_resize() {
 }
 
 #[test]
-fn language_shortcut_updates_the_list_and_subsequent_menus() {
+fn switching_the_language_updates_the_list_and_subsequent_menus() {
     let mut app = app(0, false, false);
-    let shortcut = KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL);
-    assert!(screen(&mut app, 45, 16).contains("Ctrl+L Language"));
-
+    press(&mut app, [KeyCode::Char('m')]);
+    assert!(screen(&mut app, 80, 16).contains("切換為繁體中文"));
     assert_eq!(
-        app.key_event(shortcut),
+        app.key(KeyCode::Char('7')),
         Some(Action::SaveLanguage(Language::TraditionalChinese))
     );
-    assert_eq!(app.language(), Language::TraditionalChinese);
     let shown = screen(&mut app, 80, 16);
-    assert!(shown.contains("尚無對話"));
-    assert!(shown.contains("已切換為繁體中文"));
-    assert!(shown.contains("Ctrl+L 語言"));
-
+    assert!(shown.contains("尚無對話") && shown.contains("已切換為繁體中文"));
     press(&mut app, [KeyCode::Char('m')]);
-    assert!(screen(&mut app, 80, 16).contains("新增資料夾"));
-    assert_eq!(app.key_event(shortcut), None);
-    press(&mut app, [KeyCode::Esc]);
-
+    assert!(screen(&mut app, 80, 16).contains("Switch to English"));
     assert_eq!(
-        app.key_event(shortcut),
+        app.key(KeyCode::Char('7')),
         Some(Action::SaveLanguage(Language::English))
     );
-    assert_eq!(app.language(), Language::English);
-    let shown = screen(&mut app, 80, 16);
-    assert!(shown.contains("No conversations yet"));
-    assert!(shown.contains("Switched to English"));
+    assert!(screen(&mut app, 80, 16).contains("No conversations yet"));
 }
 
 #[test]
@@ -574,7 +487,7 @@ fn several_folders() {
 fn pinned_folders_lead_in_pin_order_and_the_first_row_is_selected() {
     let state = serde_json::from_str(
         r#"{"pinned_folders":["/fixture/Z pinned","/fixture/A pinned"],
-            "recent_folders":["/fixture/A pinned","/fixture/work"]}"#,
+            "recent_folders":["/fixture/ignored"]}"#,
     )
     .unwrap();
     let mut app = app_with_state(2, true, true, state, Language::default());
@@ -746,7 +659,7 @@ fn live_shells_share_folder_order_and_title_search() {
             KeyCode::Esc,
             KeyCode::Char('f'),
             KeyCode::Down,
-            KeyCode::Enter,
+            KeyCode::Char(' '),
         ],
     );
     let mut app = app.with_language(Language::TraditionalChinese);
@@ -896,7 +809,7 @@ fn live_incognito_terminals_are_focusable_without_listing_their_conversations() 
 }
 
 #[test]
-fn language_shortcut_retranslates_an_existing_connection_error() {
+fn switching_the_language_retranslates_an_existing_connection_error() {
     use sheepdg::stream::{Grid, StreamSource, TerminalStream};
 
     struct FailedConnection;
@@ -911,11 +824,8 @@ fn language_shortcut_retranslates_an_existing_connection_error() {
     app.sync_stream(&FailedConnection, ratatui::layout::Rect::new(0, 0, 80, 16));
     assert!(screen(&mut app, 80, 16).contains("Connection failed"));
 
-    let shortcut = KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL);
-    assert_eq!(
-        app.key_event(shortcut),
-        Some(Action::SaveLanguage(Language::TraditionalChinese))
-    );
+    press(&mut app, [KeyCode::Char('m')]);
+    app.key(KeyCode::Char('7'));
     assert!(screen(&mut app, 80, 16).contains("無法連接：fixture"));
 }
 
@@ -1023,10 +933,10 @@ fn keymap_moves_cancels_and_searches() {
         .iter()
         .any(|row| matches!(row, Row::Conversation { entry } if entry.conversation.id == "8")));
     press(&mut app, [KeyCode::Char(' '), KeyCode::Char('0')]);
-    assert_eq!(app.key(KeyCode::Char('o')), None);
+    assert_eq!(app.key(KeyCode::Enter), None);
     press(&mut app, [KeyCode::F(12), KeyCode::Down]);
     assert!(matches!(
-        app.key(KeyCode::Char('o')),
+        app.key(KeyCode::Enter),
         Some(Action::Launch(LaunchTarget::Open(key))) if key.id != "1"
     ));
     press(&mut app, [KeyCode::Char('/'), KeyCode::Char('q')]);
@@ -1265,36 +1175,6 @@ fn full_text_groups_tool_and_thinking_matches_and_previews_the_hit() {
     assert!(app.rows().is_empty());
 }
 
-#[test]
-fn regex_toggle_matches_text_and_reports_invalid_patterns() {
-    use crossterm::event::{KeyEvent, KeyModifiers};
-
-    let mut app = app(2, false, false);
-    let ctrl_r = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
-    press(&mut app, [KeyCode::Char('/')]);
-    app.paste("^chat [12]$");
-    assert!(app.rows().is_empty());
-    assert_eq!(app.key_event(ctrl_r), None);
-    assert_eq!(app.rows().len(), 3);
-    insta::assert_snapshot!("regex_search", screen(&mut app, 100, 16));
-
-    press(&mut app, [KeyCode::Esc, KeyCode::Char('/')]);
-    app.paste("[");
-    assert!(screen(&mut app, 100, 16).contains("Invalid regular expression"));
-    assert!(app.rows().is_empty());
-    assert_eq!(app.key_event(ctrl_r), None);
-    assert!(!screen(&mut app, 100, 16).contains("Invalid regular expression"));
-
-    press(&mut app, [KeyCode::Esc]);
-    assert_eq!(app.key(KeyCode::Char('f')), Some(Action::Index));
-    press(&mut app, [KeyCode::Char('/')]);
-    app.paste(r"draft\s+is.*ready\.");
-    assert_eq!(app.key_event(ctrl_r), None);
-    press(&mut app, [KeyCode::Enter, KeyCode::Down]);
-    assert_eq!(app.rows().len(), 3);
-    assert!(screen(&mut app, 100, 16).contains("The draft is ready."));
-}
-
 fn family(state: State, change: impl FnOnce(&mut Vec<Conversation>)) -> App {
     let home = PathBuf::from("/fixture");
     let paths = Paths::new(home.clone(), &home, &home);
@@ -1397,11 +1277,7 @@ fn a_child_match_shows_its_parents_and_stays_selected_after_the_search() {
     press(&mut app, "/Grandchild".chars().map(KeyCode::Char));
     press(&mut app, [KeyCode::Enter]);
     assert_eq!(ids(&app), "124");
-    // Parents shown for context are not matches.
-    press(
-        &mut app,
-        [KeyCode::Char('g'), KeyCode::Char('g'), KeyCode::Char('n')],
-    );
+    press(&mut app, [KeyCode::Char('G')]);
     assert!(
         matches!(app.selected(), Some(Row::Conversation { entry }) if entry.conversation.id == "4")
     );
@@ -1455,15 +1331,13 @@ fn subagents_are_preview_only() {
     let mut app = family(State::default(), |_| {});
     select(&mut app, "1");
     press(&mut app, [KeyCode::Right]);
-    for key in [KeyCode::Enter, KeyCode::Char('o'), KeyCode::Char(' ')] {
+    for key in [KeyCode::Enter, KeyCode::Char(' ')] {
         select(&mut app, "3");
         assert_eq!(app.key(key), None);
         assert!(screen(&mut app, 100, 14).contains("Subagents are preview only"));
         // No menu is open, so its numbers do nothing.
         press(&mut app, [KeyCode::Char('3'), KeyCode::Char('1')]);
     }
-    press(&mut app, [KeyCode::Char('p')]);
-    assert!(screen(&mut app, 100, 14).contains("Esc"));
 }
 
 #[test]
@@ -1678,7 +1552,7 @@ fn a_conflicting_shortcut_is_refused_until_the_user_decides() {
         "│Jump to the first row",
         "│Open the schedules",
         "│Open the subscription limits",
-        "│Open the shortcut settings",
+        "│See or change the shortcuts",
     ] {
         assert!(conflict.contains(lost), "{conflict}");
     }
@@ -1712,17 +1586,6 @@ fn a_conflicting_shortcut_is_refused_until_the_user_decides() {
         app.key(KeyCode::Char('1')),
         Some(Action::SaveKeys(Default::default()))
     );
-}
-
-#[test]
-fn the_language_shortcut_can_be_two_keys_in_a_row() {
-    let keys = [("language".into(), vec!["gl".into()])].into();
-    let mut app = app(1, false, false).with_keys(&keys);
-    press(&mut app, [KeyCode::Char('g')]);
-    assert!(matches!(
-        app.key(KeyCode::Char('l')),
-        Some(Action::SaveLanguage(_))
-    ));
 }
 
 #[test]

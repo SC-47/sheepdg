@@ -22,7 +22,6 @@ pub struct State {
     /// Whether the usage page shows what is used instead of what is left.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub usage_shows_used: bool,
-    pub recent_folders: Vec<PathBuf>,
     trash: BTreeMap<Agent, BTreeMap<String, i64>>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     incognito_codex: BTreeSet<String>,
@@ -63,11 +62,6 @@ impl State {
         } else if let Some(renames) = self.renames.get_mut(&key.agent) {
             renames.remove(&key.id);
         }
-    }
-
-    pub fn remember_folder(&mut self, folder: PathBuf) {
-        self.recent_folders.retain(|recent| recent != &folder);
-        self.recent_folders.insert(0, folder);
     }
 
     pub fn toggle_pin(&mut self, folder: PathBuf) -> bool {
