@@ -439,6 +439,20 @@ impl Catalog {
         self.state.list_width_percent.unwrap_or(42).clamp(15, 85)
     }
 
+    /// Terminals of conversations that finished their turn and wait for input.
+    pub(crate) fn idle_terminals(&self) -> impl Iterator<Item = &str> {
+        self.live
+            .values()
+            .filter(|terminal| {
+                terminal.labels.contains_key("sheepdg")
+                    && terminal
+                        .status
+                        .as_ref()
+                        .is_some_and(crate::HcStatus::finished)
+            })
+            .map(|terminal| terminal.address.as_str())
+    }
+
     pub(crate) fn trash(&self) -> Vec<TrashedConversation<'_>> {
         let mut rows: Vec<_> = self
             .state

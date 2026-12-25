@@ -147,6 +147,22 @@ pub fn run(
     Ok(())
 }
 
+/// Closes terminals that are still idle. Returns how many were closed.
+pub fn close_idle(hc: &impl Herdr, addresses: &[String]) -> Result<usize> {
+    let mut closed = 0;
+    for address in addresses {
+        // A conversation may have started working since the list was made.
+        if hc
+            .live_terminal(address)?
+            .is_some_and(|live| expired_idle(&live, i64::MAX))
+        {
+            hc.kill(address)?;
+            closed += 1;
+        }
+    }
+    Ok(closed)
+}
+
 fn resolved_terminals(paths: &Paths, hc: &impl Herdr) -> Result<Vec<HcTerminal>> {
     let mut terminals = hc.live_terminals()?;
     for (index, id) in pending_thread_links(&paths.codex_home, &terminals)? {
@@ -161,6 +177,6 @@ fn expired_idle(terminal: &HcTerminal, cutoff: i64) -> bool {
         && terminal
             .status
             .as_ref()
-            .is_some_and(|status| status.state == "idle")
+            .is_some_and(crate::HcStatus::finished)
         && terminal.status_ms.is_some_and(|since| since < cutoff)
 }

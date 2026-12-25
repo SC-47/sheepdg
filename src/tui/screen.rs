@@ -824,7 +824,17 @@ impl App {
                     Line::from(text::HIDDEN_FOLDERS_OPTION.get(self.language)),
                     Line::from(text::OPEN_TRASH_OPTION.get(self.language)),
                     Line::from(text::KEYS_OPTION.get(self.language)),
+                    Line::from(text::CLOSE_IDLE_OPTION.get(self.language)),
                 ],
+            ),
+            Menu::ConfirmCloseIdle(idle) => (
+                text::CONFIRM_CLOSE_IDLE.get(self.language),
+                text::close_idle_count(idle.len()).get(self.language),
+                text::CLOSE_IDLE_NOTE
+                    .get(self.language)
+                    .lines()
+                    .map(Line::from)
+                    .collect(),
             ),
             Menu::Key(shortcut) => (
                 text::KEY_MENU_TITLE.get(self.language),

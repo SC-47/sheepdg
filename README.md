@@ -154,6 +154,8 @@ Incognito options require the `claude-incognito` and `codex-incognito` commands 
 
 Press `g,` from the main list, or choose **Keyboard shortcuts** in Manage, to change any shortcut. Select one, press Enter, and press the new key, or two keys in a row for a sequence such as `gs`. If the key is already used, sheepdg names the other shortcut and waits for you to pick another key or move it. Press `R` to restore every default. Changes are stored under `[keys]` in `config.toml`. Enter, Esc, the number keys, and text-editing keys are fixed. The keys in this README are the defaults.
 
+**Close idle conversations** in Manage ends every sheepdg terminal whose agent has finished its turn, except the one shown on the right. This frees their memory and stops their background commands. The conversations stay in the list and can be resumed.
+
 Schedules also lists your own systemd timers from `~/.config/systemd/user`, with their last result. Their menu can pause or enable the timer, run it now, change its time, or show its latest log. A new time is stored in a drop-in (`<name>.timer.d/sheepdg.conf`), so your unit files stay as they are. A timer with `Persistent=true` runs at once if enabling it or changing its time shows that a run was missed.
 
 Press `gs` from the main list to see Claude and Codex schedules. The view shows each task's rule, status, last run, next run when available, and working folders. Select a row and press Enter or Space to open its menu. Press `1` in the menu to pause or enable the schedule, or `2` to open the deletion prompt. Press `dd` on a row to open the same prompt directly, then press `1` to confirm. Press `r` to refresh or Esc to go back.
@@ -194,7 +196,7 @@ Permanent deletion removes the Trash entry and any sheepdg rename after the agen
 
 The timer runs `sheepdg cleanup` hourly. Use `sheepdg cleanup --dry-run` to list the actions without applying them. By default, cleanup:
 
-- Closes live Herdr terminals with a `sheepdg` label that have reported `idle` for over 24 hours. This step keeps their conversation records for resuming later.
+- Closes live Herdr terminals with a `sheepdg` label that have reported `idle` or `done` for over 24 hours. This step keeps their conversation records for resuming later.
 - Permanently deletes conversations that have been in Trash for over 30 days.
 - Permanently deletes other Codex conversations last updated over 30 days ago. Claude Code's own `cleanupPeriodDays` setting governs age-based retention for Claude conversations outside Trash.
 

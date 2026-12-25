@@ -338,6 +338,13 @@ fn perform(
             return reload.request(app, AfterRefresh::Status(text::PURGED.get(language).into()));
         }
         Action::SaveKeys(keys) => return Config::save_keys(paths, &keys),
+        Action::CloseIdle(addresses) => {
+            let closed = cleanup::close_idle(herdr, &addresses)?;
+            return reload.request(
+                app,
+                AfterRefresh::Status(text::closed_idle(closed).get(language)),
+            );
+        }
         Action::RefreshSchedules => {
             refresh_schedules(app, paths);
             return Ok(());

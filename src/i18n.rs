@@ -223,6 +223,10 @@ pub mod text {
         RESET_KEYS => " Restore all defaults ", " 全部還原預設 ";
         RESET_KEYS_NOTE => "Every shortcut returns to its default key.", "所有快捷鍵都會恢復成預設按鍵。";
         RESET_KEYS_CONFIRM => "1  Restore", "1  還原";
+        CLOSE_IDLE_OPTION => "5  Close idle conversations", "5  關閉閒置對話";
+        CONFIRM_CLOSE_IDLE => " Close idle conversations ", " 關閉閒置對話 ";
+        CLOSE_IDLE_NOTE => "Frees their memory. You can resume them later.\nTheir background commands stop.\n1  Close", "釋放記憶體，之後可以接續對話。\n對話中的背景指令會停止。\n1  關閉";
+        NO_IDLE => "No other idle conversations", "沒有其他閒置對話";
         SCHEDULES => " Schedules ", " 排程 ";
         NO_SCHEDULES => "No schedules found", "找不到排程";
         SCHEDULE_RESTART => "Changes may require an app restart.", "變更可能需要重新啟動應用程式。";
@@ -396,6 +400,8 @@ pub mod text {
         no_active_search(key) => "No active search. Press {key} to search.", "目前沒有搜尋。按 {key} 開始搜尋。";
         key_taken(key) => "\"{key}\" is already used by:", "「{key}」已用於：";
         keys_rejected(names) => "Using default shortcuts. Fix these in config.toml: {names}", "已改用預設快捷鍵，請修正 config.toml：{names}";
+        close_idle_count(count) => "{count} idle conversations", "{count} 個閒置對話";
+        closed_idle(count) => "Closed {count} idle conversations", "已關閉 {count} 個閒置對話";
         systemd_failed(detail) => "systemd reported: {detail}", "systemd 回報：{detail}";
         invalid_schedule_time(time) => "systemd does not accept the time \"{time}\"", "systemd 不接受時間「{time}」";
         description_input(before, after) => "Describe a conversation › {before}▏{after}", "描述要找的對話 › {before}▏{after}";

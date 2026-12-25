@@ -19,6 +19,13 @@ pub struct HcStatus {
     pub state: String,
 }
 
+impl HcStatus {
+    /// Whether the agent ended its turn: `done` is `idle` with unread output.
+    pub fn finished(&self) -> bool {
+        matches!(self.state.as_str(), "idle" | "done")
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 pub struct HcTerminal {
     pub address: String,
@@ -139,6 +146,9 @@ pub(crate) struct TerminalSummary {
     name: Option<String>,
     title: Option<String>,
     created_ms: Option<i64>,
+    /// Changes when an agent starts or finishes its turn.
+    #[serde(default)]
+    status: Value,
     #[serde(default)]
     labels: BTreeMap<String, String>,
 }

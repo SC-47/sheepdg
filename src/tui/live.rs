@@ -22,7 +22,7 @@ use crate::{
 };
 
 pub(super) struct LivePane {
-    address: String,
+    pub(super) address: String,
     name: String,
     cwd: Option<PathBuf>,
     observe: bool,

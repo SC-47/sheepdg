@@ -76,6 +76,8 @@ pub enum Action {
     Refresh,
     RefreshSchedules,
     SaveKeys(KeyChanges),
+    /// Closes these idle terminals. Their conversations can be resumed.
+    CloseIdle(Vec<String>),
     ChangeSchedule(ScheduleKey, ScheduleChange),
     SetScheduleTime(ScheduleKey, String),
     ScheduleLog(ScheduleKey),
@@ -178,6 +180,7 @@ enum Menu {
     New(PathBuf),
     Input(InputKind, TextInput),
     BrowseFolders(FolderBrowser),
+    ConfirmCloseIdle(Vec<String>),
     Key(Shortcut),
     KeyConflict(key_editor::Conflict),
     ResetKeys,
@@ -1307,6 +1310,26 @@ impl App {
             (Menu::Manage, KeyCode::Char('2')) => self.open_view(View::HiddenFolders),
             (Menu::Manage, KeyCode::Char('3')) => self.open_view(View::Trash),
             (Menu::Manage, KeyCode::Char('4')) => self.open_view(View::Keys),
+            (Menu::Manage, KeyCode::Char('5')) => {
+                let keep = self.live.as_ref().map(|live| live.address.as_str());
+                let idle: Vec<_> = self
+                    .catalog
+                    .idle_terminals()
+                    .filter(|address| Some(*address) != keep)
+                    .map(str::to_owned)
+                    .collect();
+                self.menu = None;
+                if idle.is_empty() {
+                    self.status(text::NO_IDLE.get(self.language).into());
+                } else {
+                    self.menu = Some(Menu::ConfirmCloseIdle(idle));
+                }
+            }
+            (Menu::ConfirmCloseIdle(idle), KeyCode::Char('1')) => {
+                let action = Action::CloseIdle(idle.clone());
+                self.menu = None;
+                return Some(action);
+            }
             (Menu::Key(shortcut), KeyCode::Char(choice)) => {
                 return self.key_menu(*shortcut, choice);
             }
