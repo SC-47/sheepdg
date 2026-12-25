@@ -449,11 +449,13 @@ impl Catalog {
     }
 
     /// Terminals of conversations that finished their turn and wait for input.
+    /// An incognito one is left out, because closing it deletes its records.
     pub(crate) fn idle_terminals(&self) -> impl Iterator<Item = &str> {
         self.live
             .values()
             .filter(|terminal| {
                 terminal.labels.contains_key("sheepdg")
+                    && terminal.live_incognito_agent().is_none()
                     && terminal
                         .status
                         .as_ref()
@@ -806,5 +808,22 @@ mod tests {
             .collect();
         assert_eq!(texts.last(), Some(&"appended"));
         assert_eq!(texts.iter().filter(|text| **text == "edited").count(), 1);
+    }
+
+    #[test]
+    fn closing_idle_conversations_leaves_incognito_ones_open() {
+        let home = PathBuf::from("/fixture");
+        let paths = Paths::new(home.clone(), &home, &home);
+        let terminals = ["claude", "claude-incognito"]
+            .map(|agent| {
+                serde_json::from_value(serde_json::json!({
+                    "address": agent, "state": "live", "status": {"state": "done"},
+                    "labels": {"sheepdg": "1", "agent": agent, "session_id": agent}
+                }))
+                .unwrap()
+            })
+            .into();
+        let catalog = Catalog::new(&paths, State::default(), vec![], terminals);
+        assert_eq!(catalog.idle_terminals().collect::<Vec<_>>(), ["claude"]);
     }
 }
