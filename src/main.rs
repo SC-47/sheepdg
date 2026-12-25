@@ -141,12 +141,11 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
             if action.is_some() {
                 break action;
             }
-            let description_changed = app.poll_description();
-            if catalog_changed || description_changed {
+            if catalog_changed {
                 app.sync_stream(herdr, area);
             }
             let usage_changed = app.poll_usage();
-            if catalog_changed || stream_changed || description_changed || usage_changed {
+            if catalog_changed || stream_changed || usage_changed {
                 screen.0.draw(|frame| app.draw(frame))?;
             }
             let event = match Pin::new(&mut events).poll_next(&mut context) {
@@ -154,8 +153,8 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
                 Poll::Ready(None) => return Ok(()),
                 Poll::Pending => {
                     // Terminal input and catalog delivery wake this thread. Only
-                    // live output, descriptions and usage need periodic checks.
-                    if app.streaming() || app.description_working() || app.usage_working() {
+                    // live output and usage need periodic checks.
+                    if app.streaming() || app.usage_working() {
                         let _ = ready.recv_timeout(Duration::from_millis(33));
                     } else {
                         ready.recv()?;
@@ -255,10 +254,6 @@ fn perform(
             })
         }
         Action::SaveLanguage(language) => return Config::save_language(paths, language),
-        Action::Describe(query) => {
-            app.start_description(paths.clone(), query);
-            return Ok(());
-        }
         Action::OpenLink(target) => return app.open_link(herdr, &target),
         Action::Index => {
             app.status(text::INDEXING.get(language).into());

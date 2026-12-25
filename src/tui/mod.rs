@@ -11,12 +11,10 @@ use crate::schedules::{Schedule, ScheduleChange, ScheduleKey};
 use crate::search::Matcher;
 use crate::{Agent, Catalog, HcTerminal, ListedConversation, OpenedTerminal, SessionKey};
 use browser::FolderBrowser;
-use description::Description;
 pub use keys::KeyChanges;
 use keys::{Keymap, Shortcut};
 
 mod browser;
-mod description;
 mod input;
 mod key_editor;
 mod keys;
@@ -74,7 +72,6 @@ pub enum Action {
     SaveWidth(u16),
     SaveLanguage(Language),
     Index,
-    Describe(String),
     OpenLink(String),
     Refresh,
     RefreshSchedules,
@@ -282,7 +279,6 @@ pub struct App {
     matches: BTreeMap<SessionKey, String>,
     regex: bool,
     matcher: Option<Matcher>,
-    description: Option<Description>,
     menu: Option<Menu>,
     selected: usize,
     view: View,
@@ -327,7 +323,6 @@ impl App {
             matches: BTreeMap::new(),
             regex: false,
             matcher: None,
-            description: None,
             menu: None,
             selected: 0,
             view: View::Conversations,
@@ -371,13 +366,6 @@ impl App {
     }
 
     pub fn rows(&self) -> Vec<Row<'_>> {
-        if let Some(Description::Results { hits, .. }) = &self.description {
-            return hits
-                .iter()
-                .filter_map(|hit| self.catalog.conversation(&hit.key))
-                .map(|entry| Row::Conversation { entry })
-                .collect();
-        }
         let mut rows = Vec::new();
         let query_empty = self.query.trim().is_empty();
         let groups = self.catalog.groups_matching(
@@ -715,8 +703,6 @@ impl App {
             && matches!(self.view, View::Conversations)
             && self.menu.is_none()
             && !self.editing
-            && !matches!(self.description, Some(Description::Input(_)))
-            && !self.description_working()
     }
 
     pub fn key_event(&mut self, event: KeyEvent) -> Option<Action> {
@@ -762,18 +748,6 @@ impl App {
         if self.focus == Focus::List
             && self.menu.is_none()
             && matches!(self.view, View::Conversations)
-            && shortcut == Some(Shortcut::Describe)
-        {
-            self.edit_description();
-            return None;
-        }
-        if matches!(self.description, Some(Description::Input(_))) {
-            return self.description_key(event, shortcut);
-        }
-        if self.focus == Focus::List
-            && self.menu.is_none()
-            && matches!(self.view, View::Conversations)
-            && self.description.is_none()
             && shortcut == Some(Shortcut::Regex)
         {
             self.update_search(|app| app.regex = !app.regex);
@@ -886,15 +860,8 @@ impl App {
             Shortcut::ScrollUp => self.preview_back = self.preview_back.saturating_add(1),
             Shortcut::ScrollDown => self.preview_back = self.preview_back.saturating_sub(1),
             Shortcut::Next | Shortcut::Previous => self.jump_to_match(shortcut == Shortcut::Next),
-            Shortcut::Search => {
-                self.dismiss_description();
-                self.editing = true;
-            }
-            Shortcut::Escape => {
-                if !self.dismiss_description() {
-                    self.update_search(|app| app.query.clear());
-                }
-            }
+            Shortcut::Search => self.editing = true,
+            Shortcut::Escape => self.update_search(|app| app.query.clear()),
             Shortcut::FullText => {
                 self.update_search(|app| app.full_text = !app.full_text);
                 if self.needs_index() {
@@ -1003,9 +970,7 @@ impl App {
     }
 
     fn jump_to_match(&mut self, forward: bool) {
-        if self.query.trim().is_empty()
-            && !matches!(self.description, Some(Description::Results { .. }))
-        {
+        if self.query.trim().is_empty() {
             self.status(
                 text::no_active_search(self.keys.label(Shortcut::Search, self.language))
                     .get(self.language),
@@ -1057,7 +1022,6 @@ impl App {
         if self.help_scroll.is_some()
             || self.capture.is_some()
             || self.focus == Focus::Preview
-            || matches!(self.description, Some(Description::Input(_)))
             || matches!(self.menu, Some(Menu::BrowseFolders(_)))
         {
             return None;
@@ -1194,9 +1158,7 @@ impl App {
             }
             return;
         }
-        if let Some(Description::Input(input)) = &mut self.description {
-            input.insert(text);
-        } else if let Some(Menu::Input(_, input)) = &mut self.menu {
+        if let Some(Menu::Input(_, input)) = &mut self.menu {
             input.insert(text);
         } else if let Some(Menu::BrowseFolders(browser)) = &mut self.menu {
             browser.paste(text);

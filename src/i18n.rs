@@ -144,7 +144,7 @@ pub mod text {
         NO_MATCHES => "No matching conversations", "找不到符合的對話";
         TERMINAL_HINT => "Input goes to the terminal", "輸入會傳送到終端機";
         PREVIEW_HINT => "↑↓ Scroll  gg/G Top/bottom  Esc Back", "↑↓ 捲動　gg/G 頂端／底端　Esc 返回";
-        SEARCH_HINT => "Enter Apply  Esc Clear  Ctrl+G Describe", "Enter 確定　Esc 清除　Ctrl+G 描述搜尋";
+        SEARCH_HINT => "Enter Apply  Esc Clear", "Enter 確定　Esc 清除";
         INPUT_HINT => "Enter Save  Esc Cancel", "Enter 儲存　Esc 取消";
         MENU_HINT => "Number Select  0/Esc Cancel", "數字 選擇　0／Esc 取消";
         VIEW_HINT => "↑↓ Move  Enter Select  r Refresh  Esc Back", "↑↓ 移動　Enter 選擇　r 更新　Esc 返回";
@@ -178,7 +178,6 @@ pub mod text {
         KEY_SEARCH => "Search titles and folders, or full text when enabled", "搜尋標題與資料夾，或在啟用全文搜尋時搜尋全文";
         KEY_FULL_TEXT => "Toggle full-text search", "切換全文搜尋";
         KEY_REGEX => "Toggle regular expressions", "切換正規表示式";
-        KEY_DESCRIBE => "Search by describing a conversation", "描述要找的對話";
         KEY_LANGUAGE => "Switch the interface language", "切換介面語言";
         KEY_RELOAD => "Reload the list", "重新載入清單";
         KEY_SCHEDULES => "Open Claude and Codex schedules from the main list", "從主清單開啟 Claude 與 Codex 排程";
@@ -300,17 +299,6 @@ pub mod text {
         EMPTY_TRASH => "Trash is empty", "垃圾桶是空的";
         UNKNOWN_DATE => "Unknown date", "日期不明";
         YOU => "You", "你";
-        DESCRIPTION_EXPANDING => "Finding search phrases…", "正在產生搜尋片語…";
-        DESCRIPTION_SEARCHING => "Searching local history…", "正在搜尋本機紀錄…";
-        DESCRIPTION_RANKING => "Ranking matching conversations…", "正在排列符合的對話…";
-        DESCRIPTION_REASON => "Why it matched", "符合原因";
-        DESCRIPTION_CANCELED => "Search canceled", "已取消搜尋";
-        DESCRIPTION_MISSING => "Claude CLI was not found in PATH", "在 PATH 中找不到 Claude CLI";
-        DESCRIPTION_RUN => "Claude description search failed", "Claude 描述搜尋失敗";
-        DESCRIPTION_TIMEOUT => "Claude description search timed out", "Claude 描述搜尋逾時";
-        DESCRIPTION_INVALID => "Claude returned an invalid search response", "Claude 傳回無效的搜尋回應";
-        DESCRIPTION_INPUT_HINT => "Enter Search  Esc Cancel", "Enter 搜尋　Esc 取消";
-        DESCRIPTION_WORKING_HINT => "Esc Cancel search", "Esc 取消搜尋";
         REGEX_ON => "  [Ctrl+R Regex on]", "  [Ctrl+R 正規表示式開啟]";
         REGEX_OFF => "  [Ctrl+R Regex off]", "  [Ctrl+R 正規表示式關閉]";
         INVALID_REGEX => "Invalid regular expression", "無效的正規表示式";
@@ -435,10 +423,6 @@ pub mod text {
         resets_left(count) => "Resets left: {count}", "重置次數：{count}";
         use_reset(count) => "1  Use a reset ({count} left)", "1  使用一次重置（剩 {count} 次）";
         use_reset_expiry(count, at) => "1  Use a reset ({count} left, first expires {at})", "1  使用一次重置（剩 {count} 次，最早 {at} 到期）";
-        description_input(before, after) => "Describe a conversation › {before}▏{after}", "描述要找的對話 › {before}▏{after}";
-        description_stage(stage, query) => "{stage}  {query}", "{stage}　{query}";
-        description_results(query) => "Description search › {query}  [Esc Back]", "描述搜尋 › {query}　[Esc 返回]";
-        description_exit(status, detail) => "Claude description search failed ({status}) {detail}", "Claude 描述搜尋失敗（{status}）{detail}";
         search(scope, query, cursor) => "Search ({scope}) › {query}{cursor}", "搜尋（{scope}） › {query}{cursor}";
         search_scope(scope) => "Search scope: {scope}", "搜尋範圍　{scope}";
         more(count) => "  More… ({count})", "  更多…（{count}）";

@@ -3,16 +3,13 @@ mod support;
 
 use std::{
     env,
-    ffi::OsString,
     fmt::Write as _,
     fs,
     io::{self, BufRead, Read, Write},
     path::Path,
-    thread,
-    time::Duration,
 };
 
-use serde_json::{json, Value};
+use serde_json::Value;
 use sheepdg::{
     bail, ensure,
     error::{Context, Result},
@@ -177,50 +174,6 @@ fn connect(path: Option<&Path>, links: bool) -> Result<()> {
     Ok(())
 }
 
-fn describe(args: Vec<OsString>) -> Result<()> {
-    ensure!(args.iter().any(|arg| arg == "-p"));
-    ensure!(args.iter().any(|arg| arg == "--no-session-persistence"));
-    let tools = args
-        .iter()
-        .position(|arg| arg == "--tools")
-        .context("missing --tools")?;
-    ensure!(args.get(tools + 1).is_some_and(|arg| arg.is_empty()));
-
-    let prompt = io::read_to_string(io::stdin())?;
-    let result = if prompt.contains("Generate search phrases") {
-        ensure!(prompt.contains("half remembered database") || prompt.contains("cancel me"));
-        if prompt.contains("cancel me") {
-            thread::sleep(Duration::from_secs(10));
-        }
-        json!([
-            "older-claude-needle",
-            "OLDER-CODEX-NEEDLE",
-            "database connection pool"
-        ])
-    } else {
-        ensure!(prompt.contains("older-claude-needle") && prompt.contains("OLDER-CODEX-NEEDLE"));
-        ensure!(!prompt.contains("Private stash"));
-        let (_, candidates) = prompt
-            .split_once("Candidates:\n")
-            .context("missing candidates")?;
-        let candidates: Vec<Value> = serde_json::from_str(candidates)?;
-        let number = |title: &str| {
-            candidates
-                .iter()
-                .find(|candidate| candidate["title"] == title)
-                .and_then(|candidate| candidate["number"].as_u64())
-                .with_context(|| format!("missing candidate {title}"))
-        };
-        json!([
-            {"number": number("Codex Notes")?, "reason": "Confirmed the database issue in Codex."},
-            {"number": 999, "reason": "Invented candidate"},
-            {"number": number("Claude Draft")?, "reason": "Claude investigated the same symptom."},
-        ])
-    };
-    println!("{}", json!({"result": result.to_string()}));
-    Ok(())
-}
-
 fn main() -> std::process::ExitCode {
     support::exit(run())
 }
@@ -230,7 +183,6 @@ fn run() -> Result<()> {
     match args.next().as_deref().and_then(|arg| arg.to_str()) {
         Some("connect") => connect(args.next().as_deref().map(Path::new), false),
         Some("connect-links") => connect(None, true),
-        Some("describe") => describe(args.collect()),
-        _ => bail!("expected connect or describe"),
+        _ => bail!("expected connect or connect-links"),
     }
 }

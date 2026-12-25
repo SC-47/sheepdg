@@ -128,10 +128,7 @@ impl App {
             _ => return None,
         };
         let terminal = entry.terminal?;
-        if self.focus == Focus::List
-            && (self.description_reason(&entry.conversation.key()).is_some()
-                || self.matched_snippet(&entry).is_some())
-        {
+        if self.focus == Focus::List && self.matched_snippet(&entry).is_some() {
             return None;
         }
         Some(OpenedTerminal {

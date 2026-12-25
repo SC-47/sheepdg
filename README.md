@@ -97,7 +97,6 @@ sheepdg shows two panes. The conversation list is on the left. The right pane pr
 | `n` / `N` | Jump to the next or previous visible search match and wrap at either end. With no active search, show a hint. |
 | `f` | Toggle full-text search from the main list. It also searches user and assistant messages, tool calls and results, and thinking blocks for an exact phrase, ignoring case. The preview shows a matching excerpt. |
 | Ctrl+R | Toggle case-insensitive regular expressions for the current search scope. |
-| Ctrl+G | Search by describing a conversation. Enter starts the search. Esc cancels it or returns to the list. |
 | Ctrl+L | Switch between English and Traditional Chinese from the main list and save the choice. |
 | `r` | Reload the list, including in Schedules, Trash, and Hidden Folders. |
 | `gs` | Open Schedules from the main list. |
@@ -114,7 +113,7 @@ In Rename and in the folder browser's path prompt, type or paste text. Use ←/�
 
 `▸3` marks a conversation with three collapsed children. A child is listed under its parent even if it worked in another folder, and a search opens the parents of every match. Claude Code subagents are preview only because they cannot be resumed. A background conversation whose transcript does not name its parent stays at the top level.
 
-Full-text and regex matching run locally without requiring ripgrep. Description search uses `claude -p` to suggest several phrases, searches Claude Code and Codex history locally, and sends the shortlisted titles and excerpts to Claude for ranking. It shows up to five conversations, with a reason in each preview. Hidden folders, Trash, and incognito are excluded.
+Full-text and regex matching run locally without requiring ripgrep. Hidden folders, Trash, and incognito are excluded.
 
 ### Numbered menus
 
@@ -147,7 +146,7 @@ The folder browser starts in the selected row's folder, or in your home director
 
 Pinned folders (◆) appear first, in the order you pinned them. Nothing is pinned by default. sheepdg remembers folders you add or use. In Hidden Folders, press Enter on a folder to unhide it.
 
-Live bash, zsh, fish, and sh terminals from Herdr appear with ● under their working folders. Select a shell to watch it, then click its pane or press `o` to focus it. Title and folder search matches shell titles, names, and paths. Full-text and description search cover conversations only.
+Live bash, zsh, fish, and sh terminals from Herdr appear with ● under their working folders. Select a shell to watch it, then click its pane or press `o` to focus it. Title and folder search matches shell titles, names, and paths. Full-text search covers conversations only.
 
 Incognito options require the `claude-incognito` and `codex-incognito` commands on Herdr's path. They always launch in the `incognito` folder under sheepdg's state directory, which sheepdg creates when needed. sheepdg hides that folder, its subfolders, and their conversations and shells from the main list and search. The wrappers control what the agents record.
 

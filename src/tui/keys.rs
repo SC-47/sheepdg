@@ -82,7 +82,6 @@ shortcuts! {
     Search => [Plain(Char('/'))] text::KEY_SEARCH;
     FullText => [Plain(Char('f'))] text::KEY_FULL_TEXT;
     Regex => [Ctrl('r')] text::KEY_REGEX;
-    Describe => [Ctrl('g')] text::KEY_DESCRIBE;
     Language => [Ctrl('l')] text::KEY_LANGUAGE;
     Reload => [Plain(Char('r'))] text::KEY_RELOAD;
     Schedules => [Sequence('g', 's')] text::KEY_SCHEDULES;
@@ -123,7 +122,7 @@ const FIXED: &[Shortcut] = &[
 ];
 
 /// Shortcuts that also work while text is typed, so a letter cannot be used.
-const WHILE_TYPING: &[Shortcut] = &[Shortcut::Focus, Shortcut::Regex, Shortcut::Describe];
+const WHILE_TYPING: &[Shortcut] = &[Shortcut::Focus, Shortcut::Regex];
 
 /// The shortcuts a user changed, by name, as stored under `[keys]`.
 pub type KeyChanges = BTreeMap<String, Vec<String>>;

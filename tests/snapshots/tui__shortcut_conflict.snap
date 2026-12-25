@@ -22,7 +22,7 @@ Search scope: Title / folder
 │    /               Search titles and folders, or full text when enabled                          │
 │    f               Toggle full-text search                                                       │
 │    Ctrl+R          Toggle regular expressions                                                    │
-│    Ctrl+G          Search by describing a conversation                                           │
+│    Ctrl+L          Switch the interface language                                                 │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 Number Select  0/Esc Cancel
 F12 Back to list  ? Help  < > Resize  p Preview  m Manage  q Quit

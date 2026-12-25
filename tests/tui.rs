@@ -500,10 +500,6 @@ fn vim_bindings_are_text_or_ignored_in_text_entry() {
     assert!(screen(&mut app, 100, 16).contains(keys));
     press(&mut app, [KeyCode::Esc]);
 
-    ctrl(&mut app, 'g');
-    type_keys(&mut app);
-    assert_eq!(app.key(KeyCode::Enter), Some(Action::Describe(keys.into())));
-
     press(
         &mut app,
         [KeyCode::Down, KeyCode::Char(' '), KeyCode::Char('2')],
@@ -1327,29 +1323,6 @@ fn regex_toggle_matches_text_and_reports_invalid_patterns() {
     press(&mut app, [KeyCode::Enter, KeyCode::Down]);
     assert_eq!(app.rows().len(), 3);
     assert!(screen(&mut app, 100, 16).contains("The draft is ready."));
-}
-
-#[test]
-fn traditional_chinese_description_prompt() {
-    use crossterm::event::{KeyEvent, KeyModifiers};
-
-    let mut app = app_with_state(
-        1,
-        false,
-        false,
-        State::default(),
-        Language::TraditionalChinese,
-    );
-    assert_eq!(
-        app.key_event(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL)),
-        None
-    );
-    app.paste("哪次整理了草稿");
-    insta::assert_snapshot!("traditional_chinese_description", screen(&mut app, 80, 16));
-    assert_eq!(
-        app.key(KeyCode::Enter),
-        Some(Action::Describe("哪次整理了草稿".into()))
-    );
 }
 
 #[test]
