@@ -140,7 +140,8 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
             if catalog_changed || description_changed {
                 app.sync_stream(herdr, area);
             }
-            if catalog_changed || stream_changed || description_changed {
+            let usage_changed = app.poll_usage();
+            if catalog_changed || stream_changed || description_changed || usage_changed {
                 screen.0.draw(|frame| app.draw(frame))?;
             }
             let event = match Pin::new(&mut events).poll_next(&mut context) {
@@ -148,8 +149,8 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
                 Poll::Ready(None) => return Ok(()),
                 Poll::Pending => {
                     // Terminal input and catalog delivery wake this thread. Only
-                    // live output and descriptions need periodic checks.
-                    if app.streaming() || app.description_working() {
+                    // live output, descriptions and usage need periodic checks.
+                    if app.streaming() || app.description_working() || app.usage_working() {
                         let _ = ready.recv_timeout(Duration::from_millis(33));
                     } else {
                         ready.recv()?;
@@ -344,6 +345,20 @@ fn perform(
                 app,
                 AfterRefresh::Status(text::closed_idle(closed).get(language)),
             );
+        }
+        Action::RefreshUsage => {
+            app.start_usage(paths);
+            return Ok(());
+        }
+        Action::ResetUsage => {
+            app.start_usage_reset(paths);
+            return Ok(());
+        }
+        Action::SaveUsageMode(used) => {
+            return Store::new(paths).update(|state| {
+                state.usage_shows_used = used;
+                Ok(())
+            })
         }
         Action::RefreshSchedules => {
             refresh_schedules(app, paths);

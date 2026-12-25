@@ -55,17 +55,21 @@ pub fn start(
         selected_folder
     };
     let command = match program {
-        Program::Claude => "claude",
+        Program::Claude | Program::ClaudeReset => "claude",
         Program::Codex => "codex",
         Program::IncognitoClaude => "claude-incognito",
         Program::IncognitoCodex => "codex-incognito",
         Program::Bash => "bash",
     };
-    let key = (program == Program::Claude).then(|| crate::SessionKey {
-        agent: Agent::Claude,
-        id: new_session_id(),
-    });
+    let key =
+        matches!(program, Program::Claude | Program::ClaudeReset).then(|| crate::SessionKey {
+            agent: Agent::Claude,
+            id: new_session_id(),
+        });
     let argv = match &key {
+        Some(key) if program == Program::ClaudeReset => {
+            &[command, "--session-id", &key.id, "/limit-reset"][..]
+        }
         Some(key) => &[command, "--session-id", &key.id][..],
         None => &[command][..],
     };
@@ -78,7 +82,7 @@ pub fn start(
     })
 }
 
-fn new_session_id() -> String {
+pub(super) fn new_session_id() -> String {
     // Claude expects a v4 UUID. This ID only needs to be unique.
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes)

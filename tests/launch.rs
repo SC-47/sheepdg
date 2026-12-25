@@ -549,6 +549,112 @@ fn desktop_open_resume_and_new() {
 }
 
 #[test]
+fn usage_retries_unconfirmed_codex_resets_with_the_same_key() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.home.join("codex-cli/codex"),
+        r#"#!/bin/sh
+[ "$1" = app-server ] || exit 1
+read -r init
+case "$init" in *'"method":"initialize"'*) ;; *) exit 1 ;; esac
+echo '{"id":1,"result":{}}'
+read -r initialized
+case "$initialized" in *'"method":"initialized"'*) ;; *) exit 1 ;; esac
+read -r request
+case "$request" in
+  *'"method":"account/rateLimits/read"'*)
+    echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":40}},"rateLimitResetCredits":{"availableCount":2,"credits":null}}}' ;;
+  *'"method":"account/rateLimitResetCredit/consume"'*'"params":{"idempotencyKey":"'*)
+    key=${request#*'"idempotencyKey":"'}
+    key=${key%%\"*}
+    [ ${#key} = 36 ] || exit 1
+    if [ ! -f "$HOME/reset-keys" ]; then
+      printf '%s\n' "$key" > "$HOME/reset-keys"
+      while [ -d "$HOME" ] && [ ! -f "$HOME/release-reset" ]; do /bin/sleep 0.02; done
+      exit 0
+    fi
+    printf '%s\n' "$key" >> "$HOME/reset-keys"
+    if [ -f "$HOME/reset-confirmed" ]; then
+      echo '{"id":2,"result":{"outcome":"nothingToReset"}}'
+    else
+      > "$HOME/reset-confirmed"
+      echo '{"id":2,"result":{"outcome":"reset"}}'
+    fi ;;
+esac
+"#,
+    )
+    .unwrap();
+    let mut tui = fixture.start();
+    tui.send("gu");
+    tui.expect_screen("1  Use a reset (2 left)");
+    tui.send("10");
+    tui.expect_screen("Enter/Space Switch left/used");
+    let log = fixture.home.join("reset-keys");
+    assert!(!log.exists());
+    tui.send("11");
+    tui.expect_screen("Resetting…");
+    tui.send("11\r");
+    tui.expect_screen("40% used");
+    fs::write(fixture.home.join("release-reset"), "").unwrap();
+    tui.expect_screen("Could not confirm");
+    assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
+    for status in ["Limits reset", "Nothing to reset. No reset used."] {
+        tui.expect_screen("1  Use a reset (2 left)");
+        tui.send("11");
+        tui.expect_screen(status);
+    }
+    tui.quit();
+    let keys = fs::read_to_string(log).unwrap();
+    let keys: Vec<_> = keys.lines().collect();
+    assert_eq!(keys.len(), 3);
+    assert_eq!(keys[0], keys[1]);
+    assert_ne!(keys[1], keys[2]);
+}
+
+#[test]
+fn usage_opens_claude_reset_in_the_selected_folder() {
+    let fixture = Fixture::new();
+    fs::create_dir(fixture.home.join("claude-cli")).unwrap();
+    let claude = fixture.home.join("claude-cli/claude");
+    fs::write(
+        &claude,
+        "#!/bin/sh\n[ \"$1\" = -p ] && [ \"$2\" = /usage ] || exit 1\necho '{\"result\":\"Current session: 11% used\"}'\n",
+    )
+    .unwrap();
+    fs::set_permissions(claude, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut tui = fixture.start();
+    tui.send("gu");
+    tui.expect_screen("2  Open Claude Code's limit reset");
+    tui.send("2");
+    tui.expect_screen("/limit-reset");
+    assert!(!fixture.calls().iter().any(|call| call[0] == "run"));
+    tui.send("1");
+    tui.expect_screen("EDIT t99");
+    assert!(tui
+        .parser
+        .screen()
+        .contents()
+        .contains("Folders and conversations"));
+    tui.back_to_list();
+    tui.quit();
+    let calls = fixture.calls();
+    let call = calls.iter().find(|call| call[0] == "run").unwrap();
+    let id = &call[call.len() - 2];
+    assert_eq!(id.len(), 36);
+    assert_eq!(id.as_bytes()[14], b'4');
+    assert_eq!(
+        *call,
+        run_args(
+            &fixture.work,
+            "claude",
+            "claude",
+            Some(id),
+            &["claude", "--session-id", id, "/limit-reset"]
+        ),
+    );
+}
+
+#[test]
 fn catalog_follows_session_files_and_panes_without_input() {
     let fixture = Fixture::new();
     let mut tui = fixture.start();

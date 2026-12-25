@@ -24,10 +24,12 @@ pub mod launch;
 mod links;
 mod live;
 mod screen;
+mod usage;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Program {
     Claude,
+    ClaudeReset,
     Codex,
     IncognitoClaude,
     IncognitoCodex,
@@ -50,6 +52,7 @@ impl Program {
     fn label(self, language: Language) -> &'static str {
         match self {
             Self::Claude => text::CLAUDE.get(language),
+            Self::ClaudeReset => text::CLAUDE_RESET_TITLE.get(language).trim(),
             Self::Codex => text::CODEX.get(language),
             Self::IncognitoClaude => text::INCOGNITO_CLAUDE.get(language),
             Self::IncognitoCodex => text::INCOGNITO_CODEX.get(language),
@@ -75,6 +78,10 @@ pub enum Action {
     OpenLink(String),
     Refresh,
     RefreshSchedules,
+    RefreshUsage,
+    ResetUsage,
+    /// Whether to show what is used instead of what is left.
+    SaveUsageMode(bool),
     SaveKeys(KeyChanges),
     /// Closes these idle terminals. Their conversations can be resumed.
     CloseIdle(Vec<String>),
@@ -103,6 +110,7 @@ enum View {
     HiddenFolders,
     Trash,
     Schedules,
+    Usage,
     Keys,
 }
 
@@ -184,6 +192,7 @@ enum Menu {
     Key(Shortcut),
     KeyConflict(key_editor::Conflict),
     ResetKeys,
+    ConfirmUsageReset(Agent),
     Manage,
     Trashed(SessionKey, String, bool),
     Schedule(ScheduleKey, String, Option<bool>),
@@ -278,6 +287,8 @@ pub struct App {
     view: View,
     view_selected: usize,
     schedules: Vec<Schedule>,
+    usage: usage::UsagePage,
+    usage_remaining: bool,
     keys: Keymap,
     capture: Option<key_editor::Capture>,
     schedule_list: ListState,
@@ -300,6 +311,7 @@ impl App {
     pub fn new(catalog: Catalog, home: PathBuf) -> Self {
         Self {
             list_percent: catalog.list_width_percent(),
+            usage_remaining: !catalog.usage_shows_used(),
             dragging: false,
             captured_left_click: false,
             catalog,
@@ -319,6 +331,7 @@ impl App {
             view: View::Conversations,
             view_selected: 0,
             schedules: Vec::new(),
+            usage: usage::UsagePage::default(),
             keys: Keymap::default(),
             capture: None,
             schedule_list: ListState::default(),
@@ -839,7 +852,7 @@ impl App {
             return None;
         }
         if !matches!(self.view, View::Conversations) {
-            return self.view_key(shortcut);
+            return self.view_key(shortcut, key);
         }
         match shortcut {
             Shortcut::Manage => self.menu = Some(Menu::Manage),
@@ -848,6 +861,10 @@ impl App {
                 self.schedule_list = ListState::default();
                 self.schedules.clear();
                 return Some(Action::RefreshSchedules);
+            }
+            Shortcut::Usage => {
+                self.open_view(View::Usage);
+                return Some(Action::RefreshUsage);
             }
             Shortcut::Preview if matches!(self.selected(), Some(Row::Conversation { .. })) => {
                 self.focus = Focus::Preview
@@ -889,10 +906,7 @@ impl App {
                 _ => {}
             },
             Shortcut::New => {
-                self.menu = self
-                    .selected()
-                    .filter(|row| !matches!(row, Row::Shell { .. }))
-                    .map(|row| Menu::New(row.folder().to_path_buf()));
+                self.menu = self.new_folder().map(Menu::New);
             }
             _ => {}
         }
@@ -1033,6 +1047,12 @@ impl App {
             || matches!(self.description, Some(Description::Input(_)))
             || matches!(self.menu, Some(Menu::BrowseFolders(_)))
         {
+            return None;
+        }
+        if matches!(self.view, View::Usage) {
+            if self.menu.is_none() && mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+                self.usage_reset_click((mouse.column, mouse.row).into());
+            }
             return None;
         }
         if matches!(self.view, View::Schedules) {
@@ -1206,6 +1226,11 @@ impl App {
     fn menu_key(&mut self, key: KeyCode) -> Option<Action> {
         match (self.menu.as_ref()?, key) {
             (_, KeyCode::Esc | KeyCode::Char('0')) => self.menu = None,
+            (Menu::ConfirmUsageReset(agent), KeyCode::Char('1')) => {
+                let agent = *agent;
+                self.menu = None;
+                return self.confirm_usage_reset(agent);
+            }
             (Menu::Conversation(session, ..), KeyCode::Char('1')) => {
                 return self.request_launch(LaunchTarget::Open(session.clone()));
             }
@@ -1367,6 +1392,12 @@ impl App {
         Some(Action::Launch(target))
     }
 
+    fn new_folder(&self) -> Option<PathBuf> {
+        self.selected()
+            .filter(|row| !matches!(row, Row::Shell { .. }))
+            .map(|row| row.folder().to_owned())
+    }
+
     fn open_view(&mut self, view: View) {
         self.menu = None;
         self.view = view;
@@ -1380,23 +1411,33 @@ impl App {
             View::HiddenFolders => self.catalog.hidden_folders().count(),
             View::Trash => self.catalog.trash().len(),
             View::Schedules => self.schedules.len(),
+            View::Usage => 0,
             View::Keys => Shortcut::editable().count(),
         }
     }
 
-    fn view_key(&mut self, shortcut: Shortcut) -> Option<Action> {
+    fn view_key(&mut self, shortcut: Shortcut, key: KeyCode) -> Option<Action> {
         match shortcut {
             Shortcut::Escape | Shortcut::Cancel if self.schedule_log.is_some() => {
                 self.schedule_log = None;
             }
             Shortcut::Escape | Shortcut::Cancel => self.open_view(View::Conversations),
             Shortcut::Reload => {
-                return Some(if matches!(self.view, View::Schedules) {
-                    Action::RefreshSchedules
-                } else {
-                    Action::Refresh
+                return Some(match self.view {
+                    View::Schedules => Action::RefreshSchedules,
+                    View::Usage => Action::RefreshUsage,
+                    _ => Action::Refresh,
                 });
             }
+            Shortcut::Enter | Shortcut::Menu if matches!(self.view, View::Usage) => {
+                self.usage_remaining = !self.usage_remaining;
+                return Some(Action::SaveUsageMode(!self.usage_remaining));
+            }
+            Shortcut::Number if matches!(self.view, View::Usage) => match key {
+                KeyCode::Char('1') => self.usage_reset_menu(Agent::Codex),
+                KeyCode::Char('2') => self.usage_reset_menu(Agent::Claude),
+                _ => {}
+            },
             Shortcut::Enter | Shortcut::Menu if matches!(self.view, View::Schedules) => {
                 let row = self.schedules.get(self.view_selected)?;
                 self.menu = Some(Menu::Schedule(
@@ -1429,7 +1470,7 @@ impl App {
                     let title = row.title.unwrap_or(&row.key.id).to_owned();
                     self.menu = Some(Menu::Trashed(row.key, title, row.running));
                 }
-                View::Conversations | View::Schedules | View::Keys => {}
+                View::Conversations | View::Schedules | View::Usage | View::Keys => {}
             },
             _ => {}
         }

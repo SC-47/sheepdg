@@ -36,3 +36,4 @@ pub mod cleanup;
 pub mod stream;
 pub mod trash;
 pub mod tui;
+pub mod usage;

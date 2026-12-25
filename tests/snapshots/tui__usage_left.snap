@@ -1,0 +1,20 @@
+---
+source: tests/tui.rs
+expression: "screen(&mut app, 80, 16)"
+---
+sheepdg
+Search scope: Title / folder
+┌ Usage limits: left ──────────────────────────────────────────────────────────┐
+│Claude                                                                        │
+│    5 hours   ██████████████████░░   89% left  resets Jan 3, 9pm              │
+│    Week      █████░░░░░░░░░░░░░░░   25% left  resets Jan 3, 9pm              │
+│  Fable  counted separately                                                   │
+│    Week      ░░░░░░░░░░░░░░░░░░░░    0% left  resets Jan 3, 9pm              │
+│2  Open Claude Code's limit reset                                             │
+│                                                                              │
+│Codex                                                                         │
+│  offline                                                                     │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+Enter/Space Switch left/used  r Refresh  Esc Back
+F12 Back to list  ? Help  < > Resize  p Preview  m Manage  q Quit

@@ -1614,6 +1614,113 @@ fn subagents_are_preview_only() {
     assert!(screen(&mut app, 100, 14).contains("Esc"));
 }
 
+#[test]
+fn usage_page_separates_model_limits_and_switches_between_left_and_used() {
+    use sheepdg::usage::{Limit, Reset, Usage, Window};
+    let limit = |window, model: Option<&str>, used_percent| Limit {
+        window,
+        model: model.map(str::to_owned),
+        used_percent,
+        resets: Some(Reset::Text("Jan 3, 9pm".into())),
+    };
+    let mut app = app(1, false, false);
+    press(&mut app, [KeyCode::Char('g')]);
+    assert_eq!(app.key(KeyCode::Char('u')), Some(Action::RefreshUsage));
+    app.show_usage(Usage {
+        agent: Agent::Codex,
+        limits: Err("offline".into()),
+        reset_credits: None,
+    });
+    app.show_usage(Usage {
+        agent: Agent::Claude,
+        limits: Ok(Some(vec![
+            limit(Window::Session, None, 11),
+            limit(Window::Week, None, 75),
+            limit(Window::Week, Some("Fable"), 100),
+        ])),
+        reset_credits: None,
+    });
+    insta::assert_snapshot!("usage_left", screen(&mut app, 80, 16));
+    assert_eq!(app.key(KeyCode::Enter), Some(Action::SaveUsageMode(true)));
+    let used = screen(&mut app, 80, 16);
+    assert!(
+        used.contains(" 11% used") && used.contains("100% used"),
+        "{used}"
+    );
+    assert_eq!(
+        app.key(KeyCode::Char(' ')),
+        Some(Action::SaveUsageMode(false))
+    );
+    assert_eq!(app.key(KeyCode::Char('r')), Some(Action::RefreshUsage));
+    press(&mut app, [KeyCode::Esc]);
+    assert!(matches!(app.selected(), Some(Row::Folder(_))));
+}
+
+#[test]
+fn usage_reset_options_require_confirmation_and_a_visible_line() {
+    use sheepdg::usage::{Limit, ResetCredits, Usage, Window};
+    let mut app = app(1, false, false);
+    press(&mut app, [KeyCode::Char('g')]);
+    assert_eq!(app.key(KeyCode::Char('u')), Some(Action::RefreshUsage));
+    let codex = |count| Usage {
+        agent: Agent::Codex,
+        limits: Ok(Some(vec![Limit {
+            window: Window::Session,
+            model: None,
+            used_percent: 40,
+            resets: Some(sheepdg::usage::Reset::Text("Jan 3, 9pm".into())),
+        }])),
+        reset_credits: Some(ResetCredits {
+            count,
+            first_expiry: None,
+        }),
+    };
+    app.show_usage(codex(2));
+    app.show_usage(Usage {
+        agent: Agent::Claude,
+        limits: Ok(Some(vec![])),
+        reset_credits: None,
+    });
+    screen(&mut app, 80, 16);
+    press(&mut app, [KeyCode::Char('1')]);
+    let menu = screen(&mut app, 80, 16);
+    assert!(
+        menu.contains("cannot be undone") && menu.contains("40% used"),
+        "{menu}"
+    );
+    press(&mut app, [KeyCode::Char('0')]);
+    let page = screen(&mut app, 36, 18);
+    let row = page
+        .lines()
+        .position(|line| line.contains("1  Use a reset"))
+        .unwrap();
+    assert_eq!(
+        app.mouse(
+            MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: 4,
+                row: row as u16,
+                modifiers: KeyModifiers::NONE,
+            },
+            Rect::new(0, 0, 36, 18)
+        ),
+        None,
+    );
+    assert!(screen(&mut app, 80, 16).contains("cannot be undone"));
+    press(&mut app, [KeyCode::Esc, KeyCode::Char('2')]);
+    assert!(screen(&mut app, 80, 16).contains("/limit-reset"));
+    press(&mut app, [KeyCode::Char('0')]);
+
+    screen(&mut app, 36, 7);
+    press(&mut app, [KeyCode::Char('1')]);
+    assert!(!screen(&mut app, 80, 16).contains("cannot be undone"));
+    app.show_usage(codex(0));
+    assert!(screen(&mut app, 80, 16).contains("Resets left: 0"));
+    press(&mut app, [KeyCode::Char('1')]);
+    assert!(!screen(&mut app, 80, 16).contains("1  Use a reset"));
+    assert!(!app.usage_working());
+}
+
 fn select_shortcut(app: &mut App, description: &str) {
     press(app, [KeyCode::Char('g'), KeyCode::Char(',')]);
     for _ in 0..60 {

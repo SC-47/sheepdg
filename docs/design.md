@@ -63,6 +63,14 @@ sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code 和 Codex 對話�
 - 任兩個功能不可共用按鍵，單鍵也不可與連續鍵的第一鍵相同。設定時遇到衝突必須由使用者決定。手動改壞設定檔時，全部改用預設並提出警告。
 - Enter、Esc、數字鍵和文字編輯鍵不可修改，`q` 不可失去按鍵，確保一定能操作選單和離開。
 
+## 使用額度
+
+- 在對話清單按 `gu` 開啟，按 Enter 或空白鍵切換剩餘與已用（預設剩餘，存在 `state.json`），按 `r` 更新。
+- Claude 執行 `claude -p /usage`，Codex 透過 `codex app-server` 呼叫 `account/rateLimits/read`。兩者都在背景讀取，不送模型請求，sheepdg 不接觸登入憑證。
+- 有獨立額度的模型（例如 Fable）自成一區，不與共用額度混在一起。
+- 確認後，Codex 在背景透過 app-server 使用一次重置，完成後重新讀取額度。結果無法確認時，頁面保留同一個請求識別碼，重試時沿用才不會多扣一次。有明確結果後，下次重置會產生新的識別碼。
+- Claude 的重置由 Claude Code 處理。確認後在右側開啟官方互動指令 `/limit-reset`，讓 Claude Code 依方案處理重置。sheepdg 不碰登入憑證或私有 API。
+
 ## 自動清理（`sheepdg cleanup` 子指令，systemd 使用者計時器每小時跑）
 
 - 閒置超過 24 小時的對話終端機自動關掉（`hc kill`，對話紀錄保留，之後可 resume）。判斷方式：`hc get` 的 status 是 idle 或 done（做完但尚未查看），且 `status_ms` 超過 24 小時；hc 沒有最後輸入時間可查。只處理 sheepdg 開的終端機（有 `sheepdg` label）。

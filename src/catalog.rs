@@ -453,6 +453,10 @@ impl Catalog {
             .map(|terminal| terminal.address.as_str())
     }
 
+    pub(crate) fn usage_shows_used(&self) -> bool {
+        self.state.usage_shows_used
+    }
+
     pub(crate) fn trash(&self) -> Vec<TrashedConversation<'_>> {
         let mut rows: Vec<_> = self
             .state

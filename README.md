@@ -101,6 +101,7 @@ sheepdg shows two panes. The conversation list is on the left. The right pane pr
 | Ctrl+L | Switch between English and Traditional Chinese from the main list and save the choice. |
 | `r` | Reload the list, including in Schedules, Trash, and Hidden Folders. |
 | `gs` | Open Schedules from the main list. |
+| `gu` | Open Usage limits from the main list. |
 | `g,` | Open the keyboard shortcut settings from the main list. |
 | `m` | Open Manage. |
 | `0` or Esc | Cancel a numbered menu or return from Schedules, Trash, Hidden Folders, or the full-width preview. Enter and `p` also close the full-width preview. Esc clears the search on the main list. |
@@ -151,6 +152,10 @@ Live bash, zsh, fish, and sh terminals from Herdr appear with ● under their wo
 Incognito options require the `claude-incognito` and `codex-incognito` commands on Herdr's path. They always launch in the `incognito` folder under sheepdg's state directory, which sheepdg creates when needed. sheepdg hides that folder, its subfolders, and their conversations and shells from the main list and search. The wrappers control what the agents record.
 
 ## Schedules
+
+Press `gu` from the main list to see how much of each Claude and Codex subscription limit is left, and when it resets. A model with its own limit, such as Fable, is listed separately. Press Enter or Space to switch between what is left and what is used. sheepdg remembers the choice. The numbers come from `claude -p /usage` and `codex app-server`, which use the accounts those commands are signed in to and send no model requests.
+
+When Codex has a reset available, press `1` or click **Use a reset** to review how much of each limit is used before confirming. Using a reset cannot be undone. If sheepdg cannot confirm the result, retrying from the page will not use a second reset. When Claude's limits are available, press `2` or click its reset option to confirm opening `/limit-reset` in the right pane. Depending on your plan, Claude Code may use a reset right away.
 
 Press `g,` from the main list, or choose **Keyboard shortcuts** in Manage, to change any shortcut. Select one, press Enter, and press the new key, or two keys in a row for a sequence such as `gs`. If the key is already used, sheepdg names the other shortcut and waits for you to pick another key or move it. Press `R` to restore every default. Changes are stored under `[keys]` in `config.toml`. Enter, Esc, the number keys, and text-editing keys are fixed. The keys in this README are the defaults.
 

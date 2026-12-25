@@ -19,6 +19,9 @@ pub struct State {
     pub pinned_folders: Vec<PathBuf>,
     pub hidden_folders: BTreeSet<PathBuf>,
     pub list_width_percent: Option<u16>,
+    /// Whether the usage page shows what is used instead of what is left.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub usage_shows_used: bool,
     pub recent_folders: Vec<PathBuf>,
     trash: BTreeMap<Agent, BTreeMap<String, i64>>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]

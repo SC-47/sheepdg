@@ -85,7 +85,7 @@ impl App {
         )
     }
 
-    fn pane_block(&self, title: &'static str, right: bool) -> Block<'static> {
+    pub(super) fn pane_block(&self, title: &'static str, right: bool) -> Block<'static> {
         Block::bordered().title(title).border_style(Style::new().fg(
             if right == (self.focus != Focus::List) {
                 Color::Cyan
@@ -173,6 +173,8 @@ impl App {
             } else if !preview.is_empty() {
                 self.preview_back = self.render_preview(frame, preview, rows.get(self.selected));
             }
+        } else if matches!(self.view, View::Usage) {
+            self.render_usage(frame, body);
         } else if matches!(self.view, View::Keys) {
             self.render_view(frame, body, list_state);
         } else {
@@ -202,7 +204,9 @@ impl App {
         } else if self.menu.is_some() {
             text::MENU_HINT.get(self.language)
         } else if !matches!(self.view, View::Conversations) {
-            if matches!(self.view, View::Keys) {
+            if matches!(self.view, View::Usage) {
+                text::USAGE_HINT.get(self.language)
+            } else if matches!(self.view, View::Keys) {
                 self.key_page_hint()
             } else {
                 text::VIEW_HINT.get(self.language)
@@ -240,7 +244,12 @@ impl App {
         frame.render_widget(Paragraph::new(lines), footer);
 
         if let Some(menu) = &self.menu {
-            self.render_menu(frame, list, menu);
+            let area = if matches!(self.view, View::Usage) {
+                body
+            } else {
+                list
+            };
+            self.render_menu(frame, area, menu);
         }
         if let Some(scroll) = self.help_scroll {
             self.page_height = usize::from(area.height.saturating_sub(2));
@@ -332,7 +341,7 @@ impl App {
                 "",
                 self.key_items(state),
             ),
-            View::Conversations | View::Schedules => return,
+            View::Conversations | View::Schedules | View::Usage => return,
         };
         state.select((!items.is_empty()).then_some(self.view_selected));
         self.render_list(frame, body, state, title, items, empty);
@@ -854,6 +863,10 @@ impl App {
                 text::RESET_KEYS_NOTE.get(self.language).into(),
                 vec![Line::from(text::RESET_KEYS_CONFIRM.get(self.language))],
             ),
+            Menu::ConfirmUsageReset(agent) => {
+                let (title, lines) = self.usage_reset_confirmation(*agent);
+                (title, String::new(), lines)
+            }
             Menu::Input(InputKind::AddFolder, input) => (
                 text::ADD_FOLDER.get(self.language),
                 input.display(width.saturating_sub(2)),
@@ -887,9 +900,12 @@ impl App {
         if !matches!(menu, Menu::Input(..)) {
             lines.push(Line::from(text::CANCEL_OPTION.get(self.language)));
         }
-        let height = lines.len();
-        let paragraph = Paragraph::new(lines);
-        let height = (height as u16 + 2).min(area.height);
+        let mut paragraph = Paragraph::new(lines);
+        if matches!(menu, Menu::ConfirmUsageReset(_)) {
+            paragraph = paragraph.wrap(Wrap { trim: true });
+        }
+        let height = (paragraph.line_count(width.saturating_sub(2)) + 2)
+            .min(usize::from(area.height)) as u16;
         let menu_area = Rect::new(
             area.x + (area.width - width) / 2,
             area.y + (area.height - height) / 2,
@@ -928,6 +944,14 @@ fn schedule_source(key: &ScheduleKey, language: crate::i18n::Language) -> &'stat
         Some(agent) => agent_name(agent, language),
         None => text::SYSTEM.get(language),
     }
+}
+
+pub(super) fn local_time(secs: i64) -> String {
+    chrono::DateTime::from_timestamp(secs, 0).map_or_else(String::new, |at| {
+        at.with_timezone(&local_offset(secs))
+            .format("%b %-d, %H:%M")
+            .to_string()
+    })
 }
 
 /// The local UTC offset at `secs`, from the C library's time zone rules.
