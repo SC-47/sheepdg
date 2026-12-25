@@ -88,7 +88,6 @@ shortcuts! {
     Schedules => [Sequence('g', 's')] text::KEY_SCHEDULES;
     Usage => [Sequence('g', 'u')] text::KEY_USAGE;
     Keys => [Sequence('g', ',')] text::KEY_KEYS;
-    DeleteSchedule => [Sequence('d', 'd')] text::KEY_DELETE_SCHEDULE;
     Manage => [Plain(Char('m'))] text::KEY_MANAGE;
     Number => [Number] text::KEY_NUMBER;
     Cancel => [Plain(Char('0'))] text::KEY_CANCEL;
@@ -349,13 +348,6 @@ impl Keymap {
 impl Shortcut {
     /// Shortcuts that open a page from the main list.
     pub(super) const PAGES: &'static [Self] = &[Self::Schedules, Self::Usage, Self::Keys];
-    /// Shortcuts whose sequences do nothing outside the list they belong to.
-    pub(super) const LIST_ONLY: &'static [Self] = &[
-        Self::Schedules,
-        Self::Usage,
-        Self::Keys,
-        Self::DeleteSchedule,
-    ];
 
     /// Every shortcut that can be changed, in the order of the help page.
     pub(super) fn editable() -> impl Iterator<Item = Self> {

@@ -51,8 +51,6 @@ sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code 和 Codex 對話�
 
 - 在對話清單按 `gs` 開啟排程，合併顯示 Claude 與 Codex 的規則、狀態、執行時間和工作資料夾。`gg` 跳到首列，其他按鍵會取消等待中的 `g` 並照常處理。
 - 在排程清單按 Enter 或空白鍵開啟所選排程的選單，按 `dd` 直接開啟刪除確認，按 `r` 更新，按 Esc 返回對話清單。
-- Claude 排程來自桌面版設定目錄的 `claude-code-sessions/*/*/scheduled-tasks.json` 和 `local-agent-mode-sessions/*/*/scheduled-tasks.json`。變更時重新讀取檔案，更新指定項目後以暫存檔原子替換，保留其他欄位。
-- Codex 排程來自 `$CODEX_HOME/sqlite/codex.db` 的 `automations` 表格。列表以唯讀方式開啟資料庫，暫停、啟用和刪除只修改指定排程。
 - 刪除前在終端機內確認，保留 Claude 提示詞檔案與 Codex 執行紀錄。變更可能需要重新啟動對應的應用程式。
 
 - systemd 使用者計時器也列入排程，只讀 `~/.config/systemd/user`，透過 `systemctl --user` 操作。改時間寫入 drop-in。`disable` 會移除連結型單元檔，所以暫停後要重新 `link`。結果取自 journal，因為 systemd 重開機後不保留。

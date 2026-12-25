@@ -166,9 +166,9 @@ impl App {
             return None;
         }
         self.pending_sequence = pending_sequence;
-        let sequence =
-            self.keys
-                .for_sequence(event, &mut self.pending_sequence, Shortcut::LIST_ONLY);
+        let sequence = self
+            .keys
+            .for_sequence(event, &mut self.pending_sequence, Shortcut::PAGES);
         if self.pending_sequence.is_some() {
             return None;
         }

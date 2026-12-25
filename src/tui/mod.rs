@@ -194,7 +194,6 @@ enum Menu {
     Manage,
     Trashed(SessionKey, String, bool),
     Schedule(ScheduleKey, String, Option<bool>),
-    ConfirmScheduleDelete(ScheduleKey, String),
     ConfirmDelete(SessionKey, String, bool, DeleteKind),
 }
 
@@ -758,9 +757,8 @@ impl App {
         }
         let sequence = if self.menu.is_none() {
             let disabled: &[Shortcut] = match (self.focus, &self.view) {
-                (Focus::List, View::Conversations) => &[Shortcut::DeleteSchedule],
-                (Focus::List, View::Schedules) => Shortcut::PAGES,
-                _ => Shortcut::LIST_ONLY,
+                (Focus::List, View::Conversations) => &[],
+                _ => Shortcut::PAGES,
             };
             self.pending_sequence = pending_sequence;
             self.keys
@@ -1248,27 +1246,19 @@ impl App {
                 self.menu = None;
                 return Some(action);
             }
-            (Menu::Schedule(key, ..), KeyCode::Char('2')) if key.agent().is_none() => {
+            (Menu::Schedule(key, ..), KeyCode::Char('2')) => {
                 let action = Action::ChangeSchedule(key.clone(), ScheduleChange::Run);
                 self.menu = None;
                 return Some(action);
             }
-            (Menu::Schedule(key, ..), KeyCode::Char('3')) if key.agent().is_none() => {
+            (Menu::Schedule(key, ..), KeyCode::Char('3')) => {
                 self.menu = Some(Menu::Input(
                     InputKind::ScheduleTime(key.clone()),
                     TextInput::new(self.schedule_rule(key)),
                 ));
             }
-            (Menu::Schedule(key, ..), KeyCode::Char('4')) if key.agent().is_none() => {
+            (Menu::Schedule(key, ..), KeyCode::Char('4')) => {
                 let action = Action::ScheduleLog(key.clone());
-                self.menu = None;
-                return Some(action);
-            }
-            (Menu::Schedule(key, name, _), KeyCode::Char('2')) => {
-                self.menu = Some(Menu::ConfirmScheduleDelete(key.clone(), name.clone()));
-            }
-            (Menu::ConfirmScheduleDelete(key, _), KeyCode::Char('1')) => {
-                let action = Action::ChangeSchedule(key.clone(), ScheduleChange::Delete);
                 self.menu = None;
                 return Some(action);
             }
@@ -1428,17 +1418,6 @@ impl App {
             }
             Shortcut::Enter | Shortcut::Menu if matches!(self.view, View::Keys) => {
                 self.open_key_menu();
-            }
-            Shortcut::DeleteSchedule if matches!(self.view, View::Schedules) => {
-                let row = self.schedules.get(self.view_selected)?;
-                if row.key.agent().is_none() {
-                    self.status(text::SYSTEM_SCHEDULE_DELETE.get(self.language).into());
-                    return None;
-                }
-                self.menu = Some(Menu::ConfirmScheduleDelete(
-                    row.key.clone(),
-                    row.name.clone(),
-                ));
             }
             Shortcut::Enter => match self.view {
                 View::HiddenFolders => {

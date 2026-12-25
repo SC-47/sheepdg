@@ -162,11 +162,9 @@ Press `g,` from the main list, or choose **Keyboard shortcuts** in Manage, to ch
 
 **Close idle conversations** in Manage ends every sheepdg terminal whose agent has finished its turn, except the one shown on the right. This frees their memory and stops their background commands. A conversation whose agent waits for a helper it started with `hc run` stays open. The conversations stay in the list and can be resumed. Incognito conversations are left open.
 
-Schedules also lists your own systemd timers from `~/.config/systemd/user`, with their last result. Their menu can pause or enable the timer, run it now, change its time, or show its latest log. A new time is stored in a drop-in (`<name>.timer.d/zz-sheepdg.conf`), so your unit files stay as they are. A timer with `Persistent=true` runs at once if enabling it or changing its time shows that a run was missed.
+Schedules lists your own systemd timers from `~/.config/systemd/user`, with their last result. Their menu can pause or enable the timer, run it now, change its time, or show its latest log. A new time is stored in a drop-in (`<name>.timer.d/zz-sheepdg.conf`), so your unit files stay as they are. A timer with `Persistent=true` runs at once if enabling it or changing its time shows that a run was missed.
 
-Press `gs` from the main list to see Claude and Codex schedules. The view shows each task's rule, status, last run, next run when available, and working folders. Select a row and press Enter or Space to open its menu. Press `1` in the menu to pause or enable the schedule, or `2` to open the deletion prompt. Press `dd` on a row to open the same prompt directly, then press `1` to confirm. Press `r` to refresh or Esc to go back.
-
-Claude schedules come from the `claude-code-sessions` and `local-agent-mode-sessions` directories under the Claude desktop config (`~/.config/Claude` on Linux or `~/Library/Application Support/Claude` on macOS). Codex automations come from `sqlite/codex.db` under `CODEX_HOME` (default `~/.codex`). Deleting a schedule keeps the Claude prompt files or Codex run history. Changes may require restarting the corresponding app.
+Press `gs` from the main list to see them with their rule, status, last and next run, and working folder. Press Enter or Space on a row to open its menu, `r` to refresh, or Esc to go back.
 
 ## Config and data
 

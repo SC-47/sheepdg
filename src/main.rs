@@ -375,7 +375,6 @@ fn perform(
             app.status(
                 match change {
                     ScheduleChange::Toggle => text::SCHEDULE_UPDATED.get(language),
-                    ScheduleChange::Delete => text::SCHEDULE_DELETED.get(language),
                     ScheduleChange::Run => text::SCHEDULE_STARTED.get(language),
                 }
                 .into(),
@@ -412,10 +411,9 @@ fn perform(
 }
 
 fn refresh_schedules(app: &mut App, paths: &Paths) {
-    let (rows, errors) = schedules::list(paths);
-    app.update_schedules(rows);
-    if let Some(error) = errors.into_iter().next() {
-        app.status(app.language().error(error.as_ref()));
+    match schedules::list(paths) {
+        Ok(rows) => app.update_schedules(rows),
+        Err(error) => app.status(app.language().error(error.as_ref())),
     }
 }
 

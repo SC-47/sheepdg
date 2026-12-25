@@ -1295,97 +1295,6 @@ fn regex_toggle_matches_text_and_reports_invalid_patterns() {
     assert!(screen(&mut app, 100, 16).contains("The draft is ready."));
 }
 
-#[test]
-fn schedules_view_localizes_details_and_requires_delete_confirmation() {
-    use sheepdg::schedules::{self, ScheduleChange};
-
-    let dir = tempfile::tempdir_in(".").unwrap();
-    let home = fs::canonicalize(dir.path()).unwrap();
-    let paths = Paths::new(home.clone(), &home, &home);
-    let database = paths.codex_home.join("sqlite/codex.db");
-    fs::create_dir_all(database.parent().unwrap()).unwrap();
-    let db = rusqlite::Connection::open(database).unwrap();
-    db.execute_batch(
-        "CREATE TABLE automations (id TEXT PRIMARY KEY, name TEXT, status TEXT,
-            next_run_at INTEGER, last_run_at INTEGER, cwds TEXT, rrule TEXT,
-            created_at INTEGER, updated_at INTEGER);
-        INSERT INTO automations VALUES ('fixture', 'My schedule', 'PAUSED', 1799000000000,
-            NULL, '[\"/work\"]', 'FREQ=DAILY', NULL, NULL);",
-    )
-    .unwrap();
-
-    for (language, labels) in [
-        (
-            Language::English,
-            [
-                "Schedules",
-                "Paused",
-                "Last run",
-                "Next run",
-                "restart",
-                "Confirm schedule deletion",
-            ],
-        ),
-        (
-            Language::TraditionalChinese,
-            [
-                "排程",
-                "已暫停",
-                "上次執行",
-                "下次執行",
-                "重新啟動",
-                "確認刪除排程",
-            ],
-        ),
-    ] {
-        let mut app = app_with_state(1, false, false, State::default(), language);
-        for width in [45, 100] {
-            assert!(screen(&mut app, width, 22).contains(&format!("gs {}", labels[0])));
-        }
-        assert_eq!(app.key(KeyCode::Char('g')), None);
-        assert_eq!(app.key(KeyCode::Char('s')), Some(Action::RefreshSchedules));
-        let (rows, warnings) = schedules::list(&paths);
-        assert!(warnings.is_empty());
-        let key = rows[0].key.clone();
-        app.update_schedules(rows);
-        let shown = screen(&mut app, 100, 22);
-        assert!(shown.contains("dd "));
-        for text in
-            labels[..5]
-                .iter()
-                .copied()
-                .chain(["Codex", "My schedule", "/work", "FREQ=DAILY"])
-        {
-            assert!(shown.contains(text), "missing {text}: {shown}");
-        }
-
-        press(&mut app, [KeyCode::Enter, KeyCode::Char('2')]);
-        assert!(screen(&mut app, 100, 22).contains(labels[5]));
-        press(&mut app, [KeyCode::Esc, KeyCode::Char('1')]);
-        assert_eq!(app.key(KeyCode::Char('r')), Some(Action::RefreshSchedules));
-        press(&mut app, [KeyCode::Char(' ')]);
-        assert_eq!(
-            app.key(KeyCode::Char('1')),
-            Some(Action::ChangeSchedule(key.clone(), ScheduleChange::Toggle))
-        );
-        press(&mut app, [KeyCode::Char('d')]);
-        assert!(!screen(&mut app, 100, 22).contains(labels[5]));
-        assert_eq!(app.key(KeyCode::Char('r')), Some(Action::RefreshSchedules));
-        press(&mut app, [KeyCode::Char('d')]);
-        assert!(!screen(&mut app, 100, 22).contains(labels[5]));
-        press(&mut app, [KeyCode::Char('d')]);
-        assert!(screen(&mut app, 100, 22).contains(labels[5]));
-        assert_eq!(
-            app.key(KeyCode::Char('1')),
-            Some(Action::ChangeSchedule(key, ScheduleChange::Delete))
-        );
-        press(&mut app, [KeyCode::Esc]);
-        assert_eq!(app.key(KeyCode::Char('r')), Some(Action::Refresh));
-    }
-}
-
-/// main (1) has a fork (2) in another folder and a subagent (3); the
-/// fork has a fork of its own (4). 5 is unrelated and newer than main.
 fn family(state: State, change: impl FnOnce(&mut Vec<Conversation>)) -> App {
     let home = PathBuf::from("/fixture");
     let paths = Paths::new(home.clone(), &home, &home);
@@ -1767,7 +1676,7 @@ fn a_conflicting_shortcut_is_refused_until_the_user_decides() {
     let conflict = screen(&mut app, 100, 40);
     for lost in [
         "│Jump to the first row",
-        "│Open Claude and Codex schedules",
+        "│Open the schedules",
         "│Open the subscription limits",
         "│Open the shortcut settings",
     ] {

@@ -14,10 +14,7 @@ use super::{
     keys::{Keymap, Shortcut},
 };
 use crate::i18n::text;
-use crate::{
-    schedules::{Schedule, ScheduleKey},
-    Role,
-};
+use crate::{schedules::Schedule, Role};
 
 /// Colors the key of each `key label` hint so a key such as `/` cannot be
 /// read as a separator between labels.
@@ -359,19 +356,15 @@ impl App {
         let (list, details) = self.schedule_panes(body);
         self.page_height = usize::from(list.height.saturating_sub(2));
         let language = self.language;
-        frame.render_widget(
-            Paragraph::new(text::SCHEDULE_RESTART.get(language)).wrap(Wrap { trim: true }),
-            header,
-        );
+        frame.render_widget(Line::from("sheepdg").bold(), header);
 
         let items = self
             .schedules
             .iter()
             .map(|row| {
-                let (rule, last, next, cwds) = Self::schedule_values(row);
+                let (rule, last, next, folder) = Self::schedule_values(row);
                 ListItem::new(format!(
-                    "[{}] {} · {} · {rule} · {last} / {next} · {cwds}",
-                    schedule_source(&row.key, language),
+                    "{} · {} · {rule} · {last} / {next} · {folder}",
                     row.name.lines().next().unwrap_or_default(),
                     self.schedule_status(row),
                 ))
@@ -405,19 +398,13 @@ impl App {
                 .saturating_sub(usize::from(details.height));
             frame.render_widget(paragraph.scroll((bottom as u16, 0)), details);
         } else if let Some(row) = selected {
-            let (rule, last, next, cwds) = Self::schedule_values(row);
+            let (rule, last, next, folder) = Self::schedule_values(row);
             let lines = [
-                Line::from(format!(
-                    "[{}] {} · {}",
-                    schedule_source(&row.key, language),
-                    row.name,
-                    self.schedule_status(row)
-                ))
-                .bold(),
+                Line::from(format!("{} · {}", row.name, self.schedule_status(row))).bold(),
                 Line::from(format!("{}  {rule}", text::SCHEDULE_RULE.get(language))),
                 Line::from(format!("{}  {last}", text::SCHEDULE_LAST_RUN.get(language))),
                 Line::from(format!("{}  {next}", text::SCHEDULE_NEXT_RUN.get(language))),
-                Line::from(format!("{}  {cwds}", text::SCHEDULE_CWD.get(language))),
+                Line::from(format!("{}  {folder}", text::SCHEDULE_FOLDER.get(language))),
             ];
             frame.render_widget(
                 Paragraph::new(lines.to_vec())
@@ -488,11 +475,7 @@ impl App {
             ),
             date(row.last_run_ms),
             date(row.next_run_ms),
-            if row.cwds.is_empty() {
-                "—".into()
-            } else {
-                row.cwds.join(", ")
-            },
+            row.folder.clone().unwrap_or_else(|| "—".into()),
         )
     }
 
@@ -734,7 +717,7 @@ impl App {
                     Line::from(text::FOLDER_MANAGE_OPTION.get(self.language)),
                 ],
             ),
-            Menu::Schedule(key, name, enabled) => {
+            Menu::Schedule(_, name, enabled) => {
                 let toggle = enabled.map(|enabled| {
                     Line::from(
                         if enabled {
@@ -747,35 +730,18 @@ impl App {
                 });
                 (
                     text::SCHEDULE_ACTIONS.get(self.language),
-                    format!(
-                        "[{}] {}",
-                        schedule_source(key, self.language),
-                        name.lines().next().unwrap_or_default()
-                    ),
+                    name.lines().next().unwrap_or_default().to_owned(),
                     toggle
                         .into_iter()
                         .chain(
-                            if key.agent().is_none() {
-                                text::SYSTEM_SCHEDULE_OPTIONS
-                            } else {
-                                text::SCHEDULE_DELETE_OPTION
-                            }
-                            .get(self.language)
-                            .lines()
-                            .map(Line::from),
+                            text::SCHEDULE_OPTIONS
+                                .get(self.language)
+                                .lines()
+                                .map(Line::from),
                         )
                         .collect(),
                 )
             }
-            Menu::ConfirmScheduleDelete(key, name) => (
-                text::CONFIRM_SCHEDULE_DELETE.get(self.language),
-                format!(
-                    "[{}] {}",
-                    schedule_source(key, self.language),
-                    name.lines().next().unwrap_or_default()
-                ),
-                vec![Line::from(text::CONFIRM_OPTION.get(self.language))],
-            ),
             Menu::Trashed(_, title, _) => (
                 text::TRASH_MENU.get(self.language),
                 title.lines().next().unwrap_or_default().to_owned(),
@@ -930,13 +896,6 @@ impl super::TextInput {
             start = at;
         }
         format!("{}▏{}", &before[start..], &self.value[self.cursor..])
-    }
-}
-
-fn schedule_source(key: &ScheduleKey, language: crate::i18n::Language) -> &'static str {
-    match key.agent() {
-        Some(agent) => agent_name(agent, language),
-        None => text::SYSTEM.get(language),
     }
 }
 
