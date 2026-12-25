@@ -35,7 +35,6 @@ impl Grid {
 
 pub enum Update {
     Paint(Vec<u8>),
-    Resize(Grid),
     End(String),
 }
 
@@ -46,19 +45,18 @@ pub trait TerminalStream {
 }
 
 pub trait StreamSource {
-    fn connect(&self, address: &str, observe: bool, size: Grid) -> Result<Box<dyn TerminalStream>>;
+    fn connect(&self, address: &str, size: Grid) -> Result<Box<dyn TerminalStream>>;
 }
 
 struct Connection {
     // Own the child as soon as the worker starts it, even before the first poll.
     _child_guard: Receiver<ConnectChild>,
-    observe: bool,
     commands: Sender<(u8, Vec<u8>)>,
     events: Receiver<Result<Update>>,
 }
 
 impl StreamSource for HcClient {
-    fn connect(&self, address: &str, observe: bool, size: Grid) -> Result<Box<dyn TerminalStream>> {
+    fn connect(&self, address: &str, size: Grid) -> Result<Box<dyn TerminalStream>> {
         let mut command = Command::new(&self.executable);
         command
             .arg("connect")
@@ -68,8 +66,7 @@ impl StreamSource for HcClient {
         let (own_child, child) = mpsc::channel();
         let (send, events) = mpsc::sync_channel(16);
         let (commands, pending) = mpsc::channel();
-        let attach = json!({"terminal":address, "cols":size.cols, "rows":size.rows,
-            "observe":observe, "resize_notifications":observe});
+        let attach = json!({"terminal":address, "cols":size.cols, "rows":size.rows});
         let credits = commands.clone();
         std::thread::Builder::new()
             .stack_size(512 * 1024)
@@ -100,7 +97,6 @@ impl StreamSource for HcClient {
             .localized_context(|| text::RUN_CONNECT)?;
         Ok(Box::new(Connection {
             _child_guard: child,
-            observe,
             commands,
             events,
         }))
@@ -109,16 +105,12 @@ impl StreamSource for HcClient {
 
 impl TerminalStream for Connection {
     fn input(&self, bytes: Vec<u8>) {
-        if !self.observe && !bytes.is_empty() {
-            let _ = self.commands.send((DATA, bytes));
-        }
+        let _ = self.commands.send((DATA, bytes));
     }
 
     fn resize(&self, size: Grid) {
-        if !self.observe {
-            let bytes = [size.cols.to_le_bytes(), size.rows.to_le_bytes()].concat();
-            let _ = self.commands.send((RESIZE, bytes));
-        }
+        let bytes = [size.cols.to_le_bytes(), size.rows.to_le_bytes()].concat();
+        let _ = self.commands.send((RESIZE, bytes));
     }
 
     fn poll(&self) -> Result<Option<Update>> {
@@ -200,7 +192,6 @@ fn pump(
         .take(MAX_FRAME as u64)
         .read_until(b'\n', &mut hello)?;
     result(&hello, 1)?;
-    let observe = attach["observe"] == true;
     write_frame(
         &mut out,
         0,
@@ -219,12 +210,6 @@ fn pump(
             .localized_context(|| text::MISSING_STREAM_ID)?,
     )?;
     ensure!(stream != 0, text::INVALID_STREAM_ID.diagnostic());
-    if observe {
-        ensure!(
-            reply["resize_notifications"] == true,
-            text::UNSUPPORTED_RESIZE.diagnostic()
-        );
-    }
     let failures = events.clone();
     crate::worker::spawn(128 * 1024, move || {
         for (kind, bytes) in commands {
@@ -244,13 +229,6 @@ fn pump(
         let length = bytes.len() as u32;
         let update = match kind {
             DATA => Update::Paint(bytes),
-            RESIZE => {
-                ensure!(bytes.len() == 4, text::INVALID_GRID.diagnostic());
-                Update::Resize(Grid::new(
-                    u16::from_le_bytes(bytes[..2].try_into()?),
-                    u16::from_le_bytes(bytes[2..].try_into()?),
-                ))
-            }
             CLOSE => {
                 let reason = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
                 Update::End(reason["reason"].as_str().unwrap_or("closed").into())

@@ -356,9 +356,8 @@ pub mod text {
         INCOGNITO_CLAUDE => "Incognito Claude", "無痕 Claude";
         INCOGNITO_CODEX => "Incognito Codex", "無痕 Codex";
         UNTITLED => "Untitled conversation", "未命名對話";
-        GRID_TOO_LARGE => "Terminal grid is too large", "終端機畫面過大";
         REMOTE_FILE_LINK => "Cannot open a file link to a remote host", "無法開啟指向遠端主機的檔案連結";
-        OBSERVE => "Watching", "監看";
+        WATCH => "Watching", "監看";
         INPUT => "Input", "輸入";
         CLOSED => "closed", "連線已關閉";
         USAGE => "Usage: sheepdg [--version | cleanup [--dry-run]]", "用法：sheepdg [--version | cleanup [--dry-run]]";
@@ -391,9 +390,7 @@ pub mod text {
         MISSING_ATTACH_REPLY => "Missing Herdr attach reply", "缺少 Herdr 連接回應";
         MISSING_STREAM_ID => "Missing stream ID", "缺少串流編號";
         INVALID_STREAM_ID => "Invalid stream ID", "無效的串流編號";
-        UNSUPPORTED_RESIZE => "This version of Herdr does not support observer resize notifications", "此版本的 Herdr 不支援監看尺寸通知";
         WRITE_STREAM => "Could not write to the Herdr stream", "無法寫入 Herdr 串流";
-        INVALID_GRID => "Invalid terminal size", "無效的終端機尺寸";
         INVALID_TERMINAL_LIST => "Could not parse the Herdr terminal list", "無法解析 Herdr 終端機清單";
         CANNOT_LABEL => "Herdr cannot set a session label", "Herdr 無法設定對話標籤";
         CANNOT_KILL => "Herdr cannot close terminals", "Herdr 無法關閉終端機";

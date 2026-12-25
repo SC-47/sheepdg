@@ -162,7 +162,13 @@ impl App {
                 },
             );
             if let Some(live) = &self.live {
-                live.render(frame, preview, self.pane_block("", true), self.language);
+                live.render(
+                    frame,
+                    preview,
+                    self.pane_block("", true),
+                    self.language,
+                    self.focus == Focus::Terminal,
+                );
             } else if !preview.is_empty() {
                 self.preview_back = self.render_preview(frame, preview, rows.get(self.selected));
             }

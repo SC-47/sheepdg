@@ -40,17 +40,6 @@ impl Cell {
             && self.contents[..self.len()] == other.contents[..other.len()]
     }
 
-    pub(crate) fn restore_hyperlink(&mut self, previous: &Self) -> bool {
-        if self.hyperlink.is_none()
-            && previous.hyperlink.is_some()
-            && self.same_contents(previous)
-        {
-            self.hyperlink.clone_from(&previous.hyperlink);
-            return true;
-        }
-        false
-    }
-
     fn len(&self) -> usize {
         usize::from(self.len & LEN_BITS)
     }

@@ -65,11 +65,6 @@ impl<CB: crate::Callbacks> Parser<CB> {
         self.parser.advance(&mut self.screen, bytes);
     }
 
-    /// Restores missing hyperlinks on matching cells in the active grid.
-    pub fn restore_hyperlinks(&mut self, previous: &Self) {
-        self.screen.screen.restore_hyperlinks(previous.screen());
-    }
-
     /// Resizes the terminal.
     ///
     /// When the screen height is decreased, this function does the following:

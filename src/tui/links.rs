@@ -433,29 +433,6 @@ mod tests {
     }
 
     #[test]
-    fn restores_missing_links_only_on_matching_cells() {
-        let mut previous = parser(1, 12);
-        previous.process("\x1b]8;;old\x07界語ab".as_bytes());
-        let mut repaint = parser(1, 12);
-        repaint.process("界海\x1b[1ma\x1b[0m\x1b]8;;new\x07b\x1b]8;;\x07".as_bytes());
-
-        repaint.restore_hyperlinks(&previous);
-
-        let screen = repaint.screen();
-        let link = |col| screen.cell(0, col).unwrap().hyperlink();
-        assert_eq!(link(0), Some("old"));
-        assert_eq!(link(1), Some("old"));
-        assert_eq!(link(2), None);
-        assert_eq!(link(3), None);
-        assert_eq!(link(4), None);
-        assert_eq!(link(5), Some("new"));
-
-        repaint.process("\x1b[?1049h界語ab".as_bytes());
-        repaint.restore_hyperlinks(&previous);
-        assert_eq!(repaint.screen().cell(0, 0).unwrap().hyperlink(), None);
-    }
-
-    #[test]
     fn osc8_discards_an_overlong_target_instead_of_opening_a_truncated_uri() {
         let mut terminal = parser(1, 8);
         terminal.process(b"\x1b]8;;valid\x07a\x1b]8;;");

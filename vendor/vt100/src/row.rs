@@ -35,20 +35,6 @@ impl Row {
         self.wrapped = false;
     }
 
-    pub fn restore_hyperlinks(&mut self, previous: &Self) {
-        let mut lead_restored = false;
-        for (cell, previous) in self.cells.iter_mut().zip(&previous.cells) {
-            if cell.is_wide_continuation() {
-                if lead_restored {
-                    cell.restore_hyperlink(previous);
-                }
-            } else {
-                lead_restored =
-                    cell.restore_hyperlink(previous) && cell.is_wide();
-            }
-        }
-    }
-
     fn cells(&self) -> impl Iterator<Item = &crate::Cell> {
         self.cells.iter()
     }

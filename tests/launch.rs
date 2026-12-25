@@ -494,7 +494,8 @@ fn desktop_open_resume_and_new() {
         } else {
             "t1"
         };
-        tui.expect_screen(&format!("EDIT {address}"));
+        tui.expect_screen(&format!("LIVE {address}"));
+        tui.expect_screen("Input ·");
         assert!(tui
             .parser
             .screen()
@@ -505,9 +506,9 @@ fn desktop_open_resume_and_new() {
             // The launch refresh lands asynchronously; move only once the row exists.
             tui.expect_screen("[Shell] bash-2 · t99");
             tui.send("j");
-            tui.expect_screen("VIEW t1");
+            tui.expect_screen("LIVE t1");
             tui.send("k");
-            tui.expect_screen("VIEW t99");
+            tui.expect_screen("LIVE t99");
         }
     }
     tui.quit();
@@ -627,7 +628,7 @@ fn usage_opens_claude_reset_in_the_selected_folder() {
     tui.expect_screen("/limit-reset");
     assert!(!fixture.calls().iter().any(|call| call[0] == "run"));
     tui.send("1");
-    tui.expect_screen("EDIT t99");
+    tui.expect_screen("LIVE t99");
     assert!(tui
         .parser
         .screen()
@@ -674,7 +675,7 @@ fn catalog_follows_session_files_and_panes_without_input() {
     write_claude("New conversation");
     tui.expect_screen_within("New conversation", timeout);
     tui.send("/with spaces\rj\r");
-    tui.expect_screen("EDIT t1");
+    tui.expect_screen("LIVE t1");
     write_claude("Renamed conversation");
     tui.expect_screen_within("Renamed conversation", timeout);
 
@@ -717,7 +718,7 @@ fn catalog_follows_session_files_and_panes_without_input() {
     }
 
     let screen = tui.parser.screen().contents();
-    assert!(screen.contains("EDIT t1"));
+    assert!(screen.contains("LIVE t1"));
     assert!(screen.contains("›   ● [Claude] Live Chat"));
     assert!(screen.lines().nth(1).unwrap().contains("with spaces"));
     tui.back_to_list();
@@ -767,7 +768,7 @@ fn refresh_links_newest_unclaimed_codex_thread_in_the_launch_folder() {
     let fixture = Fixture::new();
     let mut tui = fixture.start();
     tui.send("\r12");
-    tui.expect_screen("EDIT t99");
+    tui.expect_screen("LIVE t99");
     tui.back_to_list();
     let calls = fixture.calls();
     let start = calls.iter().find(|call| call[0] == "run").unwrap();
@@ -798,7 +799,7 @@ fn refresh_links_newest_unclaimed_codex_thread_in_the_launch_folder() {
     tui.send("r");
     tui.expect_screen("● [Codex] newest");
     tui.send("j\r");
-    tui.expect_screen("EDIT t99");
+    tui.expect_screen("LIVE t99");
     tui.back_to_list();
     tui.quit();
     let calls = fixture.calls();
@@ -936,15 +937,15 @@ fn trash_permanent_codex_delete_invokes_the_fake_cli() {
 }
 
 #[test]
-fn observe_focus_input_resize_and_switch_in_place() {
+fn watch_focus_input_resize_and_switch_in_place() {
     let fixture = Fixture::new();
     let mut tui = fixture.start();
     tui.send("j");
-    tui.expect_screen("VIEW t1 56x18");
+    tui.expect_screen("LIVE t1 56x18");
     tui.send(">");
-    tui.expect_screen("VIEW t1 56x18"); // the observer keeps its remote grid
-    tui.send("\x1b[<0;55;6M"); // click the observed terminal
-    tui.expect_screen("EDIT t1 51x18");
+    tui.expect_screen("SIZE 51x18"); // it fits the pane before it has the keyboard
+    tui.send("\x1b[<0;55;6M"); // click the terminal
+    tui.expect_screen("Input ·");
     for (input, bytes) in [
         ("q", "71"),
         ("\r", "0d"),
@@ -965,10 +966,10 @@ fn observe_focus_input_resize_and_switch_in_place() {
     tui.send("\x1b[<0;48;7M\x1b[<32;61;7M\x1b[<0;61;7m");
     tui.expect_screen("SIZE 38x18");
     tui.back_to_list();
-    tui.expect_screen("VIEW t1 38x18");
+    tui.expect_screen("Watching ·");
     tui.send("j");
     tui.expect_screen("recent turn");
-    assert!(!tui.parser.screen().contents().contains("VIEW t1"));
+    assert!(!tui.parser.screen().contents().contains("LIVE t1"));
     tui.quit();
 
     let state: serde_json::Value =
@@ -977,13 +978,13 @@ fn observe_focus_input_resize_and_switch_in_place() {
     assert_eq!(state["list_width_percent"], 60);
     let mut tui = fixture.start();
     tui.send("j");
-    tui.expect_screen("VIEW t1 38x18");
+    tui.expect_screen("LIVE t1 38x18");
     tui.quit();
 }
 
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn link_opens_in_the_current_directory_after_an_attach_repaint() {
+fn link_opens_in_the_current_directory() {
     let fixture = Fixture::new();
     let terminal = fixture.home.join("link-terminal.json");
     let mut details = json!({
@@ -1004,7 +1005,7 @@ fn link_opens_in_the_current_directory_after_an_attach_repaint() {
     tui.send("j");
     tui.expect_screen("OPEN LINK");
     tui.send("\x1b[<0;55;6M\x1b[<0;55;6m");
-    tui.expect_screen("LINK READY");
+    tui.expect_screen("Input ·");
     let cwd = fixture.work.join("current folder");
     details["foreground"] = json!({"cwd": cwd});
     fs::write(&terminal, details.to_string()).unwrap();
@@ -1051,18 +1052,14 @@ fn shell_focus_and_close_use_the_live_terminal() {
     tui.send("r");
     tui.expect_screen("Scratch · t26");
     tui.send("j");
-    tui.expect_screen("VIEW t26");
-    tui.send("cpo");
-    tui.expect_screen("EDIT t26");
-    tui.back_to_list();
-    tui.expect_screen("VIEW t26");
-    tui.send("\r1");
-    tui.expect_screen("EDIT t26");
-    tui.back_to_list();
-    tui.expect_screen("VIEW t26");
-    tui.send("\x1b[<0;55;6M");
-    tui.expect_screen("EDIT t26");
-    tui.back_to_list();
+    tui.expect_screen("LIVE t26");
+    for focus in ["cpo", "\r1", "\x1b[<0;55;6M"] {
+        tui.expect_screen("Watching ·");
+        tui.send(focus);
+        tui.expect_screen("Input ·");
+        tui.back_to_list();
+    }
+    tui.expect_screen("Watching ·");
     tui.send("\r2");
     tui.expect_screen("Confirm close terminal");
     assert!(shell.exists());

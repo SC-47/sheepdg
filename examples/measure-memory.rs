@@ -503,7 +503,7 @@ esac
     };
     header();
     sample(pid, "startup")?;
-    // Visit help, scroll, reload, then observe
+    // Visit help, scroll, reload, then watch
     // the fake shell. Each marker comes from a completed draw.
     for cycle in 1..=options.cycles {
         write_all(master, b"?")?;
@@ -512,7 +512,7 @@ esac
         write_all(master, b"j?Grgg")?;
         expect(master, b"MMMMM")?;
         write_all(master, b"j")?;
-        expect(master, b"VIEW")?;
+        expect(master, b"LIVE")?;
         // The next automatic poll sees a changed transcript. Its new catalog
         // displays the updated shell name only after handoff.
         let name = if cycle % 2 == 1 { "AAAAA" } else { "BBBBB" };

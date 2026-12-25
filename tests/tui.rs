@@ -1,4 +1,9 @@
-use std::{cell::RefCell, collections::VecDeque, fs, path::PathBuf, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    fs,
+    path::PathBuf,
+    rc::Rc,
+};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{backend::TestBackend, layout::Rect, widgets::Block, Terminal};
@@ -611,66 +616,53 @@ fn running_conversation() {
 }
 
 #[test]
-fn clicking_a_running_conversation_shows_the_observed_screen_until_edit_paints() {
+fn selecting_a_running_conversation_attaches_at_the_pane_size_without_the_keyboard() {
     let mut app = app(2, true, false);
     let area = Rect::new(0, 0, 80, 16);
     let source = PaintFixture {
         address: "t1",
-        paint: "Observed conversation",
-        edit_paint: &[
-            Some("\x18\x1b[!p\x1b[H\x1b[2J"),
-            None,
-            Some("Editing conversation\x1b[?9001l"),
-        ],
+        paint: "Running tests",
         ..Default::default()
     };
     press(&mut app, [KeyCode::Down]);
     app.sync_stream(&source, area);
     assert!(app.poll_stream().0);
-    assert!(screen(&mut app, 80, 16).contains("Observed conversation"));
+    let inner = Block::bordered().inner(app.panes(area).1);
+    assert_eq!(
+        *source.sizes.borrow(),
+        [Grid::new(inner.width, inner.height)]
+    );
+    let watching = screen(&mut app, 80, 16);
+    assert!(watching.contains("Watching ·") && watching.contains("Running tests"));
+    app.paste("not for the program");
+    assert!(source.inputs.borrow().is_empty());
 
     click_terminal(&mut app, area, 0);
     app.sync_stream(&source, area);
-    let focused = screen(&mut app, 80, 16);
-    assert!(focused.contains("Input ·"), "{focused}");
-    assert!(focused.contains("Observed conversation"), "{focused}");
-
-    assert!(!app.poll_stream().0);
-    assert!(screen(&mut app, 80, 16).contains("Observed conversation"));
-    assert!(app.poll_stream().0);
-    assert!(screen(&mut app, 80, 16).contains("Editing conversation"));
+    let typing = screen(&mut app, 80, 16);
+    assert!(typing.contains("Input ·") && typing.contains("Running tests"));
+    press(&mut app, [KeyCode::Char('z')]);
+    assert_eq!(*source.inputs.borrow(), [b"z".to_vec()]);
+    assert_eq!(source.sizes.borrow().len(), 1);
 }
 
 #[test]
-fn keys_and_paste_during_focus_are_sent_in_order_using_the_edit_modes() {
+fn input_before_the_first_paint_is_sent_in_order_using_its_modes() {
     let mut app = app(2, true, false);
     let area = Rect::new(0, 0, 80, 16);
     let source = PaintFixture {
         address: "t1",
-        paint: "Observed conversation",
-        edit_paint: &[
-            Some("\x18\x1b[!p\x1b[H\x1b[2JEditing conversation"),
-            None,
-            Some("\x1b[?1h\x1b[?2004h\x1b[?9001l"),
-        ],
+        paint: "Running tests\x1b[?1h\x1b[?2004h",
         ..Default::default()
     };
     press(&mut app, [KeyCode::Down]);
     app.sync_stream(&source, area);
-    app.poll_stream();
-    let Some(Action::Launch(LaunchTarget::Open(key))) = app.key(KeyCode::Enter) else {
-        panic!("expected to open the selected conversation");
-    };
-    let opened = app.observed_conversation(&key).unwrap();
-    app.open_terminal(opened, false);
-    app.sync_stream(&source, area);
+    assert_eq!(app.key(KeyCode::Enter), None);
 
     press(&mut app, [KeyCode::Up]);
-    assert!(!app.poll_stream().0);
     app.paste("text");
     press(&mut app, [KeyCode::Char('z')]);
     assert!(source.inputs.borrow().is_empty());
-
     assert!(app.poll_stream().0);
     press(&mut app, [KeyCode::Enter]);
     assert_eq!(
@@ -682,36 +674,6 @@ fn keys_and_paste_during_focus_are_sent_in_order_using_the_edit_modes() {
             b"\r".to_vec(),
         ]
     );
-}
-
-#[test]
-fn osc8_links_survive_a_split_edit_repaint_until_their_cells_change() {
-    let mut app = app(2, true, false);
-    let area = Rect::new(0, 0, 80, 16);
-    let source = PaintFixture {
-        address: "t1",
-        paint: "\x1b]8;;relative\x07go\x1b]8;;\x07 \x1b]8;;old\x07old\x1b]8;;\x07 \x1b]8;;gone\x07gone\x1b]8;;\x07",
-        edit_paint: &[
-            Some("\x18\x1b[!"),
-            Some("p\x1b[H\x1b[2Jgo new gone\x1b[?90"),
-            None,
-            Some("01l\x1b[1;8Hgone"),
-        ],
-        ..Default::default()
-    };
-    press(&mut app, [KeyCode::Down]);
-    app.sync_stream(&source, area);
-    app.poll_stream();
-    click_terminal(&mut app, area, 2);
-    app.sync_stream(&source, area);
-
-    let link = Some(Action::OpenLink("relative".into()));
-    assert!(!app.poll_stream().0);
-    assert_eq!(click_terminal(&mut app, area, 0), link);
-    assert!(app.poll_stream().0);
-    assert_eq!(click_terminal(&mut app, area, 0), link);
-    assert_eq!(click_terminal(&mut app, area, 3), None);
-    assert_eq!(click_terminal(&mut app, area, 7), None);
 }
 
 fn click_terminal(app: &mut App, area: Rect, x: u16) -> Option<Action> {
@@ -906,7 +868,6 @@ fn live_incognito_terminals_are_focusable_without_listing_their_conversations() 
         app.sync_stream(
             &PaintFixture {
                 address,
-                edit_paint: &[Some("\x18\x1b[!p\x1b[?9001l")],
                 ..Default::default()
             },
             Rect::new(0, 0, 100, 14),
@@ -940,12 +901,7 @@ fn language_shortcut_retranslates_an_existing_connection_error() {
 
     struct FailedConnection;
     impl StreamSource for FailedConnection {
-        fn connect(
-            &self,
-            _: &str,
-            _: bool,
-            _: Grid,
-        ) -> sheepdg::error::Result<Box<dyn TerminalStream>> {
+        fn connect(&self, _: &str, _: Grid) -> sheepdg::error::Result<Box<dyn TerminalStream>> {
             sheepdg::bail!("fixture")
         }
     }
@@ -961,6 +917,32 @@ fn language_shortcut_retranslates_an_existing_connection_error() {
         Some(Action::SaveLanguage(Language::TraditionalChinese))
     );
     assert!(screen(&mut app, 80, 16).contains("無法連接：fixture"));
+}
+
+#[test]
+fn opening_a_conversation_retries_a_failed_connection() {
+    struct FailedConnection;
+    impl StreamSource for FailedConnection {
+        fn connect(&self, _: &str, _: Grid) -> sheepdg::error::Result<Box<dyn TerminalStream>> {
+            sheepdg::bail!("fixture")
+        }
+    }
+
+    let mut app = app(2, true, false);
+    let area = Rect::new(0, 0, 80, 16);
+    let source = PaintFixture {
+        address: "t1",
+        paint: "Running tests",
+        ..Default::default()
+    };
+    press(&mut app, [KeyCode::Down]);
+    app.sync_stream(&FailedConnection, area);
+    app.sync_stream(&source, area);
+    assert!(screen(&mut app, 80, 16).contains("Connection failed"));
+    press(&mut app, [KeyCode::Enter]);
+    app.sync_stream(&source, area);
+    app.poll_stream();
+    assert!(screen(&mut app, 80, 16).contains("Running tests"));
 }
 
 #[test]
@@ -1041,9 +1023,11 @@ fn keymap_moves_cancels_and_searches() {
         .iter()
         .any(|row| matches!(row, Row::Conversation { entry } if entry.conversation.id == "8")));
     press(&mut app, [KeyCode::Char(' '), KeyCode::Char('0')]);
+    assert_eq!(app.key(KeyCode::Char('o')), None);
+    press(&mut app, [KeyCode::F(12), KeyCode::Down]);
     assert!(matches!(
         app.key(KeyCode::Char('o')),
-        Some(Action::Launch(LaunchTarget::Open(key))) if key.id == "1"
+        Some(Action::Launch(LaunchTarget::Open(key))) if key.id != "1"
     ));
     press(&mut app, [KeyCode::Char('/'), KeyCode::Char('q')]);
     assert!(app.rows().is_empty());
@@ -1179,7 +1163,7 @@ fn divider_drag_and_keys_resize_and_preserve_both_panes() {
 struct PaintFixture {
     address: &'static str,
     paint: &'static str,
-    edit_paint: &'static [Option<&'static str>],
+    sizes: RefCell<Vec<Grid>>,
     inputs: Rc<RefCell<Vec<Vec<u8>>>>,
 }
 
@@ -1187,45 +1171,31 @@ impl StreamSource for PaintFixture {
     fn connect(
         &self,
         address: &str,
-        observe: bool,
-        _: Grid,
+        size: Grid,
     ) -> sheepdg::error::Result<Box<dyn TerminalStream>> {
         assert_eq!(address, self.address);
-        let paint = if observe {
-            [Some(self.paint)].into()
-        } else {
-            assert!(!self.edit_paint.is_empty(), "unexpected edit connection");
-            self.edit_paint.iter().copied().collect()
-        };
+        self.sizes.borrow_mut().push(size);
         Ok(Box::new(FixtureStream {
-            paint: RefCell::new(paint),
-            inputs: (!observe).then(|| self.inputs.clone()),
+            paint: Cell::new(Some(self.paint)),
+            inputs: self.inputs.clone(),
         }))
     }
 }
 
 struct FixtureStream {
-    paint: RefCell<VecDeque<Option<&'static str>>>,
-    inputs: Option<Rc<RefCell<Vec<Vec<u8>>>>>,
+    paint: Cell<Option<&'static str>>,
+    inputs: Rc<RefCell<Vec<Vec<u8>>>>,
 }
 
 impl TerminalStream for FixtureStream {
     fn input(&self, bytes: Vec<u8>) {
-        self.inputs
-            .as_ref()
-            .expect("typed into observer")
-            .borrow_mut()
-            .push(bytes);
+        self.inputs.borrow_mut().push(bytes);
     }
-    fn resize(&self, _: Grid) {
-        panic!("unexpected resize")
-    }
+    fn resize(&self, _: Grid) {}
     fn poll(&self) -> sheepdg::error::Result<Option<Update>> {
         Ok(self
             .paint
-            .borrow_mut()
-            .pop_front()
-            .flatten()
+            .take()
             .map(|paint| Update::Paint(paint.as_bytes().to_vec())))
     }
 }

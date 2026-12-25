@@ -127,18 +127,6 @@ impl Screen {
         }
     }
 
-    pub(crate) fn restore_hyperlinks(&mut self, previous: &Self) {
-        if self.alternate_screen() == previous.alternate_screen() {
-            for (row, previous) in self
-                .grid_mut()
-                .drawing_rows_mut()
-                .zip(previous.grid().drawing_rows())
-            {
-                row.restore_hyperlinks(previous);
-            }
-        }
-    }
-
     /// Resizes the screen **without calling** the [`on_scroll`] callback.
     ///
     /// This method behaves the same as [`Parser::set_size`] but does not call

@@ -93,17 +93,8 @@ fn connect(path: Option<&Path>, links: bool) -> Result<()> {
     let request: Value = serde_json::from_slice(&payload)?;
     ensure!(channel == 0 && kind == DATA && request["method"] == "terminal.attach");
     let params = &request["params"];
-    let observe = params["observe"]
-        .as_bool()
-        .context("missing observe flag")?;
-    let attached = reply(&request, r#"{"channel": 7, "resize_notifications": true}"#);
+    let attached = reply(&request, r#"{"channel": 7}"#);
     send(&mut writer, 0, DATA, attached.as_bytes())?;
-    if observe {
-        send(&mut writer, TERMINAL, RESIZE, &[100, 0, 30, 0])?;
-    }
-    if links {
-        send(&mut writer, TERMINAL, DATA, b"\x18\x1b[!p")?;
-    }
     send(
         &mut writer,
         TERMINAL,
@@ -113,8 +104,7 @@ fn connect(path: Option<&Path>, links: bool) -> Result<()> {
     let first_paint = match path {
         Some(path) => transcript(path)?,
         None => format!(
-            "{} {} {}x{}",
-            if observe { "VIEW" } else { "EDIT" },
+            "LIVE {} {}x{}",
             params["terminal"].as_str().context("missing terminal")?,
             params["cols"],
             params["rows"],
@@ -122,17 +112,12 @@ fn connect(path: Option<&Path>, links: bool) -> Result<()> {
     };
     send(&mut writer, TERMINAL, DATA, first_paint.as_bytes())?;
     if links {
-        if observe {
-            send(
-                &mut writer,
-                TERMINAL,
-                DATA,
-                b"\x1b[?9001l\r\n\x1b]8;;result.png\x07OPEN LINK\x1b]8;;\x07",
-            )?;
-        } else {
-            send(&mut writer, TERMINAL, DATA, b"\r\nOPEN LINK\x1b[?90")?;
-            send(&mut writer, TERMINAL, DATA, b"01l\r\nLINK READY")?;
-        }
+        send(
+            &mut writer,
+            TERMINAL,
+            DATA,
+            b"\r\n\x1b]8;;result.png\x07OPEN LINK\x1b]8;;\x07",
+        )?;
     }
 
     loop {
@@ -146,7 +131,7 @@ fn connect(path: Option<&Path>, links: bool) -> Result<()> {
         match kind {
             CREDIT => continue,
             CLOSE => break,
-            _ => ensure!(!observe, "observer wrote to terminal"),
+            _ => {}
         }
         if kind == RESIZE {
             let [a, b, c, d] = payload[..] else {

@@ -672,10 +672,6 @@ impl App {
         self.catalog.conversation(key)
     }
 
-    pub fn remember_folder(&mut self, folder: PathBuf) {
-        self.catalog.remember_folder(folder);
-    }
-
     pub fn status(&mut self, message: String) {
         self.status = Some(message);
     }
@@ -874,7 +870,7 @@ impl App {
             Shortcut::Menu => self.activate(),
             Shortcut::Enter | Shortcut::Open => match self.selected() {
                 Some(Row::Conversation { entry }) if !entry.conversation.subagent => {
-                    return self.request_launch(LaunchTarget::Open(entry.conversation.key()));
+                    return self.open_conversation(entry.conversation.key());
                 }
                 Some(Row::Shell { terminal, .. })
                     if shortcut == Shortcut::Open || terminal.live_incognito_agent().is_some() =>
@@ -1061,7 +1057,7 @@ impl App {
         }
         if !self.dragging {
             if let Some(live) = &mut self.live {
-                match live.link_mouse(mouse, inner) {
+                match live.link_mouse(mouse, inner, self.focus == Focus::Terminal) {
                     live::LinkMouse::Open(target) => return Some(Action::OpenLink(target)),
                     live::LinkMouse::Pending => return None,
                     live::LinkMouse::PassThrough => {}
@@ -1207,7 +1203,7 @@ impl App {
                 return self.confirm_usage_reset(agent);
             }
             (Menu::Conversation(session, ..), KeyCode::Char('1')) => {
-                return self.request_launch(LaunchTarget::Open(session.clone()));
+                return self.open_conversation(session.clone());
             }
             (Menu::Shell(terminal), KeyCode::Char('1')) => {
                 let terminal = terminal.clone();
