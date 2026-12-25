@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
+    task::Waker,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -168,6 +169,8 @@ pub(crate) struct TerminalSummary {
 #[derive(Clone)]
 pub struct HcClient {
     pub(crate) executable: OsString,
+    /// Told when an attached terminal has something to poll.
+    pub(crate) wake: Waker,
 }
 
 impl Default for HcClient {
@@ -180,7 +183,12 @@ impl HcClient {
     pub fn new(executable: impl Into<OsString>) -> Self {
         Self {
             executable: executable.into(),
+            wake: Waker::noop().clone(),
         }
+    }
+
+    pub fn waking(self, wake: Waker) -> Self {
+        Self { wake, ..self }
     }
 
     pub fn live_terminals(&self) -> Result<Vec<HcTerminal>> {

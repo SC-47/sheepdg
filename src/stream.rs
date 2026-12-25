@@ -3,7 +3,8 @@
 use std::{
     io::{BufRead, BufReader, Read, Write},
     process::{Child, Command, Stdio},
-    sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError},
+    sync::mpsc::{self, Receiver, SendError, Sender, SyncSender, TryRecvError},
+    task::Waker,
 };
 
 use crate::{bail, ensure, error::Result};
@@ -48,6 +49,21 @@ pub trait StreamSource {
     fn connect(&self, address: &str, size: Grid) -> Result<Box<dyn TerminalStream>>;
 }
 
+/// Delivers what a terminal does, and wakes the thread that polls it.
+#[derive(Clone)]
+struct Events {
+    queue: SyncSender<Result<Update>>,
+    wake: Waker,
+}
+
+impl Events {
+    fn send(&self, event: Result<Update>) -> std::result::Result<(), SendError<Result<Update>>> {
+        self.queue.send(event)?;
+        self.wake.wake_by_ref();
+        Ok(())
+    }
+}
+
 struct Connection {
     // Own the child as soon as the worker starts it, even before the first poll.
     _child_guard: Receiver<ConnectChild>,
@@ -64,7 +80,11 @@ impl StreamSource for HcClient {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         let (own_child, child) = mpsc::channel();
-        let (send, events) = mpsc::sync_channel(16);
+        let (queue, events) = mpsc::sync_channel(16);
+        let send = Events {
+            queue,
+            wake: self.wake.clone(),
+        };
         let (commands, pending) = mpsc::channel();
         let attach = json!({"terminal":address, "cols":size.cols, "rows":size.rows});
         let credits = commands.clone();
@@ -178,7 +198,7 @@ fn pump(
     attach: Value,
     commands: Receiver<(u8, Vec<u8>)>,
     credits: Sender<(u8, Vec<u8>)>,
-    events: &SyncSender<Result<Update>>,
+    events: &Events,
 ) -> Result<()> {
     writeln!(
         out,

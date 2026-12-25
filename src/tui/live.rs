@@ -165,10 +165,6 @@ impl App {
         });
     }
 
-    pub fn streaming(&self) -> bool {
-        self.live.as_ref().is_some_and(|live| live.stream.is_some())
-    }
-
     /// Limit each batch so continuous terminal output cannot starve input.
     pub fn poll_stream(&mut self) -> (bool, Option<Action>) {
         let Some(live) = self.live.as_mut() else {

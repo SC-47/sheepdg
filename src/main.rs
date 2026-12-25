@@ -6,7 +6,7 @@ use std::{
     process::ExitCode,
     sync::{mpsc, Arc},
     task::{Context, Poll, Wake, Waker},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use crossterm::{
@@ -122,21 +122,32 @@ fn run(paths: &Paths, herdr: &HcClient, config: Result<Config>) -> Result<()> {
     let mut awake = Awake::new(&paths.data_dir);
     let mut screen = Screen::new()?;
     let mut events = EventStream::new();
+    let terminals = herdr.clone().waking(wake.clone());
+    // Set after output is drawn, to limit how often a busy program is drawn.
+    let mut next_paint = None;
     loop {
         let area = (ratatui::layout::Position::ORIGIN, screen.0.size()?).into();
-        app.sync_stream(herdr, area);
+        app.sync_stream(&terminals, area);
         screen.0.draw(|frame| app.draw(frame))?;
         let action = loop {
             let catalog_changed = reload.poll(&mut app);
             if let Err(error) = awake.set(app.wants_awake()) {
                 app.status(explain(&error));
             }
-            let (stream_changed, action) = app.poll_stream();
+            let now = Instant::now();
+            next_paint = next_paint.filter(|at| *at > now);
+            let (stream_changed, action) = match next_paint {
+                None => app.poll_stream(),
+                Some(_) => (false, None),
+            };
+            if stream_changed {
+                next_paint = Some(now + FRAME);
+            }
             if action.is_some() {
                 break action;
             }
             if catalog_changed {
-                app.sync_stream(herdr, area);
+                app.sync_stream(&terminals, area);
             }
             let work_done = app.poll_usage() | app.poll_search();
             if catalog_changed || stream_changed || work_done {
@@ -146,16 +157,21 @@ fn run(paths: &Paths, herdr: &HcClient, config: Result<Config>) -> Result<()> {
                 Poll::Ready(Some(event)) => event?,
                 Poll::Ready(None) => return Ok(()),
                 Poll::Pending => {
-                    // Terminal input and catalog delivery wake this thread. Only
-                    // live output, usage and searches need periodic checks.
-                    if app.streaming() || app.usage_working() || app.searching() {
-                        let _ = ready.recv_timeout(Duration::from_millis(33));
-                    } else {
-                        ready.recv()?;
+                    // Input, live output and catalog delivery wake this thread.
+                    // Only usage and searches need periodic checks.
+                    let periodic = app.usage_working() || app.searching();
+                    let wait = next_paint
+                        .map(|at| at.saturating_duration_since(Instant::now()))
+                        .or(periodic.then_some(FRAME));
+                    match wait {
+                        Some(wait) => drop(ready.recv_timeout(wait)),
+                        None => ready.recv()?,
                     }
                     continue;
                 }
             };
+            // Show at once how the program answers.
+            next_paint = None;
             break match event {
                 Event::Key(key) if key.kind != KeyEventKind::Release => app.key_event(key),
                 Event::Mouse(mouse) => app.mouse(mouse, area),
@@ -175,6 +191,9 @@ fn run(paths: &Paths, herdr: &HcClient, config: Result<Config>) -> Result<()> {
         }
     }
 }
+
+/// The shortest time between two paints of live output.
+const FRAME: Duration = Duration::from_millis(33);
 
 struct UiWake(mpsc::SyncSender<()>);
 
