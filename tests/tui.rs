@@ -1,6 +1,8 @@
 use std::{
     cell::{Cell, RefCell},
     fs,
+    hash::{Hash, Hasher},
+    io::Write,
     path::PathBuf,
     rc::Rc,
 };
@@ -10,9 +12,38 @@ use ratatui::{backend::TestBackend, layout::Rect, widgets::Block, Terminal};
 use sheepdg::{
     stream::{Grid, StreamSource, TerminalStream, Update},
     tui::{Action, App, LaunchTarget, Program, Row},
-    Agent, Catalog, Conversation, HcTerminal, Herdr, Language, Message, OpenedTerminal, Paths,
-    Role, StartTerminal, State,
+    Agent, Catalog, Conversation, HcTerminal, Herdr, Language, OpenedTerminal, Paths,
+    StartTerminal, State,
 };
+
+/// Writes messages into a file that lasts as long as the build folder.
+fn transcript(rows: impl Iterator<Item = serde_json::Value>) -> PathBuf {
+    let text: String = rows.map(|row| format!("{row}\n")).collect();
+    let mut hash = std::hash::DefaultHasher::new();
+    text.hash(&mut hash);
+    let name = format!("{:016x}.jsonl", hash.finish());
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    // Tests run at once, so never show a half-written file.
+    let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap()).unwrap();
+    file.write_all(text.as_bytes()).unwrap();
+    file.persist(&path).unwrap();
+    path
+}
+
+fn claude_transcript(messages: &[(&str, &str)]) -> PathBuf {
+    transcript(
+        messages
+            .iter()
+            .map(|(role, text)| serde_json::json!({"type": role, "message": {"content": text}})),
+    )
+}
+
+fn codex_transcript(request: &str, reply: &str) -> PathBuf {
+    let rows = [("user_message", request), ("agent_message", reply)];
+    transcript(rows.into_iter().map(|(kind, text)| {
+        serde_json::json!({"type": "event_msg", "payload": {"type": kind, "message": text}})
+    }))
+}
 
 fn app(sessions: usize, running: bool, second_folder: bool) -> App {
     app_with_state(
@@ -65,16 +96,11 @@ fn app_with_state(
             first_message: Some(request.into()),
             created_at_ms: i as i64,
             updated_at_ms: i as i64,
-            preview: vec![
-                Message {
-                    role: Role::User,
-                    text: request.into(),
-                },
-                Message {
-                    role: Role::Assistant,
-                    text: reply.into(),
-                },
-            ],
+            transcript: Some(if i % 2 == 1 {
+                claude_transcript(&[("user", request), ("assistant", reply)])
+            } else {
+                codex_transcript(request, reply)
+            }),
             parent: None,
             subagent: false,
         })
@@ -123,6 +149,21 @@ fn draw_screen(app: &mut App, terminal: &mut Terminal<TestBackend>) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Types a query and waits for the search through whole conversations.
+fn search_all(app: &mut App, query: &str) {
+    press(app, [KeyCode::Char('/')]);
+    app.paste(query);
+    press(app, [KeyCode::Enter]);
+    finish_search(app);
+}
+
+fn finish_search(app: &mut App) {
+    while app.searching() {
+        app.poll_search();
+        std::thread::yield_now();
+    }
 }
 
 fn ctrl(app: &mut App, key: char) {
@@ -369,10 +410,8 @@ fn the_preview_scrolls_by_lines() {
         panic!("expected a conversation");
     };
     let mut conversation = entry.conversation.clone();
-    conversation.preview = vec![Message {
-        role: Role::Assistant,
-        text: (1..=24).map(|line| format!("line {line:02}\n")).collect(),
-    }];
+    let lines: String = (1..=24).map(|line| format!("line {line:02}\n")).collect();
+    conversation.transcript = Some(claude_transcript(&[("assistant", &lines)]));
     let home = PathBuf::from("/fixture");
     let paths = Paths::new(home.clone(), &home, &home);
     let mut app = App::new(
@@ -648,7 +687,7 @@ fn live_shells_share_folder_order_and_title_search() {
         assert_eq!(app.rows().len(), count, "{query}");
         press(&mut app, [KeyCode::Esc]);
     }
-    assert_eq!(app.key(KeyCode::Char('f')), Some(Action::Index));
+    assert_eq!(app.key(KeyCode::Char('f')), None);
     press(&mut app, [KeyCode::Char('/')]);
     app.paste("Build logs");
     press(&mut app, [KeyCode::Enter]);
@@ -744,7 +783,7 @@ fn live_incognito_terminals_are_focusable_without_listing_their_conversations() 
     ]
     .map(|json| serde_json::from_value(json).unwrap())
     .into();
-    let live = Catalog::load_with_text(&paths, &FakeHerdr(terminals.clone()), true).unwrap();
+    let live = Catalog::load(&paths, &FakeHerdr(terminals.clone())).unwrap();
     let mut app = App::new(live, home);
     assert!(app
         .rows()
@@ -791,9 +830,8 @@ fn live_incognito_terminals_are_focusable_without_listing_their_conversations() 
     }
 
     let assert_no_text_matches = |app: &mut App| {
-        press(app, [KeyCode::Char('f'), KeyCode::Char('/')]);
-        app.paste("secret needle");
-        press(app, [KeyCode::Enter]);
+        press(app, [KeyCode::Char('f')]);
+        search_all(app, "secret needle");
         assert!(app.rows().is_empty());
         press(app, [KeyCode::Esc, KeyCode::Char('f')]);
     };
@@ -803,7 +841,7 @@ fn live_incognito_terminals_are_focusable_without_listing_their_conversations() 
     for terminal in &mut finished.0 {
         terminal.state = "finished".into();
     }
-    app.replace_catalog(Catalog::load_with_text(&paths, &finished, true).unwrap());
+    app.replace_catalog(Catalog::load(&paths, &finished).unwrap());
     assert!(app.rows().is_empty());
     assert_no_text_matches(&mut app);
 }
@@ -967,7 +1005,8 @@ fn full_text_search_includes_message_text_and_title_search_does_not() {
         ],
     );
     assert!(app.rows().is_empty());
-    assert_eq!(app.key(KeyCode::Char('f')), Some(Action::Index));
+    press(&mut app, [KeyCode::Char('f')]);
+    finish_search(&mut app);
     assert_eq!(app.rows().len(), 3);
 }
 
@@ -1146,13 +1185,10 @@ fn full_text_groups_tool_and_thinking_matches_and_previews_the_hit() {
 {"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"detect pool timeout\"}"}}
 {"type":"response_item","payload":{"type":"function_call_output","output":"confirmed pool timeout in Codex"}}
 "#).unwrap();
-    let mut app = App::new(
-        Catalog::load_with_text(&paths, &NoHerdr, true).unwrap(),
-        home,
-    );
-    press(&mut app, [KeyCode::Char('f'), KeyCode::Char('/')]);
-    app.paste("pool time");
-    press(&mut app, [KeyCode::Enter, KeyCode::Down]);
+    let mut app = App::new(Catalog::load(&paths, &NoHerdr).unwrap(), home);
+    press(&mut app, [KeyCode::Char('f')]);
+    search_all(&mut app, "pool time");
+    press(&mut app, [KeyCode::Down]);
     assert_eq!(app.rows().len(), 3);
     insta::assert_snapshot!("full_text_hit", screen(&mut app, 100, 16));
     press(&mut app, [KeyCode::Down]);
@@ -1163,17 +1199,16 @@ fn full_text_groups_tool_and_thinking_matches_and_previews_the_hit() {
         ("confirmed pool", "confirmed pool timeout"),
         ("detect pool", "detect pool timeout"),
     ] {
-        press(&mut app, [KeyCode::Esc, KeyCode::Char('/')]);
-        app.paste(query);
-        press(&mut app, [KeyCode::Enter]);
+        press(&mut app, [KeyCode::Esc]);
+        search_all(&mut app, query);
         assert_eq!(app.rows().len(), 2, "{query}");
         if matches!(app.selected(), Some(Row::Folder(_))) {
             press(&mut app, [KeyCode::Down]);
         }
         assert!(screen(&mut app, 100, 16).contains(expected), "{query}");
     }
-    press(&mut app, [KeyCode::Esc, KeyCode::Char('/')]);
-    app.paste("timeout pool");
+    press(&mut app, [KeyCode::Esc]);
+    search_all(&mut app, "timeout pool");
     assert!(app.rows().is_empty());
 }
 
@@ -1189,7 +1224,7 @@ fn family(state: State, change: impl FnOnce(&mut Vec<Conversation>)) -> App {
         first_message: None,
         created_at_ms: at,
         updated_at_ms: at,
-        preview: Vec::new(),
+        transcript: None,
         parent: parent.map(|id| sheepdg::SessionKey {
             agent: Agent::Claude,
             id: id.into(),

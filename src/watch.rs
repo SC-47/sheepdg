@@ -11,7 +11,7 @@ use crate::{HcClient, Paths};
 
 /// Why the reload loop woke up.
 pub(crate) enum Wake {
-    Request(bool),
+    Request,
     /// Sent only where session files can be watched (Linux).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Files,
@@ -159,7 +159,7 @@ mod files {
     /// recursive, so each nested session directory is watched on its own.
     struct Roots {
         flat: Vec<PathBuf>,
-        nested: Vec<(PathBuf, usize)>,
+        nested: Vec<PathBuf>,
     }
 
     impl Roots {
@@ -167,14 +167,9 @@ mod files {
             let mut flat = vec![paths.claude_home.clone(), paths.codex_home.clone()];
             flat.extend(paths.config_file.parent().map(Path::to_owned));
             flat.push(paths.data_dir.clone());
-            Self {
-                flat,
-                nested: vec![
-                    (paths.claude_home.join("projects"), crate::claude::DEPTH),
-                    (paths.codex_home.join("sessions"), usize::MAX),
-                    (paths.codex_home.join("archived_sessions"), usize::MAX),
-                ],
-            }
+            let mut nested = crate::claude::folders(&paths.claude_home);
+            nested.extend(crate::codex::folders(&paths.codex_home));
+            Self { flat, nested }
         }
 
         /// Adds watches for every directory that exists now. A directory that
@@ -184,21 +179,19 @@ mod files {
             for directory in &self.flat {
                 add(fd, directory);
             }
-            for (root, depth) in &self.nested {
-                let mut pending = vec![(root.clone(), *depth)];
-                while let Some((directory, depth)) = pending.pop() {
+            for root in &self.nested {
+                let mut pending = vec![root.clone()];
+                while let Some(directory) = pending.pop() {
                     if !add(fd, &directory) {
                         continue;
                     }
-                    if depth > 1 {
-                        for entry in std::fs::read_dir(&directory)
-                            .into_iter()
-                            .flatten()
-                            .flatten()
-                        {
-                            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                                pending.push((entry.path(), depth - 1));
-                            }
+                    for entry in std::fs::read_dir(&directory)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                    {
+                        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                            pending.push(entry.path());
                         }
                     }
                 }

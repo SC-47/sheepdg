@@ -1,23 +1,38 @@
+//! Codex's conversations: the newest `state_*.sqlite`, `session_index.jsonl`,
+//! and the rollouts under `sessions` and `archived_sessions`.
+
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
-use crate::error::Result;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
 use crate::{
+    error::Result,
     hc::match_pending_threads,
     i18n::{text::read_path, LocalizedContext},
-    source::{
-        add_search_text, content_text, entries, jsonl, push_recent, render_value, text, timestamp,
-        Times, PREVIEW_LIMIT,
+    transcript::{
+        content_text, entries, jsonl_files, newest, render_value, text, timestamp, values, Draft,
+        Format, Transcripts,
     },
     Agent, Conversation, HcTerminal, Message, Role, SessionKey,
 };
 
-#[derive(Clone, Default)]
+pub(crate) const FORMAT: Format = Format {
+    fold,
+    message,
+    hidden_text,
+};
+
+pub(crate) fn folders(home: &Path) -> Vec<PathBuf> {
+    vec![home.join("sessions"), home.join("archived_sessions")]
+}
+
+/// What Codex's database says about a conversation.
+#[derive(Default)]
 struct Thread {
     folder: Option<PathBuf>,
     title: Option<String>,
@@ -31,139 +46,75 @@ struct Thread {
     internal: bool,
 }
 
-#[derive(Clone, Default)]
-struct IndexEntry {
-    title: Option<String>,
-    updated_at_ms: Option<i64>,
-}
-
-pub fn read_codex(home: &Path) -> Result<Vec<Conversation>> {
-    read_codex_with_text(home, None, std::convert::identity)
-}
-
-pub(crate) fn read_codex_with_text<T>(
-    home: &Path,
-    mut search: Option<&mut crate::search::IndexBuilder<'_>>,
-    retain: impl Fn(Conversation) -> T,
-) -> Result<Vec<T>> {
-    let threads = match newest_db(home)? {
+pub(crate) fn list(home: &Path, transcripts: &mut Transcripts) -> Result<Vec<Arc<Conversation>>> {
+    let mut threads = match newest_db(home)? {
         Some(path) => read_threads(&path).localized_context(|| read_path(path.display()))?,
         None => BTreeMap::new(),
     };
-    let mut index = BTreeMap::new();
     let index_path = home.join("session_index.jsonl");
-    jsonl(&index_path, |row| {
-        if let Some(id) = text(&row["id"]) {
-            index.insert(
-                id.to_owned(),
-                IndexEntry {
-                    title: text(&row["thread_name"]).map(str::to_owned),
-                    updated_at_ms: timestamp(&row["updated_at"]),
-                },
-            );
+    values(&index_path, |row| {
+        if let Some(thread) = text(&row["id"]).map(|id| threads.entry(id.to_owned()).or_default()) {
+            if thread.name.is_none() {
+                thread.name = text(&row["thread_name"]).map(str::to_owned);
+            }
+            thread.updated_at_ms = thread.updated_at_ms.max(timestamp(&row["updated_at"]));
         }
     })
     .localized_context(|| read_path(index_path.display()))?;
 
     let mut files = BTreeSet::new();
-    rollout_files(&home.join("sessions"), &mut files)?;
-    rollout_files(&home.join("archived_sessions"), &mut files)?;
-    for thread in threads.values() {
-        if let Some(path) = &thread.rollout_path {
-            files.insert(home.join(path));
+    for folder in folders(home) {
+        files.extend(jsonl_files(&folder)?);
+    }
+    files.extend(
+        threads
+            .values()
+            .filter_map(|thread| Some(home.join(thread.rollout_path.as_ref()?))),
+    );
+    let rollouts = transcripts.read(files.into_iter().collect(), &FORMAT, |_| {
+        Conversation::new(Agent::Codex, "")
+    })?;
+    let mut rows = newest(rollouts);
+    for row in &mut rows {
+        if let Some(thread) = threads.remove(&row.id) {
+            *row = Arc::new(joined(thread, Conversation::clone(row)));
         }
     }
-
-    let mut sessions = BTreeMap::<String, (Option<i64>, Option<T>)>::new();
-    for path in files {
-        let (mut rollout, search_text) = read_rollout(&path, search.is_some())
-            .localized_context(|| read_path(path.display()))?;
-        let Some(id) = rollout.id.take() else {
-            continue;
-        };
-        let last = rollout.times.last;
-        if sessions.get(&id).is_some_and(|(old, _)| last <= *old) {
-            continue;
-        }
-        // A newer duplicate rollout can still need the same database metadata.
-        let thread = threads.get(&id).cloned().unwrap_or_default();
-        let indexed = index.get(&id).cloned().unwrap_or_default();
-        let row = conversation(id.clone(), thread, indexed, rollout);
-        if let Some(builder) = &mut search {
-            let key = SessionKey {
-                agent: Agent::Codex,
-                id: id.clone(),
-            };
-            builder.record(
-                key,
-                None,
-                row.as_ref().map(|row| row.folder.as_path()),
-                &search_text.each_ref().map(String::as_str),
-            )?;
-        }
-        sessions.insert(id, (last, row.map(&retain)));
-    }
-    for (id, thread) in threads {
-        sessions.entry(id).or_insert_with_key(|id| {
-            let indexed = index.remove(id).unwrap_or_default();
-            let row = conversation(id.clone(), thread, indexed, Rollout::default());
-            (None, row.map(&retain))
-        });
-    }
-    Ok(sessions.into_values().filter_map(|(_, row)| row).collect())
+    rows.extend(
+        threads
+            .into_iter()
+            .map(|(id, thread)| Arc::new(joined(thread, Conversation::new(Agent::Codex, &id)))),
+    );
+    rows.retain(|row| !row.folder.as_os_str().is_empty());
+    rows.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(rows)
 }
 
-fn conversation(
-    id: String,
-    thread: Thread,
-    indexed: IndexEntry,
-    rollout: Rollout,
-) -> Option<Conversation> {
-    let IndexEntry {
-        title: indexed_title,
-        updated_at_ms: indexed_updated_at_ms,
-    } = indexed;
-    let folder = thread.folder.or(rollout.folder)?;
-    let first_message = thread.first_message.or(rollout.first_message);
-    let agent_title = thread.name.or(indexed_title).or_else(|| {
-        thread
-            .title
-            .filter(|title| Some(title) != first_message.as_ref())
+/// Adds what the database knows, which is newer than the rollout.
+fn joined(thread: Thread, mut row: Conversation) -> Conversation {
+    row.folder = thread.folder.unwrap_or(row.folder);
+    row.first_message = thread.first_message.or(row.first_message);
+    row.agent_title = thread.name.or_else(|| {
+        // Codex uses the first message until it has found a title.
+        let title = thread.title?;
+        (Some(&title) != row.first_message.as_ref()).then_some(title)
     });
-    let created_at_ms = thread
-        .created_at_ms
-        .or(rollout.times.first)
+    row.created_at_ms = thread.created_at_ms.unwrap_or(row.created_at_ms);
+    row.updated_at_ms = thread
+        .updated_at_ms
+        .max(Some(row.updated_at_ms.max(row.created_at_ms)))
         .unwrap_or_default();
-    let updated_at_ms = [
-        thread.updated_at_ms,
-        rollout.times.last,
-        indexed_updated_at_ms,
-    ]
-    .into_iter()
-    .flatten()
-    .max()
-    .unwrap_or(created_at_ms);
-    let parent = thread
-        .parent
-        .or(rollout.parent)
-        .filter(|parent| *parent != id)
-        .map(|id| SessionKey {
-            agent: Agent::Codex,
-            id,
-        });
-    Some(Conversation {
+    if let Some(id) = thread.parent.filter(|parent| *parent != row.id) {
+        row.parent = Some(key(id));
+    }
+    row
+}
+
+fn key(id: String) -> SessionKey {
+    SessionKey {
         agent: Agent::Codex,
         id,
-        folder,
-        native_title: None,
-        agent_title,
-        first_message,
-        created_at_ms,
-        updated_at_ms,
-        preview: rollout.preview,
-        parent,
-        subagent: false,
-    })
+    }
 }
 
 pub(crate) fn pending_thread_links(
@@ -277,143 +228,38 @@ fn read_threads(path: &Path) -> Result<BTreeMap<String, Thread>> {
     Ok(threads)
 }
 
-fn rollout_files(directory: &Path, files: &mut BTreeSet<PathBuf>) -> Result<()> {
-    let mut pending = vec![directory.to_owned()];
-    while let Some(directory) = pending.pop() {
-        for entry in entries(&directory)? {
-            let kind = entry.file_type()?;
-            let path = entry.path();
-            if kind.is_dir() {
-                pending.push(path);
-            } else if kind.is_file()
-                && path
-                    .extension()
-                    .is_some_and(|extension| extension == "jsonl")
-            {
-                files.insert(path);
-            }
+fn fold(value: &Value, draft: &mut Draft) {
+    if let Some(at) = timestamp(&value["timestamp"]) {
+        draft.record_time(at);
+    }
+    let payload = &value["payload"];
+    // A forked rollout repeats its source's metadata after its own.
+    let own = draft.row.id.is_empty() || payload["id"] == draft.row.id.as_str();
+    if value["type"] == "session_meta" && own {
+        if let Some(at) = timestamp(&payload["timestamp"]) {
+            draft.record_time(at);
+        }
+        draft.row.id = text(&payload["id"]).unwrap_or_default().to_owned();
+        draft.row.folder = text(&payload["cwd"]).unwrap_or_default().into();
+        let parent = [
+            &payload["parent_thread_id"],
+            &payload["source"]["subagent"]["thread_spawn"]["parent_thread_id"],
+            &payload["forked_from_id"],
+        ];
+        if let Some(id) = parent.into_iter().find_map(text) {
+            draft.row.parent = (id != draft.row.id).then(|| key(id.to_owned()));
         }
     }
-    Ok(())
-}
-
-#[derive(Default)]
-struct Rollout {
-    id: Option<String>,
-    folder: Option<PathBuf>,
-    times: Times,
-    first_message: Option<String>,
-    preview: Vec<Message>,
-    parent: Option<String>,
-}
-
-#[derive(Default)]
-struct RoleMessages {
-    priority: u8,
-    first: Option<String>,
-    recent: VecDeque<(usize, Message)>,
-    search_priority: u8,
-    search_text: String,
-}
-
-impl RoleMessages {
-    fn record(
-        &mut self,
-        priority: u8,
-        sequence: usize,
-        role: Role,
-        text: String,
-        index_text: bool,
-    ) {
-        if index_text {
-            // Both event formats can contain distinct messages. Keep response items
-            // only as a fallback because they can include injected model context.
-            let search_priority = priority.min(2);
-            if search_priority > self.search_priority {
-                self.search_text.clear();
-                self.search_priority = search_priority;
-            }
-            if search_priority == self.search_priority {
-                add_search_text(&mut self.search_text, &text);
-            }
-        }
-        if priority < self.priority {
-            return;
-        }
-        if priority > self.priority {
-            self.priority = priority;
-            self.first = None;
-            self.recent.clear();
-        }
-        if role == Role::User {
-            self.first.get_or_insert_with(|| text.clone());
-        }
-        push_recent(&mut self.recent, (sequence, Message { role, text }));
+    if draft.row.first_message.is_none() {
+        draft.row.first_message = message(value, &draft.row)
+            .filter(|(_, first)| first.role == Role::User)
+            .map(|(_, first)| first.text);
     }
 }
 
-fn read_rollout(path: &Path, index_text: bool) -> Result<(Rollout, [String; 3])> {
-    let mut user = RoleMessages::default();
-    let mut assistant = RoleMessages::default();
-    let mut tool_and_reasoning = String::new();
-    let mut rollout = Rollout::default();
-    let mut sequence = 0;
-    jsonl(path, |row| {
-        sequence += 1;
-        if let Some(at) = timestamp(&row["timestamp"]) {
-            rollout.times.record(at);
-        }
-        let payload = &row["payload"];
-        // A forked rollout repeats its source's metadata after its own.
-        if row["type"] == "session_meta"
-            && rollout
-                .id
-                .as_deref()
-                .is_none_or(|id| text(&payload["id"]) == Some(id))
-        {
-            rollout.id = text(&payload["id"]).map(str::to_owned);
-            rollout.folder = text(&payload["cwd"]).map(PathBuf::from);
-            rollout.parent = [
-                &payload["parent_thread_id"],
-                &payload["source"]["subagent"]["thread_spawn"]["parent_thread_id"],
-                &payload["forked_from_id"],
-            ]
-            .into_iter()
-            .find_map(text)
-            .map(str::to_owned)
-            .or(rollout.parent.take());
-            if let Some(at) = timestamp(&payload["timestamp"]) {
-                rollout.times.record(at);
-            }
-        }
-        if index_text {
-            index_tool_and_reasoning(&row, payload, &mut tool_and_reasoning);
-        }
-        if let Some((role, priority, text)) = rollout_message(&row, payload) {
-            let messages = match role {
-                Role::User => &mut user,
-                Role::Assistant => &mut assistant,
-            };
-            messages.record(priority, sequence, role, text, index_text);
-        }
-    })?;
-    rollout.first_message = user.first;
-    let mut recent: Vec<_> = user.recent.into_iter().chain(assistant.recent).collect();
-    recent.sort_by_key(|(sequence, _)| *sequence);
-    let start = recent.len().saturating_sub(PREVIEW_LIMIT);
-    rollout.preview = recent
-        .into_iter()
-        .skip(start)
-        .map(|(_, message)| message)
-        .collect();
-    Ok((
-        rollout,
-        [user.search_text, assistant.search_text, tool_and_reasoning],
-    ))
-}
-
-fn index_tool_and_reasoning(row: &Value, payload: &Value, search: &mut String) {
-    let fields: &[&str] = match (row["type"].as_str(), payload["type"].as_str()) {
+fn hidden_text(value: &Value, _: &Conversation) -> Vec<String> {
+    let payload = &value["payload"];
+    let fields: &[&str] = match (value["type"].as_str(), payload["type"].as_str()) {
         (
             Some("response_item"),
             Some("function_call" | "custom_tool_call" | "local_shell_call" | "web_search_call"),
@@ -426,25 +272,23 @@ fn index_tool_and_reasoning(row: &Value, payload: &Value, search: &mut String) {
         (Some("event_msg"), Some("exec_command_end" | "mcp_tool_call_end")) => {
             &["command", "aggregated_output", "stdout", "stderr", "result"]
         }
-        _ => return,
+        _ => return Vec::new(),
     };
-    for field in fields {
-        let value = &payload[field];
-        let decoded = if *field == "arguments" {
-            value
-                .as_str()
-                .and_then(|raw| serde_json::from_str(raw).ok())
-        } else {
-            None
-        };
-        add_search_text(search, &render_value(decoded.as_ref().unwrap_or(value)));
-    }
+    let render = |field: &&str| {
+        let value = &payload[*field];
+        let decoded = (*field == "arguments")
+            .then(|| serde_json::from_str(value.as_str()?).ok())
+            .flatten();
+        render_value(decoded.as_ref().unwrap_or(value))
+    };
+    fields.iter().map(render).collect()
 }
 
-fn rollout_message(row: &Value, payload: &Value) -> Option<(Role, u8, String)> {
-    // Prefer user-facing events over model input, which can contain injected context
-    // with the user role. Pick one representation per role to avoid duplicates.
-    match (row["type"].as_str()?, payload["type"].as_str()?) {
+/// Codex records one message in up to three forms. The last one, what the model
+/// was given, can also hold context that the user did not write.
+fn message(value: &Value, _: &Conversation) -> Option<(u8, Message)> {
+    let payload = &value["payload"];
+    let (form, role, text) = match (value["type"].as_str()?, payload["type"].as_str()?) {
         ("event_msg", "item_completed") => {
             let item = &payload["item"];
             let role = match item["type"].as_str()? {
@@ -452,34 +296,25 @@ fn rollout_message(row: &Value, payload: &Value) -> Option<(Role, u8, String)> {
                 "AgentMessage" => Role::Assistant,
                 _ => return None,
             };
-            Some((
-                role,
-                3,
-                content_text(
-                    &item["content"],
-                    &["text", "Text", "input_text", "output_text"],
-                )?
-                .into_owned(),
-            ))
+            let kinds = ["text", "Text", "input_text", "output_text"];
+            (3, role, content_text(&item["content"], &kinds)?)
         }
-        ("event_msg", "user_message") => {
-            Some((Role::User, 2, text(&payload["message"])?.to_owned()))
-        }
-        ("event_msg", "agent_message") => {
-            Some((Role::Assistant, 2, text(&payload["message"])?.to_owned()))
-        }
+        ("event_msg", "user_message") => (2, Role::User, text(&payload["message"])?.into()),
+        ("event_msg", "agent_message") => (2, Role::Assistant, text(&payload["message"])?.into()),
         ("response_item", "message") => {
             let role = match payload["role"].as_str()? {
                 "user" => Role::User,
                 "assistant" => Role::Assistant,
                 _ => return None,
             };
-            Some((
-                role,
-                1,
-                content_text(&payload["content"], &["input_text", "output_text"])?.into_owned(),
-            ))
+            let text = content_text(&payload["content"], &["input_text", "output_text"])?;
+            if role == Role::User && (text.starts_with('<') || text.starts_with("# AGENTS.md")) {
+                return None;
+            }
+            (1, role, text)
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    let text = text.into_owned();
+    Some((form, Message { role, text }))
 }

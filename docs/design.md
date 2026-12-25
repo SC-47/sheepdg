@@ -14,7 +14,7 @@ sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code 和 Codex 對話�
 
 ## 對話資料來源（只讀，刪除操作除外）
 
-- Claude Code：`$CLAUDE_CONFIG_DIR`（預設 `~/.claude`）。對話在 `projects/<路徑非英數字元換成 ->/<uuid>.jsonl`，輸入歷史在 `history.jsonl`（有 `project`、`sessionId`）。resume：在該資料夾執行 `claude --resume <uuid>`。
+- Claude Code：`$CLAUDE_CONFIG_DIR`（預設 `~/.claude`）。對話在 `projects/<路徑非英數字元換成 ->/<uuid>.jsonl`；`history.jsonl` 只在永久刪除時清掉對應的行。resume：在該資料夾執行 `claude --resume <uuid>`。
 - Codex：`$CODEX_HOME`（預設 `~/.codex`）。threads 在最新的 `state_*.sqlite`（有 `cwd` 等欄位），另有 `sessions/`、`archived_sessions/`、`session_index.jsonl`、`history.jsonl`。resume：`codex resume <id>`。刪除：`codex delete --force <id>`。
 - 測試使用合成的對話紀錄。
 - 無痕資料夾（sheepdg 狀態資料夾內的 `incognito`）、其子資料夾及其中的對話不會出現在清單或搜尋結果。
@@ -32,7 +32,8 @@ sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code 和 Codex 對話�
 - 標題來源依序：使用者改的名字 → agent 產生的標題 → 第一句使用者訊息。
 - 旁邊預覽最後幾則訊息；執行中的對話直接顯示即時終端機畫面。
 - 點一下畫面上看得到的網址或存在的檔案路徑，會用預設程式開啟。
-- 搜尋預設只搜標題和資料夾，一個按鍵切換成全文搜尋。
+- 搜尋預設只搜標題和資料夾，一個按鍵切換成全文搜尋。全文搜尋在按 Enter 後於背景掃描原始檔，不建立索引。
+- 清單只讀每個紀錄檔的開頭（到第一句使用者訊息）和結尾 128 KB，之後只讀新增的部分。預覽在選到對話時才讀。
 
 ## 資料夾
 

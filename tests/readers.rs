@@ -1,13 +1,22 @@
 use std::{fs, path::Path};
 
 use rusqlite::Connection;
-use sheepdg::{read_claude, read_codex, Agent, Role};
+use sheepdg::{read_conversations, Agent, Conversation, Paths, Role};
 use tempfile::tempdir_in;
 
 fn write(root: &Path, name: &str, contents: &str) {
     let path = root.join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, contents).unwrap();
+}
+
+/// Reads a folder that holds the files of both agents.
+fn read(root: &Path) -> Vec<Conversation> {
+    let mut paths = Paths::new(root.to_owned(), root, root);
+    paths.claude_home = root.to_owned();
+    paths.codex_home = root.to_owned();
+    let rows = read_conversations(&paths, &mut Default::default()).unwrap();
+    rows.iter().map(|row| Conversation::clone(row)).collect()
 }
 
 #[test]
@@ -28,7 +37,7 @@ fn claude_reads_messages_titles_and_relocated_folder() {
 {"type":"user"
 "#,
     );
-    let rows = read_claude(root.path()).unwrap();
+    let rows = read(root.path());
     let row = &rows[0];
     assert_eq!(row.agent, Agent::Claude);
     assert_eq!(row.id, "a");
@@ -38,45 +47,9 @@ fn claude_reads_messages_titles_and_relocated_folder() {
     assert_eq!(row.agent_title.as_deref(), Some("Generated"));
     assert_eq!(row.native_title.as_deref(), Some("Native rename"));
     assert_eq!(row.first_message.as_deref(), Some("first question"));
-    assert_eq!(row.preview.len(), 2);
-    assert_eq!(row.preview[1].role, Role::Assistant);
-    assert_eq!(row.preview[1].text, "answer");
-}
-
-#[test]
-fn claude_uses_history_for_legacy_rows_and_reads_every_entrypoint() {
-    let root = tempdir_in(".").unwrap();
-    write(
-        root.path(),
-        "history.jsonl",
-        r#"
-{"sessionId":"old","project":"/a-b/c","display":"older prompt","timestamp":1735689600000}
-{"sessionId":"old","project":"/a-b/c","display":"newer prompt","timestamp":1735689601000}
-{"sessionId":"script","project":"/scripts","display":"invoked","timestamp":1735689600000}
-"#,
-    );
-    write(
-        root.path(),
-        "projects/-a-b-c/old.jsonl",
-        r#"{"type":"assistant","message":{"content":"old reply"}}"#,
-    );
-    write(
-        root.path(),
-        "projects/-scripts/script.jsonl",
-        r#"{"type":"user","entrypoint":"sdk-cli","message":{"content":"invoked"}}"#,
-    );
-    write(
-        root.path(),
-        "projects/-desktop/desktop.jsonl",
-        r#"{"type":"user","sessionId":"desktop","entrypoint":"claude-desktop","cwd":"/desktop","message":{"content":"desktop prompt"}}"#,
-    );
-    let rows = read_claude(root.path()).unwrap();
-    let old = rows.iter().find(|row| row.id == "old").unwrap();
-    assert_eq!(old.folder, Path::new("/a-b/c"));
-    assert_eq!(old.first_message.as_deref(), Some("older prompt"));
-    assert_eq!(old.updated_at_ms, 1_735_689_601_000);
-    assert!(rows.iter().any(|row| row.id == "desktop"));
-    assert!(rows.iter().any(|row| row.id == "script"));
+    assert_eq!(row.messages().len(), 2);
+    assert_eq!(row.messages()[1].role, Role::Assistant);
+    assert_eq!(row.messages()[1].text, "answer");
 }
 
 #[test]
@@ -119,7 +92,7 @@ INSERT INTO threads VALUES
 {"timestamp":"2025-01-01T00:00:03Z","type":"event_msg","payload":{"type":"agent_message","message":"answer"}}
 "#,
     );
-    let rows = read_codex(root.path()).unwrap();
+    let rows = read(root.path());
     assert_eq!(rows.len(), 3);
     let cli = rows.iter().find(|row| row.id == "cli").unwrap();
     assert_eq!(cli.agent, Agent::Codex);
@@ -128,7 +101,7 @@ INSERT INTO threads VALUES
     assert_eq!(cli.agent_title.as_deref(), Some("Index title"));
     assert_eq!(cli.first_message.as_deref(), Some("first question"));
     assert_eq!(
-        cli.preview
+        cli.messages()
             .iter()
             .map(|m| m.text.as_str())
             .collect::<Vec<_>>(),
@@ -152,11 +125,11 @@ fn codex_reads_rollout_only_and_archived_sessions_and_bounds_the_preview() {
 {{"timestamp":"2025-01-01T00:00:0{i}Z","type":"response_item","payload":{{"type":"message","role":"user","content":[{{"type":"input_text","text":"question {i}"}}]}}}}"#));
     }
     write(root.path(), "archived_sessions/rollout.jsonl", &body);
-    let rows = read_codex(root.path()).unwrap();
+    let rows = read(root.path());
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].first_message.as_deref(), Some("question 1"));
-    assert_eq!(rows[0].preview.len(), 5);
-    assert_eq!(rows[0].preview[0].text, "question 3");
+    assert_eq!(rows[0].messages().len(), 5);
+    assert_eq!(rows[0].messages()[0].text, "question 3");
     assert_eq!(rows[0].updated_at_ms, 1_735_689_607_000);
 }
 
@@ -164,8 +137,7 @@ fn codex_reads_rollout_only_and_archived_sessions_and_bounds_the_preview() {
 fn absent_agent_directories_are_empty() {
     let root = tempdir_in(".").unwrap();
     let absent = root.path().join("absent");
-    assert!(read_claude(&absent).unwrap().is_empty());
-    assert!(read_codex(&absent).unwrap().is_empty());
+    assert!(read(&absent).is_empty());
 }
 
 #[test]
@@ -179,8 +151,8 @@ fn codex_reads_structured_assistant_text_without_a_duplicate_response_row() {
 {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","content":[{"type":"Text","text":"Structured reply"}]}}}
 "#,
     );
-    let rows = read_codex(root.path()).unwrap();
-    assert_eq!(rows[0].preview[0].text, "Structured reply");
+    let rows = read(root.path());
+    assert_eq!(rows[0].messages()[0].text, "Structured reply");
 }
 
 #[test]
@@ -195,10 +167,10 @@ fn claude_skips_local_commands_and_removes_reminders_from_preview() {
 {"type":"user","message":{"content":"<system-reminder>context</system-reminder>\n actual prompt \n<system-reminder>more context</system-reminder>"}}
 "#,
     );
-    let row = read_claude(root.path()).unwrap().pop().unwrap();
+    let row = read(root.path()).pop().unwrap();
     assert_eq!(row.first_message.as_deref(), Some("actual prompt"));
-    assert_eq!(row.preview.len(), 1);
-    assert_eq!(row.preview[0].text, "actual prompt");
+    assert_eq!(row.messages().len(), 1);
+    assert_eq!(row.messages()[0].text, "actual prompt");
 }
 
 #[test]
@@ -232,12 +204,12 @@ fn codex_uses_the_newest_state_file_and_sees_committed_wal_rows() {
         INSERT INTO threads VALUES('fresh', '/newer');",
         )
         .unwrap();
-    let rows = read_codex(root.path()).unwrap();
+    let rows = read(root.path());
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, "fresh");
 }
 
-fn parent(row: &sheepdg::Conversation) -> Option<&str> {
+fn parent(row: &Conversation) -> Option<&str> {
     row.parent.as_ref().map(|parent| parent.id.as_str())
 }
 
@@ -301,14 +273,14 @@ fn claude_links_forks_and_subagents_to_their_conversation() {
         agent,
     );
 
-    let rows = read_claude(root.path()).unwrap();
+    let rows = read(root.path());
     let ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
     assert_eq!(
         ids,
         ["agent-a1", "agent-a2", "fork", "main", "moved", "resumed"]
     );
     assert_eq!(rows[0].title(None), Some("Survey the code"));
-    assert_eq!(rows[0].preview.len(), 2);
+    assert_eq!(rows[0].messages().len(), 2);
     assert_eq!(rows[1].title(None), Some("look around"));
     for (row, expected, subagent) in [
         (&rows[0], Some("main"), true),
@@ -320,7 +292,7 @@ fn claude_links_forks_and_subagents_to_their_conversation() {
     ] {
         assert_eq!((parent(row), row.subagent), (expected, subagent), "{row:?}");
     }
-    assert_eq!(rows[3].preview.len(), 1);
+    assert_eq!(rows[3].messages().len(), 1);
 }
 
 #[test]
@@ -363,7 +335,7 @@ fn codex_links_threads_from_rollouts_and_the_database() {
     )
     .unwrap();
 
-    let rows = read_codex(root.path()).unwrap();
+    let rows = read(root.path());
     let links: Vec<_> = rows
         .iter()
         .map(|row| (row.id.as_str(), parent(row)))

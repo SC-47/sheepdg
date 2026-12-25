@@ -9,7 +9,6 @@ use crate::{ensure, error::Result};
 use crate::i18n::text;
 use crate::{
     codex::pending_thread_links,
-    read_codex,
     trash::{delete_records, CodexDelete},
     Agent, Config, HcTerminal, Herdr, Paths, Store,
 };
@@ -91,7 +90,7 @@ pub fn run(
         .trashed_sessions()
         .filter(|(_, deleted_at)| *deleted_at < trash_before)
         .map(|(key, deleted_at)| (key, Some(deleted_at)));
-    let codex_rows = read_codex(&paths.codex_home)?;
+    let codex_rows = crate::codex::list(&paths.codex_home, &mut Default::default())?;
     // Codex deletes a conversation together with all those below it.
     let parents: BTreeMap<_, _> = codex_rows
         .iter()

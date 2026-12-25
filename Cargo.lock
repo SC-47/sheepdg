@@ -1473,6 +1473,7 @@ dependencies = [
  "getrandom 0.4.3",
  "insta",
  "libc",
+ "memchr",
  "portable-pty",
  "ratatui",
  "regex",

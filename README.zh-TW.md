@@ -92,7 +92,7 @@ sheepdg 分成左右兩欄。左欄是對話清單，右欄顯示所選對話：
 | `c` | 從資料夾或對話列開啟「開新對話」選單。 |
 | Ctrl+E 或 `]`、Ctrl+Y 或 `[` | 向下或向上捲動預覽一行。 |
 | `/` | 搜尋標題和資料夾路徑。可輸入或貼上關鍵字，Backspace 刪除最後一個字元。Enter 保留篩選並回到清單操作。Esc 清除搜尋。 |
-| `f` | 在主清單切換全文搜尋。全文搜尋也會比對使用者與助理訊息、工具呼叫與結果，以及思考內容。比對完整片語且不區分大小寫，預覽會顯示命中片段。 |
+| `f` | 在主清單切換全文搜尋。輸入關鍵字後按 Enter，會一併比對使用者與助理訊息、工具呼叫與結果，以及思考內容。比對完整片語且不區分大小寫，預覽會顯示命中片段。 |
 | `r` | 更新清單，也適用於排程、垃圾桶和隱藏資料夾。 |
 | `gs` | 從主清單開啟「排程」。 |
 | `gu` | 從主清單開啟「使用額度」。 |
@@ -170,7 +170,7 @@ Codex 還有重置次數時，按 `3` 或點「使用一次重置」，可先查
 - 設定存在 `config.toml`，改名、資料夾偏好及垃圾桶存在 `state.json`。
 - Linux 的設定檔位於 `$XDG_CONFIG_HOME/sheepdg`（預設 `~/.config/sheepdg`），狀態檔位於 `$XDG_DATA_HOME/sheepdg`（預設 `~/.local/share/sheepdg`）。
 - macOS 的兩個檔案都位於 `~/Library/Application Support/sheepdg`。
-- Claude Code 的對話紀錄和輸入歷史來自 `~/.claude` 下的 `projects/` 和 `history.jsonl`。可用 `CLAUDE_CONFIG_DIR` 指定其他根目錄。
+- Claude Code 的對話紀錄來自 `~/.claude` 下的 `projects/`。可用 `CLAUDE_CONFIG_DIR` 指定其他根目錄。
 - Codex 對話資訊來自最新的 `state_*.sqlite` 和 `session_index.jsonl`。對話紀錄來自 `sessions/`、`archived_sessions/`，以及資料庫列出的路徑。預設根目錄為 `~/.codex`，可用 `CODEX_HOME` 指定其他路徑。
 
 在「管理」選 **7** 可在英文與繁體中文之間切換，選擇會儲存到 `config.toml`。也可以手動修改設定檔最外層的 `language`，`"en"` 為英文（預設），`"zh-TW"` 為繁體中文。手動修改後會在下次執行 sheepdg 時生效。這項設定也適用於命令列說明與清理輸出。

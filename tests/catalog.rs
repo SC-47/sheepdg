@@ -20,7 +20,7 @@ fn session(agent: Agent, id: &str, folder: &Path, at: i64) -> Conversation {
         first_message: Some("first prompt".into()),
         native_title: None,
         agent_title: None,
-        preview: Vec::new(),
+        transcript: None,
         parent: None,
         subagent: false,
     }

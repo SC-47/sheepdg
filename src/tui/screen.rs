@@ -439,14 +439,15 @@ impl App {
             Some(Row::Conversation { entry }) => self.matched_snippet(entry),
             _ => None,
         };
+        let messages = self.preview.as_ref().map_or(&[][..], |(_, _, rows)| rows);
         let text = match (hit, row) {
             (Some(hit), _) => vec![
                 Line::from(text::SEARCH_MATCH.get(self.language)).bold(),
                 Line::from(hit),
             ],
-            (None, Some(Row::Conversation { entry })) if !entry.conversation.preview.is_empty() => {
+            (None, Some(Row::Conversation { entry })) if !messages.is_empty() => {
                 let mut lines = Vec::new();
-                for message in &entry.conversation.preview {
+                for message in messages {
                     let role = match message.role {
                         Role::User => text::YOU.get(self.language),
                         Role::Assistant => agent_name(entry.conversation.agent, self.language),

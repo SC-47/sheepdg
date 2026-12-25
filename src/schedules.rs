@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::{
     error::Result,
     i18n::{text, LocalizedContext},
-    source::entries,
+    transcript::entries,
     Paths,
 };
 

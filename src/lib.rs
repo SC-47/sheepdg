@@ -4,11 +4,9 @@ mod claude;
 mod codex;
 mod model;
 mod search;
-mod source;
+mod transcript;
 mod worker;
 
-pub use claude::read_claude;
-pub use codex::read_codex;
 pub use model::{Agent, Conversation, Message, Role, SessionKey};
 
 pub mod error;
@@ -26,7 +24,7 @@ pub mod reload;
 pub mod schedules;
 mod watch;
 
-pub use catalog::{Catalog, FolderGroup, ListedConversation};
+pub use catalog::{read_conversations, Catalog, FolderGroup, ListedConversation};
 pub use hc::{now_ms, HcClient, HcStatus, HcTerminal, Herdr, OpenedTerminal, StartTerminal};
 
 pub mod awake;

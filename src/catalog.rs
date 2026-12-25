@@ -8,9 +8,8 @@ use std::{
 use crate::error::Result;
 
 use crate::{
-    claude::read_claude_with_text,
-    codex::read_codex_with_text,
     hc::{link_live_threads, match_pending_threads},
+    transcript::Transcripts,
     Agent, Conversation, HcTerminal, Herdr, Paths, SessionKey, State, Store,
 };
 
@@ -19,12 +18,11 @@ const FOLDER_LIMIT: usize = 5;
 pub struct Catalog {
     incognito: PathBuf,
     state: State,
-    conversations: Arc<[Arc<Conversation>]>,
+    conversations: Vec<Arc<Conversation>>,
     live: BTreeMap<SessionKey, HcTerminal>,
     shells: Vec<HcTerminal>,
     idle: Vec<String>,
     working: bool,
-    search_text: Option<crate::search::Index>,
 }
 
 #[derive(Clone)]
@@ -176,12 +174,13 @@ pub(crate) fn release_scan_pages() {
 
 impl Catalog {
     pub fn load(paths: &Paths, hc: &impl Herdr) -> Result<Self> {
-        Self::load_with_text(paths, hc, false)
-    }
-
-    pub fn load_with_text(paths: &Paths, hc: &impl Herdr, index_text: bool) -> Result<Self> {
-        Self::reload_history(paths, index_text, &[], &mut Default::default(), None)?
-            .with_live_terminals(paths, hc, hc.live_terminals()?)
+        let conversations = read_conversations(paths, &mut BTreeMap::new())?;
+        let state = Store::new(paths).load()?;
+        Self::from_rows(paths, state, conversations, Vec::new()).with_live_terminals(
+            paths,
+            hc,
+            hc.live_terminals()?,
+        )
     }
 
     pub(crate) fn with_live_terminals(
@@ -229,80 +228,18 @@ impl Catalog {
         }
         link_live_threads(hc, &mut terminals, links)?;
         self.set_terminals(terminals);
-        if let Some(index) = &mut self.search_text {
-            index.hide_incognito(&self.state);
-        }
         Ok(self)
     }
 
-    pub(crate) fn shared_history(&self) -> Arc<[Arc<Conversation>]> {
-        self.conversations.clone()
-    }
-
-    pub(crate) fn reload_history(
-        paths: &Paths,
-        index_text: bool,
-        previous: &[Arc<Conversation>],
-        cache: &mut HistoryCache,
-        codex_fingerprint: Option<u64>,
-    ) -> Result<Self> {
-        // Both readers emit rows ordered by agent and session ID. Compare the
-        // newly parsed contents before sharing an allocation with the UI.
-        let share = |row: Conversation| {
-            let key = (row.agent, row.id.as_str());
-            let pos = previous.binary_search_by(|old| (old.agent, old.id.as_str()).cmp(&key));
-            if let Ok(i) = pos {
-                if *previous[i] == row {
-                    return previous[i].clone();
-                }
-            }
-            Arc::new(row)
-        };
-        let state = Store::new(paths).load()?;
-        let mut index = index_text
-            .then(|| crate::search::IndexBuilder::new(paths.incognito_folder(), &state))
-            .transpose()?;
-        let reuse = |id: &str| {
-            let key = (crate::Agent::Claude, id);
-            previous
-                .binary_search_by(|old| (old.agent, old.id.as_str()).cmp(&key))
-                .ok()
-                .map(|i| previous[i].clone())
-        };
-        let mut conversations = read_claude_with_text(
-            &paths.claude_home,
-            index.as_mut(),
-            share,
-            Some((&mut cache.claude, &reuse)),
-        )?;
-        // Codex files that have not changed since the last load keep their rows.
-        let fingerprint = codex_fingerprint.filter(|_| index.is_none());
-        let codex = match cache.codex.take() {
-            Some((old, rows)) if fingerprint == Some(old) => rows,
-            _ => read_codex_with_text(&paths.codex_home, index.as_mut(), share)?,
-        };
-        if let Some(fingerprint) = fingerprint {
-            cache.codex = Some((fingerprint, codex.clone()));
-        }
-        conversations.extend(codex);
-        let search_text = index.map(|builder| builder.finish());
-        let mut catalog = Self::from_rows(paths, state, conversations.into(), Vec::new());
-        catalog.search_text = search_text;
-        release_scan_pages();
-        Ok(catalog)
-    }
-
-    pub(crate) fn indexed(&self) -> bool {
-        self.search_text.is_some()
-    }
-
-    pub(crate) fn search(
-        &self,
-        matcher: &crate::search::Matcher,
-    ) -> std::io::Result<BTreeMap<SessionKey, String>> {
-        self.search_text
-            .as_ref()
-            .map_or_else(|| Ok(BTreeMap::new()), |index| index.find(matcher))
+    /// The listed conversations, most recent first.
+    pub(crate) fn searchable(&self) -> Vec<Arc<Conversation>> {
+        let listed = self.conversations.iter();
+        let mut rows: Vec<_> = listed
+            .filter(|row| self.listed(row).is_some())
+            .cloned()
+            .collect();
+        rows.sort_by_key(|row| Reverse(row.updated_at_ms));
+        rows
     }
 
     pub fn new(
@@ -319,10 +256,10 @@ impl Catalog {
         )
     }
 
-    fn from_rows(
+    pub(crate) fn from_rows(
         paths: &Paths,
         state: State,
-        conversations: Arc<[Arc<Conversation>]>,
+        conversations: Vec<Arc<Conversation>>,
         terminals: Vec<HcTerminal>,
     ) -> Self {
         let mut catalog = Self {
@@ -333,7 +270,6 @@ impl Catalog {
             shells: Vec::new(),
             idle: Vec::new(),
             working: false,
-            search_text: None,
         };
         catalog.set_terminals(terminals);
         catalog
@@ -619,28 +555,22 @@ impl Catalog {
     }
 }
 
-/// What a reload can reuse from the previous one.
-#[derive(Default)]
-pub(crate) struct HistoryCache {
-    claude: crate::claude::ClaudeCache,
-    codex: Option<(u64, Vec<Arc<Conversation>>)>,
-}
-
-impl HistoryCache {
-    pub(crate) fn for_startup(paths: &Paths) -> Self {
-        Self {
-            claude: crate::claude::ClaudeCache::with_startup_index(
-                paths.data_dir.join("cache/claude-rows-v3.json"),
-            ),
-            codex: None,
-        }
-    }
+/// Reads the conversations of all agents, ordered by agent and ID.
+pub fn read_conversations(
+    paths: &Paths,
+    transcripts: &mut BTreeMap<Agent, Transcripts>,
+) -> Result<Vec<Arc<Conversation>>> {
+    let claude = transcripts.entry(Agent::Claude).or_default();
+    let mut rows = crate::claude::list(&paths.claude_home, claude)?;
+    let codex = transcripts.entry(Agent::Codex).or_default();
+    rows.extend(crate::codex::list(&paths.codex_home, codex)?);
+    release_scan_pages();
+    Ok(rows)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::search::Matcher;
 
     #[test]
     fn wrapper_cwd_links_private_codex_threads_without_hiding_the_folder() {
@@ -697,92 +627,19 @@ mod tests {
             .unwrap()],
             labels: RefCell::default(),
         };
-        let live = Catalog::load_with_text(&paths, &hc, true).unwrap();
+        let live = Catalog::load(&paths, &hc).unwrap();
         assert_eq!(*hc.labels.borrow(), [("t1".into(), "private".into())]);
-        // History-only searches must respect privacy after the terminal has gone.
-        let closed =
-            Catalog::reload_history(&paths, true, &[], &mut Default::default(), None).unwrap();
-        for catalog in [live, closed] {
-            let ids: Vec<_> = catalog
-                .history()
-                .map(|row| row.conversation.id.as_str())
-                .collect();
-            assert_eq!(ids, ["public"]);
-            let hits = catalog.search(&Matcher::new("needle")).unwrap();
-            assert_eq!(hits.into_values().collect::<Vec<_>>(), ["public needle"]);
-        }
-    }
-
-    #[test]
-    fn reload_shares_unchanged_rows_and_refreshes_older_indexed_messages() {
-        let root = tempfile::tempdir_in(".").unwrap();
-        let home = root.path().canonicalize().unwrap();
-        let paths = Paths::new(home.clone(), &home, &home);
-        let project = paths.claude_home.join("projects/demo");
-        std::fs::create_dir_all(&project).unwrap();
-        let path = project.join("session.jsonl");
-        let transcript = |older: &str, latest: &str| {
-            let mut data = String::new();
-            for content in ["first", older, "three", "four", "five", "six", latest] {
-                let row = serde_json::json!({
-                    "type": "user", "cwd": "/demo", "message": {"content": content}
-                });
-                data.push_str(&row.to_string());
-                data.push('\n');
-            }
-            std::fs::write(&path, data).unwrap();
+        // The conversation stays private after its terminal has gone.
+        let nothing = FakeHerdr {
+            terminals: Vec::new(),
+            labels: RefCell::default(),
         };
-
-        transcript("before", "last");
-        let first =
-            Catalog::reload_history(&paths, true, &[], &mut Default::default(), None).unwrap();
-        transcript("after", "last");
-        let mut cache = HistoryCache::default();
-        let second =
-            Catalog::reload_history(&paths, true, &first.conversations, &mut cache, None).unwrap();
-        assert!(Arc::ptr_eq(
-            &first.conversations[0],
-            &second.conversations[0]
-        ));
-        assert!(second.search(&Matcher::new("before")).unwrap().is_empty());
-        assert_eq!(second.search(&Matcher::new("after")).unwrap().len(), 1);
-
-        let third = Catalog::reload_history(&paths, false, &second.conversations, &mut cache, None)
-            .unwrap();
-        transcript("after", "edited");
-        let fourth =
-            Catalog::reload_history(&paths, false, &third.conversations, &mut cache, None).unwrap();
-        assert_eq!(
-            fourth.conversations[0].preview.last().unwrap().text,
-            "edited"
-        );
-        assert_eq!(third.conversations[0].preview.last().unwrap().text, "last");
-
-        // Unchanged transcripts are shared without parsing them again.
-        let fifth = Catalog::reload_history(&paths, false, &fourth.conversations, &mut cache, None)
-            .unwrap();
-        assert!(Arc::ptr_eq(
-            &fourth.conversations[0],
-            &fifth.conversations[0]
-        ));
-
-        // Appended rows are parsed on top of the earlier rows.
-        let mut data = std::fs::read_to_string(&path).unwrap();
-        data.push_str(
-            &serde_json::json!({"type": "user", "cwd": "/demo", "message": {"content": "appended"}})
-                .to_string(),
-        );
-        data.push('\n');
-        std::fs::write(&path, data).unwrap();
-        let sixth =
-            Catalog::reload_history(&paths, false, &fifth.conversations, &mut cache, None).unwrap();
-        let texts: Vec<_> = sixth.conversations[0]
-            .preview
-            .iter()
-            .map(|message| message.text.as_str())
-            .collect();
-        assert_eq!(texts.last(), Some(&"appended"));
-        assert_eq!(texts.iter().filter(|text| **text == "edited").count(), 1);
+        let closed = Catalog::load(&paths, &nothing).unwrap();
+        for catalog in [live, closed] {
+            let ids: Vec<_> = catalog.history().map(|row| &row.conversation.id).collect();
+            assert_eq!(ids, ["public"]);
+            assert_eq!(catalog.searchable().len(), 1);
+        }
     }
 
     #[test]

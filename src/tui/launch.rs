@@ -152,7 +152,7 @@ mod tests {
             first_message: None,
             created_at_ms: 0,
             updated_at_ms: 0,
-            preview: Vec::new(),
+            transcript: None,
             parent: None,
             subagent: false,
         };
@@ -210,7 +210,7 @@ mod tests {
             first_message: None,
             created_at_ms: 0,
             updated_at_ms: 0,
-            preview: Vec::new(),
+            transcript: None,
             parent: None,
             subagent: false,
         };

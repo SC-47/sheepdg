@@ -8,8 +8,8 @@ use ratatui::{layout::Rect, widgets::ListState, Frame};
 
 use crate::i18n::{text, Language};
 use crate::schedules::{Schedule, ScheduleChange, ScheduleKey};
-use crate::search::Matcher;
-use crate::{Agent, Catalog, HcTerminal, ListedConversation, OpenedTerminal, SessionKey};
+use crate::search::{Matcher, Progress, Search};
+use crate::{Agent, Catalog, HcTerminal, ListedConversation, Message, OpenedTerminal, SessionKey};
 use browser::FolderBrowser;
 pub use keys::KeyChanges;
 use keys::{Keymap, Shortcut};
@@ -70,7 +70,6 @@ pub enum Action {
     Purge(SessionKey, bool),
     SaveWidth(u16),
     SaveLanguage(Language),
-    Index,
     OpenLink(String),
     Refresh,
     RefreshSchedules,
@@ -273,7 +272,9 @@ pub struct App {
     query: String,
     editing: bool,
     full_text: bool,
+    /// What a search through whole conversations found.
     matches: BTreeMap<SessionKey, String>,
+    search: Option<Search>,
     matcher: Option<Matcher>,
     menu: Option<Menu>,
     selected: usize,
@@ -288,6 +289,8 @@ pub struct App {
     schedule_list: ListState,
     schedule_log: Option<(ScheduleKey, Vec<String>)>,
     list: ListState,
+    /// The messages of the conversation that was shown last, and its age.
+    preview: Option<(SessionKey, i64, Vec<Message>)>,
     preview_back: usize,
     page_height: usize,
     pending_sequence: Option<char>,
@@ -316,6 +319,7 @@ impl App {
             editing: false,
             full_text: false,
             matches: BTreeMap::new(),
+            search: None,
             matcher: None,
             menu: None,
             selected: 0,
@@ -329,6 +333,7 @@ impl App {
             schedule_list: ListState::default(),
             schedule_log: None,
             list: ListState::default(),
+            preview: None,
             preview_back: 0,
             page_height: 1,
             pending_sequence: None,
@@ -443,7 +448,7 @@ impl App {
 
     fn matches_content(&self, row: &ListedConversation<'_>, matcher: &Matcher) -> bool {
         row.title.is_some_and(|title| matcher.is_match(title))
-            || (self.full_text && self.contains_text(row, matcher))
+            || self.matches.contains_key(&row.conversation.key())
     }
 
     fn tree_matches(&self, row: &ListedConversation<'_>, matcher: &Matcher) -> bool {
@@ -500,50 +505,43 @@ impl App {
         position
     }
 
-    fn contains_text(&self, row: &ListedConversation<'_>, matcher: &Matcher) -> bool {
-        self.matches.contains_key(&row.conversation.key())
-            || Self::message_lines(row).any(|line| matcher.is_match(line))
+    fn matched_snippet(&self, row: &ListedConversation<'_>) -> Option<&str> {
+        let hit = self.matches.get(&row.conversation.key())?;
+        Some(hit)
     }
 
-    fn message_lines<'a>(row: &ListedConversation<'a>) -> impl Iterator<Item = &'a str> {
-        row.conversation
-            .first_message
-            .iter()
-            .map(String::as_str)
-            .chain(
-                row.conversation
-                    .preview
-                    .iter()
-                    .map(|message| message.text.as_str()),
-            )
-            .flat_map(str::lines)
-    }
-
-    fn matched_snippet(&self, row: &ListedConversation<'_>) -> Option<String> {
-        if !self.full_text {
-            return None;
+    /// Search whole conversations for the query, if that is turned on.
+    fn start_search(&mut self) {
+        if let Some(matcher) = self.matcher.as_ref().filter(|_| self.full_text) {
+            let rows = self.catalog.searchable();
+            self.search = Some(Search::start(matcher.clone(), rows));
+            self.status = Some(text::SEARCHING.get(self.language).into());
         }
-        let matcher = self.matcher.as_ref()?;
-        self.matches
-            .get(&row.conversation.key())
-            .cloned()
-            .or_else(|| Self::message_lines(row).find_map(|line| matcher.match_snippet(line)))
     }
 
-    fn update_matches(&mut self) {
-        self.matcher = (!self.query.trim().is_empty()).then(|| Matcher::new(self.query.trim()));
-        self.matches = self
-            .matcher
-            .as_ref()
-            .filter(|_| self.full_text)
-            .map_or_else(
-                || Ok(BTreeMap::new()),
-                |matcher| self.catalog.search(matcher),
-            )
-            .unwrap_or_else(|error| {
-                self.status = Some(text::action_failed(error).get(self.language));
-                BTreeMap::new()
-            });
+    pub fn searching(&self) -> bool {
+        self.search.is_some()
+    }
+
+    /// Returns whether the search found something or ended.
+    pub fn poll_search(&mut self) -> bool {
+        let mut found = Vec::new();
+        let finished = loop {
+            match self.search.as_ref().map(Search::poll) {
+                Some(Progress::Found(key, hit)) => found.push((key, hit)),
+                Some(Progress::Finished) => break true,
+                Some(Progress::Waiting) | None => break false,
+            }
+        };
+        if finished {
+            self.search = None;
+            self.status = None;
+        }
+        let changed = finished || !found.is_empty();
+        if changed {
+            self.preserve_selection(|app| app.matches.extend(found));
+        }
+        changed
     }
 
     pub fn selected(&self) -> Option<Row<'_>> {
@@ -575,7 +573,10 @@ impl App {
     fn update_search(&mut self, update: impl FnOnce(&mut Self)) {
         self.preserve_selection(|app| {
             update(app);
-            app.update_matches();
+            let query = app.query.trim();
+            app.matcher = (!query.is_empty()).then(|| Matcher::new(query));
+            app.matches.clear();
+            app.search = None;
         });
     }
 
@@ -596,7 +597,6 @@ impl App {
         let old_index = self.selected;
         let offset = self.list.offset();
         self.catalog = catalog;
-        self.update_matches();
         let position = previous.and_then(|(id, folder)| {
             let position = self.rows().iter().position(|row| id.matches(row));
             match &id {
@@ -624,18 +624,6 @@ impl App {
         }
         self.view_selected = self.view_selected.min(self.view_len().saturating_sub(1));
         crate::catalog::release_scan_pages();
-    }
-
-    pub fn full_text(&self) -> bool {
-        self.full_text
-    }
-
-    pub fn needs_index(&self) -> bool {
-        self.full_text && !self.catalog.indexed()
-    }
-
-    pub fn disable_full_text(&mut self) {
-        self.update_search(|app| app.full_text = false);
     }
 
     pub fn conversation(&self, key: &SessionKey) -> Option<ListedConversation<'_>> {
@@ -778,16 +766,17 @@ impl App {
                 self.open_view(View::Usage);
                 return Some(Action::RefreshUsage);
             }
-            Shortcut::Reload => return Some(Action::Refresh),
+            Shortcut::Reload => {
+                self.start_search();
+                return Some(Action::Refresh);
+            }
             Shortcut::ScrollUp => self.preview_back = self.preview_back.saturating_add(1),
             Shortcut::ScrollDown => self.preview_back = self.preview_back.saturating_sub(1),
             Shortcut::Search => self.editing = true,
             Shortcut::Escape => self.update_search(|app| app.query.clear()),
             Shortcut::FullText => {
                 self.update_search(|app| app.full_text = !app.full_text);
-                if self.needs_index() {
-                    return Some(Action::Index);
-                }
+                self.start_search();
             }
             Shortcut::CursorLeft | Shortcut::Collapse => self.collapse_tree(),
             Shortcut::CursorRight | Shortcut::Expand => self.expand_tree(),
@@ -974,7 +963,10 @@ impl App {
 
     fn search_key(&mut self, key: KeyCode, shortcut: Option<Shortcut>) {
         match shortcut {
-            Some(Shortcut::Enter) => self.editing = false,
+            Some(Shortcut::Enter) => {
+                self.editing = false;
+                self.start_search();
+            }
             Some(Shortcut::Escape) => self.update_search(|app| {
                 app.editing = false;
                 app.query.clear();
@@ -1290,6 +1282,21 @@ impl App {
         self.schedule_log = Some((key, lines));
     }
 
+    /// Reads the messages of the selected conversation if they are to be shown.
+    fn load_preview(&mut self) {
+        let Some(Row::Conversation { entry }) = self.selected().filter(|_| self.live.is_none())
+        else {
+            return;
+        };
+        let row = entry.conversation;
+        let known = self.preview.as_ref().is_some_and(|(key, at, _)| {
+            key.agent == row.agent && key.id == row.id && *at == row.updated_at_ms
+        });
+        if !known {
+            self.preview = Some((row.key(), row.updated_at_ms, row.messages()));
+        }
+    }
+
     pub fn draw(&mut self, frame: &mut Frame<'_>) {
         if matches!(self.view, View::Schedules) {
             let mut list = std::mem::take(&mut self.schedule_list);
@@ -1297,6 +1304,7 @@ impl App {
             self.schedule_list = list;
             return;
         }
+        self.load_preview();
         let mut list = std::mem::take(&mut self.list);
         self.render(frame, &mut list);
         self.list = list;
@@ -1342,7 +1350,7 @@ mod tests {
                     first_message: None,
                     created_at_ms: n,
                     updated_at_ms: n,
-                    preview: Vec::new(),
+                    transcript: None,
                     parent: None,
                     subagent: false,
                 })

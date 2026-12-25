@@ -116,7 +116,6 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
     let mut reload = RefreshQueue {
         worker,
         pending: VecDeque::new(),
-        indexing: false,
     };
     let mut app = App::new(catalog, paths.home.clone()).with_language(*language);
     app = match Config::load_keys(paths) {
@@ -139,12 +138,6 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
         screen.0.draw(|frame| app.draw(frame))?;
         let action = loop {
             let catalog_changed = reload.poll(&mut app);
-            if catalog_changed && reload.pending.is_empty() && app.needs_index() {
-                break Some(Action::Index);
-            }
-            if reload.indexing && !app.full_text() && reload.pending.is_empty() {
-                reload.request(&app, AfterRefresh::None)?;
-            }
             if let Err(error) = awake.set(app.wants_awake()) {
                 app.status(app.language().error(error.as_ref()));
             }
@@ -155,8 +148,8 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
             if catalog_changed {
                 app.sync_stream(herdr, area);
             }
-            let usage_changed = app.poll_usage();
-            if catalog_changed || stream_changed || usage_changed {
+            let work_done = app.poll_usage() | app.poll_search();
+            if catalog_changed || stream_changed || work_done {
                 screen.0.draw(|frame| app.draw(frame))?;
             }
             let event = match Pin::new(&mut events).poll_next(&mut context) {
@@ -164,8 +157,8 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
                 Poll::Ready(None) => return Ok(()),
                 Poll::Pending => {
                     // Terminal input and catalog delivery wake this thread. Only
-                    // live output and usage need periodic checks.
-                    if app.streaming() || app.usage_working() {
+                    // live output, usage and searches need periodic checks.
+                    if app.streaming() || app.usage_working() || app.searching() {
                         let _ = ready.recv_timeout(Duration::from_millis(33));
                     } else {
                         ready.recv()?;
@@ -231,10 +224,9 @@ fn perform(
         },
         Action::CloseShell(address) => {
             herdr.kill(&address)?;
-            return reload.request(
-                app,
-                AfterRefresh::Status(text::SHELL_CLOSED.get(language).into()),
-            );
+            return reload.request(AfterRefresh::Status(
+                text::SHELL_CLOSED.get(language).into(),
+            ));
         }
         Action::SaveWidth(percent) => {
             return Store::new(paths).update(|state| {
@@ -247,20 +239,12 @@ fn perform(
             links::open(&target);
             return Ok(());
         }
-        Action::Index => {
-            app.status(text::INDEXING.get(language).into());
-            if let Err(error) = reload.request(app, AfterRefresh::Index) {
-                app.disable_full_text();
-                return Err(error);
-            }
-            return Ok(());
-        }
         Action::Rename(key, title) => {
             Store::new(paths).update(|state| {
                 state.rename(&key, Some(title.trim()));
                 Ok(())
             })?;
-            return reload.request(app, AfterRefresh::None);
+            return reload.request(AfterRefresh::None);
         }
         Action::Folder(folder, change) => {
             let message = Store::new(paths).update(|state| {
@@ -282,28 +266,24 @@ fn perform(
                     }
                 })
             })?;
-            return reload.request(app, AfterRefresh::Status(message.get(language).into()));
+            return reload.request(AfterRefresh::Status(message.get(language).into()));
         }
         Action::Trash(key, close) => {
             move_to_trash(paths, herdr, &key, close)?;
-            return reload.request(
-                app,
-                AfterRefresh::Status(text::MOVED_TO_TRASH.get(language).into()),
-            );
+            return reload.request(AfterRefresh::Status(
+                text::MOVED_TO_TRASH.get(language).into(),
+            ));
         }
         Action::Restore(key) => {
             Store::new(paths).update(|state| {
                 state.restore(&key);
                 Ok(())
             })?;
-            return reload.request(
-                app,
-                AfterRefresh::Status(text::RESTORED.get(language).into()),
-            );
+            return reload.request(AfterRefresh::Status(text::RESTORED.get(language).into()));
         }
         Action::Purge(key, close) => {
             purge_trash(paths, herdr, &CodexCli, &key, close)?;
-            return reload.request(app, AfterRefresh::Status(text::PURGED.get(language).into()));
+            return reload.request(AfterRefresh::Status(text::PURGED.get(language).into()));
         }
         Action::SaveKeepAwake(on) => {
             return Config::save_keep_awake(paths, on);
@@ -311,10 +291,9 @@ fn perform(
         Action::SaveKeys(keys) => return Config::save_keys(paths, &keys),
         Action::CloseIdle(addresses) => {
             let closed = cleanup::close_idle(herdr, &addresses)?;
-            return reload.request(
-                app,
-                AfterRefresh::Status(text::closed_idle(closed).get(language)),
-            );
+            return reload.request(AfterRefresh::Status(
+                text::closed_idle(closed).get(language),
+            ));
         }
         Action::RefreshUsage => {
             app.start_usage(paths);
@@ -357,12 +336,12 @@ fn perform(
             app.show_schedule_log(key, lines);
             return Ok(());
         }
-        Action::Refresh => return reload.request(app, AfterRefresh::None),
+        Action::Refresh => return reload.request(AfterRefresh::None),
         Action::Quit => return Ok(()),
     };
     let after = AfterRefresh::Launch(opened.address.clone());
     app.open_terminal(opened, new_session);
-    let refresh = reload.request(app, after);
+    let refresh = reload.request(after);
     if let Err(error) = refresh {
         app.append_status(text::refresh_failed(language.error(error.as_ref())).get(language));
     }
@@ -378,7 +357,6 @@ fn refresh_schedules(app: &mut App, paths: &Paths) {
 
 enum AfterRefresh {
     None,
-    Index,
     Launch(String),
     Status(String),
 }
@@ -386,14 +364,11 @@ enum AfterRefresh {
 struct RefreshQueue {
     worker: CatalogReloader,
     pending: VecDeque<AfterRefresh>,
-    /// Whether the worker still indexes the full text.
-    indexing: bool,
 }
 
 impl RefreshQueue {
-    fn request(&mut self, app: &App, after: AfterRefresh) -> Result<()> {
-        self.indexing = app.full_text();
-        self.worker.request(self.indexing)?;
+    fn request(&mut self, after: AfterRefresh) -> Result<()> {
+        self.worker.request()?;
         self.pending.push_back(after);
         Ok(())
     }
@@ -418,16 +393,12 @@ impl RefreshQueue {
                 app.replace_catalog(catalog);
                 match after {
                     AfterRefresh::None => {}
-                    AfterRefresh::Index => app.clear_status(),
                     AfterRefresh::Launch(address) => app.select_opened_shell(&address),
                     AfterRefresh::Status(message) => app.status(message),
                 }
             }
             Err(error) => {
                 let message = app.language().error(error.as_ref());
-                if matches!(after, AfterRefresh::Index) {
-                    app.disable_full_text();
-                }
                 match after {
                     AfterRefresh::Launch(_) => {
                         app.append_status(text::refresh_failed(message).get(app.language()));

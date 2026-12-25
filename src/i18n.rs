@@ -337,7 +337,7 @@ pub mod text {
         LANGUAGE_HELP => "Set language = \"en\" (default) or \"zh-TW\" in config.toml.", "在 config.toml 設定 language = \"en\"（預設）或 \"zh-TW\"。";
         MISSING_CONVERSATION => "Conversation not found", "找不到這筆對話";
         ALREADY_TRASHED => "Conversation is already in Trash", "對話已在垃圾桶";
-        INDEXING => "Reading full conversation text…", "正在讀取對話全文…";
+        SEARCHING => "Searching all conversations…", "正在搜尋所有對話…";
         PATH_REQUIRED => "Enter a folder path", "請輸入資料夾路徑";
         NOT_A_FOLDER => "The specified path is not a folder", "指定路徑不是資料夾";
         PINNED => "Folder pinned", "已釘選";

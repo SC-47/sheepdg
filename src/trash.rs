@@ -11,8 +11,8 @@ use tempfile::NamedTempFile;
 
 use crate::i18n::{text, LocalizedContext};
 use crate::{
-    codex::pending_thread_links, hc::link_live_threads, now_ms, source::entries, Agent, HcTerminal,
-    Herdr, Paths, SessionKey, Store,
+    codex::pending_thread_links, hc::link_live_threads, now_ms, transcript::entries, Agent,
+    HcTerminal, Herdr, Paths, SessionKey, Store,
 };
 
 pub trait CodexDelete {

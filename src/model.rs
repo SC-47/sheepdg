@@ -9,6 +9,15 @@ pub enum Agent {
     Codex,
 }
 
+impl Agent {
+    pub(crate) fn format(self) -> &'static crate::transcript::Format {
+        match self {
+            Self::Claude => &crate::claude::FORMAT,
+            Self::Codex => &crate::codex::FORMAT,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct SessionKey {
     pub agent: Agent,
@@ -39,8 +48,8 @@ pub struct Conversation {
     pub created_at_ms: i64,
     /// Unix time in milliseconds.
     pub updated_at_ms: i64,
-    /// The most recent visible text messages in transcript order.
-    pub preview: Vec<Message>,
+    /// The file that holds the messages.
+    pub transcript: Option<PathBuf>,
     /// The conversation this one was forked from or started by.
     pub parent: Option<SessionKey>,
     /// Whether this is a Claude Code subagent, which cannot be resumed on its own.
@@ -48,11 +57,36 @@ pub struct Conversation {
 }
 
 impl Conversation {
+    pub fn new(agent: Agent, id: &str) -> Self {
+        Self {
+            agent,
+            id: id.to_owned(),
+            folder: PathBuf::new(),
+            native_title: None,
+            agent_title: None,
+            first_message: None,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+            transcript: None,
+            parent: None,
+            subagent: false,
+        }
+    }
+
     pub fn key(&self) -> SessionKey {
         SessionKey {
             agent: self.agent,
             id: self.id.clone(),
         }
+    }
+
+    /// The most recent messages, oldest first.
+    pub fn messages(&self) -> Vec<Message> {
+        let read = |path| crate::transcript::preview(path, self.agent.format(), self).ok();
+        self.transcript
+            .as_deref()
+            .and_then(read)
+            .unwrap_or_default()
     }
 
     pub fn title<'a>(&'a self, rename: Option<&'a str>) -> Option<&'a str> {

@@ -92,7 +92,7 @@ sheepdg shows two panes. The conversation list is on the left. The right pane sh
 | `c` | Open the new-conversation menu from a folder or conversation row. |
 | Ctrl+E or `]`, Ctrl+Y or `[` | Scroll the preview down or up one line. |
 | `/` | Search titles and folder paths. Type or paste a query. Backspace removes its last character. Enter keeps the filter and returns to navigation. Esc clears it. |
-| `f` | Toggle full-text search from the main list. It also searches user and assistant messages, tool calls and results, and thinking blocks for an exact phrase, ignoring case. The preview shows a matching excerpt. |
+| `f` | Toggle full-text search from the main list. Enter then also searches user and assistant messages, tool calls and results, and thinking blocks for an exact phrase, ignoring case. The preview shows a matching excerpt. |
 | `r` | Reload the list, including in Schedules, Trash, and Hidden Folders. |
 | `gs` | Open Schedules from the main list. |
 | `gu` | Open Usage limits from the main list. |
@@ -170,7 +170,7 @@ Schedules lists your own systemd timers from `~/.config/systemd/user`, with thei
 - Settings are stored in `config.toml`. Renames, folder preferences, and Trash are stored in `state.json`.
 - On Linux, config is under `$XDG_CONFIG_HOME/sheepdg` (default `~/.config/sheepdg`) and state is under `$XDG_DATA_HOME/sheepdg` (default `~/.local/share/sheepdg`).
 - Both files are under `~/Library/Application Support/sheepdg` on macOS.
-- Claude Code transcripts and input history come from `projects/` and `history.jsonl` under `~/.claude`. Override this root with `CLAUDE_CONFIG_DIR`.
+- Claude Code transcripts come from `projects/` under `~/.claude`. Override this root with `CLAUDE_CONFIG_DIR`.
 - Codex reads thread metadata from the latest `state_*.sqlite` and from `session_index.jsonl`. It reads transcripts from `sessions/`, `archived_sessions/`, and the paths listed in the database. The default root is `~/.codex`. Override it with `CODEX_HOME`.
 
 Choose option **7** in Manage to switch between English and Traditional Chinese. The choice is saved to `config.toml`. You can also set the top-level `language` to `"en"` for English (the default) or `"zh-TW"` for Traditional Chinese. Manual edits take effect the next time you run sheepdg. This setting also applies to command-line help and cleanup output.
