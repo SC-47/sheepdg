@@ -2374,8 +2374,8 @@ Applies to these crates (with links to their source archives):
   https://static.crates.io/crates/serde_core/serde_core-1.0.229.crate
 - serde_derive 1.0.229
   https://static.crates.io/crates/serde_derive/serde_derive-1.0.229.crate
-- serde_json 1.0.154
-  https://static.crates.io/crates/serde_json/serde_json-1.0.154.crate
+- serde_json 1.0.157
+  https://static.crates.io/crates/serde_json/serde_json-1.0.157.crate
 - syn 2.0.119
   https://static.crates.io/crates/syn/syn-2.0.119.crate
 - syn 3.0.10
