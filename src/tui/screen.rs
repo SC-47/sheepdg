@@ -865,7 +865,11 @@ impl App {
             Menu::Input(InputKind::ScheduleTime(_), input) => (
                 text::SCHEDULE_TIME.get(self.language),
                 input.display(width.saturating_sub(2)),
-                vec![Line::from(text::SCHEDULE_TIME_NOTE.get(self.language))],
+                text::SCHEDULE_TIME_NOTE
+                    .get(self.language)
+                    .lines()
+                    .map(Line::from)
+                    .collect(),
             ),
             Menu::Input(InputKind::Rename(_), input) => (
                 text::RENAME.get(self.language),

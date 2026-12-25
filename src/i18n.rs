@@ -275,7 +275,9 @@ pub mod text {
         SCHEDULE_FAILED => "last run failed", "上次失敗";
         SYSTEM_SCHEDULE_OPTIONS => "2  Run now\n3  Change time\n4  View log", "2  立即執行\n3  修改時間\n4  查看紀錄";
         SCHEDULE_TIME => " Change time ", " 修改時間 ";
-        SCHEDULE_TIME_NOTE => "Such as 07:30 or Mon..Fri 09:00. Empty restores the original.", "例如 07:30 或 Mon..Fri 09:00。留空可還原。";
+        SCHEDULE_TIME_NOTE => "Such as 07:30, 19:30 or Mon..Fri 09:00.\nEmpty restores the original.", "例如 07:30, 19:30 或 Mon..Fri 09:00。\n留空可還原。";
+        SCHEDULE_OTHER_TRIGGERS => "This timer also starts by other rules, such as OnBootSec. Change its unit file instead", "這個計時器還有其他啟動條件（例如 OnBootSec），請直接修改它的設定檔";
+        SCHEDULE_UNTIL_RESTART => "The timer is on only until the next restart, because its file has no [Install] section", "計時器只會啟用到下次開機，因為它的設定檔沒有 [Install] 區段";
         SCHEDULE_LOG => " Latest log ", " 最近紀錄 ";
         NO_SCHEDULE_LOG => "No log entries", "沒有紀錄";
         SCHEDULE_STARTED => "Started. Press r to refresh its status.", "已開始執行，按 r 更新狀態。";

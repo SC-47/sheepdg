@@ -6,6 +6,7 @@
 use std::{
     collections::BTreeMap,
     fs, io,
+    os::unix::fs::symlink,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -20,9 +21,15 @@ use crate::{
     Paths,
 };
 
-const FINISHED: &str = "MESSAGE_ID=39f53479d3a045ac8e11786248231fbf";
-const FAILED: &str = "MESSAGE_ID=be02cf6855d2428ba40df7e9d022f03d";
+/// Journal messages about a service: it is starting, it started or finished,
+/// it could not start, and it failed later on.
+const STARTING: &str = "7d4958e842da4a758f6c1cdc7b36dcc5";
+const STARTED: &str = "39f53479d3a045ac8e11786248231fbf";
+const NOT_STARTED: &str = "be02cf6855d2428ba40df7e9d022f03d";
+const FAILED: &str = "d9b373ed55a64feb8242e02dbe79a49c";
 const LOG_LINES: &str = "200";
+/// systemd reads drop-ins by name, and the last one wins.
+const DROP_IN: &str = "zz-sheepdg.conf";
 
 fn directory(paths: &Paths) -> Option<PathBuf> {
     // The user's configuration directory, which also holds sheepdg's.
@@ -55,26 +62,45 @@ fn properties(report: &str) -> Vec<Properties> {
     report
         .split("\n\n")
         .map(|unit| {
-            unit.lines()
-                .filter_map(|line| line.split_once('='))
-                .map(|(key, value)| (key.to_owned(), value.to_owned()))
-                .collect()
+            let mut properties = Properties::new();
+            for (key, value) in unit.lines().filter_map(|line| line.split_once('=')) {
+                // A timer has one line for each of its times.
+                let known = properties.entry(key.to_owned()).or_default();
+                known.push_str(value);
+            }
+            properties
         })
-        .filter(|unit: &Properties| unit.contains_key("Id"))
+        .filter(|unit| unit.contains_key("Id"))
         .collect()
 }
 
-fn show(units: &[String]) -> Result<Option<Vec<Properties>>> {
+/// `None` also stands for the empty value systemd gives an unknown one.
+fn field<'a>(unit: &'a Properties, key: &str) -> Option<&'a str> {
+    unit.get(key)
+        .map(String::as_str)
+        .filter(|value| !value.is_empty())
+}
+
+fn show(units: &[&str]) -> Result<Option<Vec<Properties>>> {
+    if units.is_empty() {
+        return Ok(Some(Vec::new()));
+    }
     let mut args = vec![
         "--user",
         "show",
         "--timestamp=unix",
-        "--property=Id,Unit,Description,ActiveState,TimersCalendar,TimersMonotonic,\
+        "--property=Id,Unit,Description,ActiveState,UnitFileState,TimersCalendar,TimersMonotonic,\
          LastTriggerUSec,NextElapseUSecRealtime,WorkingDirectory",
         "--",
     ];
-    args.extend(units.iter().map(String::as_str));
+    args.extend(units);
     Ok(output("systemctl", &args)?.map(|report| properties(&report)))
+}
+
+fn show_timer(name: &str) -> Result<Properties> {
+    show(&[name])?
+        .and_then(|mut units| units.pop())
+        .localized_context(|| text::SCHEDULE_GONE)
 }
 
 pub(super) fn read(paths: &Paths) -> Result<Vec<Schedule>> {
@@ -84,18 +110,15 @@ pub(super) fn read(paths: &Paths) -> Result<Vec<Schedule>> {
     let mut names: Vec<_> = entries(&directory)?
         .into_iter()
         .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| name.ends_with(".timer"))
+        // A template such as `backup@.timer` runs only under other names.
+        .filter(|name| name.ends_with(".timer") && !name.ends_with("@.timer"))
         .collect();
     names.sort();
-    if names.is_empty() {
-        return Ok(Vec::new());
-    }
-    let Some(timers) = show(&names)? else {
-        return Ok(Vec::new());
-    };
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    let timers = show(&names)?.unwrap_or_default();
     let services: Vec<_> = timers
         .iter()
-        .filter_map(|timer| timer.get("Unit").cloned())
+        .filter_map(|timer| field(timer, "Unit"))
         .collect();
     let services: BTreeMap<_, _> = show(&services)?
         .unwrap_or_default()
@@ -105,54 +128,55 @@ pub(super) fn read(paths: &Paths) -> Result<Vec<Schedule>> {
     Ok(timers
         .iter()
         .map(|timer| {
-            let service = timer.get("Unit").and_then(|name| services.get(name));
-            let last = timer.get("Unit").and_then(|name| last_result(name));
+            let service = field(timer, "Unit").and_then(|name| services.get(name));
+            let last = field(timer, "Unit").and_then(last_run);
             schedule(&directory, timer, service, last)
         })
         .collect())
+}
+
+/// A timer's times as in "{ OnCalendar=*-*-* 07:00:00 ; next_elapse=@1798153200 }".
+fn triggers<'a>(timer: &'a Properties, key: &str) -> impl Iterator<Item = &'a str> {
+    field(timer, key)
+        .unwrap_or_default()
+        .split("{ ")
+        .filter_map(|trigger| trigger.split(" ; ").next())
+        .filter(|trigger| !trigger.is_empty())
+        .map(|trigger| trigger.strip_prefix("OnCalendar=").unwrap_or(trigger))
 }
 
 fn schedule(
     directory: &Path,
     timer: &Properties,
     service: Option<&Properties>,
-    last_succeeded: Option<bool>,
+    last: Option<Run>,
 ) -> Schedule {
-    let field = |unit: Option<&Properties>, key: &str| {
-        unit.and_then(|unit| unit.get(key))
-            .filter(|value| !value.is_empty())
-            .cloned()
-    };
     let time = |key| {
-        let seconds: i64 = field(Some(timer), key)?.strip_prefix('@')?.parse().ok()?;
+        let seconds: i64 = field(timer, key)?.strip_prefix('@')?.parse().ok()?;
         Some(seconds.checked_mul(1000)?).filter(|at| *at > 0)
     };
+    let of_service = |key| service.and_then(|unit| field(unit, key));
     let id = timer["Id"].clone();
+    let mut rule: Vec<_> = triggers(timer, "TimersMonotonic")
+        .chain(triggers(timer, "TimersCalendar"))
+        .collect();
+    // systemd names the last one first.
+    rule.reverse();
+    let running = of_service("ActiveState").is_some_and(|state| state.starts_with("activ"));
     Schedule {
-        name: field(service, "Description").unwrap_or_else(|| id.clone()),
+        name: of_service("Description").unwrap_or(&id).to_owned(),
         key: ScheduleKey {
             source: Source::Systemd(directory.to_owned()),
             id,
         },
-        rule: field(Some(timer), "TimersCalendar")
-            .or_else(|| field(Some(timer), "TimersMonotonic"))
-            .map(|rules| {
-                // "{ OnCalendar=*-*-* 07:00:00 ; next_elapse=@1798153200 }"
-                rules
-                    .split("{ ")
-                    .filter_map(|rule| rule.split(" ; ").next())
-                    .filter(|rule| !rule.is_empty())
-                    .map(|rule| rule.strip_prefix("OnCalendar=").unwrap_or(rule))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            }),
-        enabled: field(Some(timer), "ActiveState").map(|state| state == "active"),
-        running: field(service, "ActiveState")
-            .is_some_and(|state| matches!(state.as_str(), "active" | "activating")),
-        last_succeeded,
-        last_run_ms: time("LastTriggerUSec"),
+        rule: (!rule.is_empty()).then(|| rule.join(", ")),
+        enabled: field(timer, "ActiveState").map(|state| state == "active"),
+        running,
+        last_succeeded: last.filter(|_| !running).map(|run| run.succeeded),
+        // The timer does not know of a run started by hand.
+        last_run_ms: time("LastTriggerUSec").max(last.map(|run| run.started_ms)),
         next_run_ms: time("NextElapseUSecRealtime"),
-        cwds: field(service, "WorkingDirectory")
+        cwds: of_service("WorkingDirectory")
             // "!" marks a folder that may be missing.
             .map(|path| path.trim_start_matches('!').to_owned())
             .into_iter()
@@ -160,64 +184,83 @@ fn schedule(
     }
 }
 
-/// systemd forgets results at every start, but the journal keeps them.
-fn last_result(service: &str) -> Option<bool> {
-    let unit = format!("USER_UNIT={service}");
-    let report = output(
-        "journalctl",
-        &[
-            "--user",
-            "--quiet",
-            "--no-pager",
-            "-n",
-            "1",
-            "-o",
-            "json",
-            &unit,
-            FINISHED,
-            "+",
-            &unit,
-            FAILED,
-        ],
-    )
-    .ok()??;
-    let entry: Value = serde_json::from_str(report.lines().next()?).ok()?;
-    Some(entry["JOB_RESULT"] == "done")
+#[derive(Clone, Copy)]
+struct Run {
+    started_ms: i64,
+    /// Also `false` if the computer or the service stopped before the end.
+    succeeded: bool,
+}
+
+/// systemd forgets the last run at every start, but the journal keeps it.
+fn last_run(service: &str) -> Option<Run> {
+    let mut args: Vec<String> = ["--user", "--quiet", "--no-pager", "-o", "json", "-r"]
+        .map(Into::into)
+        .into();
+    args.extend(["-n".into(), "3".into(), format!("USER_UNIT={service}")]);
+    args.extend([STARTING, STARTED, NOT_STARTED, FAILED].map(|id| format!("MESSAGE_ID={id}")));
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    latest_run(&output("journalctl", &args).ok()??)
+}
+
+/// The latest run in journal entries that start with the newest.
+fn latest_run(report: &str) -> Option<Run> {
+    let entries: Vec<Value> = report
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    // A service that keeps running reports only that it started.
+    let start = [STARTING, STARTED]
+        .iter()
+        .find_map(|id| entries.iter().find(|entry| entry["MESSAGE_ID"] == *id))?;
+    let microseconds: i64 = start["__REALTIME_TIMESTAMP"].as_str()?.parse().ok()?;
+    Some(Run {
+        started_ms: microseconds / 1000,
+        succeeded: entries.first()?["JOB_RESULT"] == "done",
+    })
 }
 
 fn service(timer: &str) -> Result<String> {
-    show(&[timer.to_owned()])?
-        .into_iter()
-        .flatten()
-        .find_map(|unit| unit.get("Unit").cloned())
+    field(&show_timer(timer)?, "Unit")
+        .map(str::to_owned)
         .localized_context(|| text::SCHEDULE_GONE)
 }
 
-fn active(timer: &str) -> Result<bool> {
-    Ok(show(&[timer.to_owned()])?
+fn is_active(timer: &Properties) -> bool {
+    field(timer, "ActiveState") == Some("active")
+}
+
+/// Stops a timer and keeps it from starting again. `disable` also removes unit
+/// files that are links, such as into a project, which would take the timer out
+/// of the list, so those are put back.
+fn pause(directory: &Path, timer: &str) -> Result<()> {
+    let links: Vec<_> = entries(directory)?
         .into_iter()
-        .flatten()
-        .any(|unit| {
-            unit.get("ActiveState")
-                .is_some_and(|state| state == "active")
-        }))
+        .filter_map(|entry| Some((fs::read_link(entry.path()).ok()?, entry.path())))
+        .collect();
+    // systemd marks a timer that loses its file while active as failed.
+    systemctl(&["stop", "--", timer])?;
+    let disabled = systemctl(&["disable", "--", timer]);
+    for (target, link) in links {
+        if fs::symlink_metadata(&link).is_err() {
+            symlink(target, link)?;
+        }
+    }
+    systemctl(&["daemon-reload"])?;
+    disabled.map(drop)
 }
 
 pub(super) fn change(directory: &Path, timer: &str, change: ScheduleChange) -> Result<()> {
     let file = directory.join(timer);
     fs::symlink_metadata(&file).localized_context(|| text::SCHEDULE_GONE)?;
     match change {
-        ScheduleChange::Toggle if active(timer)? => {
-            // `disable` also removes a unit file that is a link into a project,
-            // which would take the timer out of the list. Link it again.
-            let target = fs::read_link(&file).ok();
-            systemctl(&["disable", "--now", "--", timer])?;
-            if let Some(target) = target.filter(|_| fs::symlink_metadata(&file).is_err()) {
-                let target = directory.join(target);
-                systemctl(&["link", "--", &target.to_string_lossy()])?;
-            }
+        ScheduleChange::Toggle if is_active(&show_timer(timer)?) => pause(directory, timer)?,
+        ScheduleChange::Toggle => {
+            systemctl(&["enable", "--now", "--", timer])?;
+            crate::ensure!(
+                field(&show_timer(timer)?, "UnitFileState") == Some("enabled"),
+                text::SCHEDULE_UNTIL_RESTART.diagnostic()
+            );
         }
-        ScheduleChange::Toggle => drop(systemctl(&["enable", "--now", "--", timer])?),
         ScheduleChange::Run => {
             systemctl(&["start", "--no-block", "--", &service(timer)?])?;
         }
@@ -226,12 +269,27 @@ pub(super) fn change(directory: &Path, timer: &str, change: ScheduleChange) -> R
     Ok(())
 }
 
+/// Splits times as the list shows them, such as "07:00, 19:00". `None` if
+/// systemd would take them differently: "07:00,19:00" is 07:00 and 07:19 to it,
+/// and "Mon, Wed 09:00" is every Monday at midnight and Wednesday at nine.
+fn times(input: &str) -> Option<Vec<&str>> {
+    let times: Vec<_> = input.split(", ").collect();
+    let clear = |time: &str| {
+        let after_hour = time.split_once(':').map_or("", |(_, rest)| rest);
+        let hours_listed = after_hour
+            .split_once(',')
+            .is_some_and(|(_, next)| next.contains(':'));
+        // Only the full form that systemd itself shows has a date.
+        (time.contains('-') || !hours_listed) && (times.len() == 1 || time.contains(':'))
+    };
+    times.iter().all(|time| clear(time)).then_some(times)
+}
+
 /// Sets the time in a drop-in, or restores the unit file's own time when empty.
-/// Several times are separated by a comma and a space, as the list shows them.
 pub(super) fn set_time(directory: &Path, timer: &str, time: &str) -> Result<()> {
     let time = time.trim();
     let folder = directory.join(format!("{timer}.d"));
-    let file = folder.join("sheepdg.conf");
+    let file = folder.join(DROP_IN);
     if time.is_empty() {
         match fs::remove_file(&file) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
@@ -240,23 +298,31 @@ pub(super) fn set_time(directory: &Path, timer: &str, time: &str) -> Result<()> 
         // Fails, as it should, when the folder has other drop-ins.
         let _ = fs::remove_dir(&folder);
     } else {
-        let times: Vec<_> = time.split(", ").collect();
+        // The empty value below also drops triggers such as `OnBootSec`.
         crate::ensure!(
-            !time.contains(char::is_control)
-                && output(
-                    "systemd-analyze",
-                    &[&["calendar", "--"], &times[..]].concat()
-                )
-                .is_ok_and(|report| report.is_some()),
-            text::invalid_schedule_time(time).diagnostic()
+            triggers(&show_timer(timer)?, "TimersMonotonic")
+                .next()
+                .is_none(),
+            text::SCHEDULE_OTHER_TRIGGERS.diagnostic()
         );
+        let times = times(time)
+            .filter(|times| {
+                !time.contains(char::is_control)
+                    && output(
+                        "systemd-analyze",
+                        &[&["calendar", "--"], &times[..]].concat(),
+                    )
+                    .is_ok_and(|report| {
+                        report.is_some_and(|report| !report.contains("Next elapse: never"))
+                    })
+            })
+            .localized_context(|| text::invalid_schedule_time(time))?;
         fs::create_dir_all(&folder)?;
-        // An empty value drops the times from the unit file.
         let times = times.join("\nOnCalendar=");
         fs::write(&file, format!("[Timer]\nOnCalendar=\nOnCalendar={times}\n"))?;
     }
     systemctl(&["daemon-reload"])?;
-    if active(timer)? {
+    if is_active(&show_timer(timer)?) {
         systemctl(&["restart", "--", timer])?;
     }
     Ok(())
@@ -293,28 +359,94 @@ mod tests {
     fn reads_timer_and_service_properties() {
         let units = properties(
             "Id=digest.timer\nUnit=digest.service\nActiveState=active\n\
-             TimersCalendar={ OnCalendar=*-*-* 07:00:00 Asia/Taipei ; next_elapse=@200 } { OnCalendar=Mon 09:00 ; next_elapse=@300 }\n\
+             TimersCalendar={ OnCalendar=Mon 09:00 ; next_elapse=@300 }\n\
+             TimersCalendar={ OnCalendar=*-*-* 07:00:00 Asia/Taipei ; next_elapse=@200 }\n\
+             TimersMonotonic={ OnBootUSec=5min ; next_elapse=0 }\n\
              LastTriggerUSec=@100\nNextElapseUSecRealtime=@200\n\n\
-             Id=digest.service\nDescription=Digest\nActiveState=activating\nWorkingDirectory=!/work\n",
+             Id=digest.service\nDescription=Digest\nActiveState=failed\nWorkingDirectory=!/work\n",
         );
-        let row = schedule(Path::new("/units"), &units[0], Some(&units[1]), Some(false));
+        let failed = Run {
+            started_ms: 150_000,
+            succeeded: false,
+        };
+        let row = schedule(
+            Path::new("/units"),
+            &units[0],
+            Some(&units[1]),
+            Some(failed),
+        );
         assert_eq!(row.name, "Digest");
         assert_eq!(
             row.rule.as_deref(),
-            Some("*-*-* 07:00:00 Asia/Taipei, Mon 09:00")
+            Some("*-*-* 07:00:00 Asia/Taipei, Mon 09:00, OnBootUSec=5min")
         );
-        assert_eq!((row.enabled, row.running), (Some(true), true));
+        assert_eq!((row.enabled, row.running), (Some(true), false));
         assert_eq!(row.last_succeeded, Some(false));
         assert_eq!(
             (row.last_run_ms, row.next_run_ms),
-            (Some(100_000), Some(200_000))
+            (Some(150_000), Some(200_000))
         );
         assert_eq!(row.cwds, ["/work"]);
 
         let paused = properties("Id=digest.timer\nActiveState=inactive\nNextElapseUSecRealtime=\n");
         let row = schedule(Path::new("/units"), &paused[0], None, None);
         assert_eq!((row.enabled, row.next_run_ms), (Some(false), None));
-        assert_eq!(row.name, "digest.timer");
+        assert_eq!((row.name.as_str(), row.rule), ("digest.timer", None));
+    }
+
+    #[test]
+    fn the_latest_run_succeeded_only_if_its_last_message_says_so() {
+        let run = |messages: &[(&str, Option<&str>, i64)]| {
+            let report: Vec<_> = messages
+                .iter()
+                .map(|(id, result, at)| {
+                    serde_json::json!({"MESSAGE_ID":id, "JOB_RESULT":result,
+                        "__REALTIME_TIMESTAMP":format!("{at}000")})
+                    .to_string()
+                })
+                .collect();
+            latest_run(&report.join("\n")).map(|run| (run.started_ms, run.succeeded))
+        };
+        let done = Some("done");
+        assert_eq!(run(&[]), None);
+        assert_eq!(
+            run(&[(STARTED, done, 9), (STARTING, None, 7)]),
+            Some((7, true))
+        );
+        assert_eq!(
+            run(&[
+                (NOT_STARTED, Some("failed"), 9),
+                (FAILED, None, 8),
+                (STARTING, None, 7),
+            ]),
+            Some((7, false))
+        );
+        // The computer went down while it ran.
+        assert_eq!(
+            run(&[(STARTING, None, 7), (STARTED, done, 5), (STARTING, None, 3)]),
+            Some((7, false))
+        );
+        // A service that is not `Type=oneshot` fails after it started.
+        assert_eq!(
+            run(&[(FAILED, None, 9), (STARTED, done, 7)]),
+            Some((7, false))
+        );
+    }
+
+    #[test]
+    fn times_that_systemd_takes_differently_are_refused() {
+        for (input, expected) in [
+            ("07:30", Some(vec!["07:30"])),
+            ("daily", Some(vec!["daily"])),
+            ("*:00,30", Some(vec!["*:00,30"])),
+            ("07:00, 19:00", Some(vec!["07:00", "19:00"])),
+            ("*-*-* 07:00,30:00", Some(vec!["*-*-* 07:00,30:00"])),
+            ("07:00,19:00", None),
+            ("Mon..Fri 07:00,19:00", None),
+            ("Mon, Wed 09:00", None),
+        ] {
+            assert_eq!(times(input), expected, "{input}");
+        }
     }
 
     #[test]
@@ -329,7 +461,7 @@ mod tests {
             "Id=digest.timer\nActiveState=active\n\
              TimersCalendar={ OnCalendar=07:00 ; next_elapse=@200 }\n",
         );
-        let row = schedule(Path::new("/units"), &units[0], None, Some(true));
+        let row = schedule(Path::new("/units"), &units[0], None, None);
         let key = row.key.clone();
         let home = PathBuf::from("/fixture");
         let paths = Paths::new(home.clone(), &home, &home);
@@ -338,6 +470,11 @@ mod tests {
         app.key(Char('g'));
         assert_eq!(app.key(Char('s')), Some(Action::RefreshSchedules));
         app.update_schedules(vec![row]);
+
+        // Looking at the time without a change writes nothing.
+        for press in [Enter, Char('3'), Enter] {
+            assert_eq!(app.key(press), None);
+        }
 
         app.key(Enter);
         let run = Action::ChangeSchedule(key.clone(), ScheduleChange::Run);

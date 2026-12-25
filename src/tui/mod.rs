@@ -898,6 +898,9 @@ impl App {
                 if let Some(Menu::Input(kind, input)) = self.menu.take() {
                     return Some(match kind {
                         InputKind::Rename(session) => Action::Rename(session, input.value),
+                        InputKind::ScheduleTime(key) if input.value == self.schedule_rule(&key) => {
+                            return None;
+                        }
                         InputKind::ScheduleTime(key) => Action::SetScheduleTime(key, input.value),
                         InputKind::AddFolder => Action::AddFolder(input.value.trim().into()),
                     });
@@ -907,6 +910,14 @@ impl App {
             _ => input.key(key, shortcut),
         }
         None
+    }
+
+    fn schedule_rule(&self, key: &ScheduleKey) -> String {
+        self.schedules
+            .iter()
+            .find(|row| row.key == *key)
+            .and_then(|row| row.rule.clone())
+            .unwrap_or_default()
     }
 
     fn help_key(&mut self, shortcut: Option<Shortcut>) {
@@ -1243,15 +1254,9 @@ impl App {
                 return Some(action);
             }
             (Menu::Schedule(key, ..), KeyCode::Char('3')) if key.agent().is_none() => {
-                let rule = self
-                    .schedules
-                    .iter()
-                    .find(|row| row.key == *key)
-                    .and_then(|row| row.rule.clone())
-                    .unwrap_or_default();
                 self.menu = Some(Menu::Input(
                     InputKind::ScheduleTime(key.clone()),
-                    TextInput::new(rule),
+                    TextInput::new(self.schedule_rule(key)),
                 ));
             }
             (Menu::Schedule(key, ..), KeyCode::Char('4')) if key.agent().is_none() => {
