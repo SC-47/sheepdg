@@ -88,10 +88,14 @@ mod files {
             mpsc::Sender,
             Arc,
         },
+        time::Duration,
     };
 
     use super::Wake;
     use crate::Paths;
+
+    /// Shorter than the time between two loads of the catalog.
+    const GATHER: Duration = Duration::from_millis(500);
 
     const MASK: u32 = libc::IN_MODIFY
         | libc::IN_CLOSE_WRITE
@@ -114,7 +118,7 @@ mod files {
             .name("file-events".into())
             .stack_size(128 * 1024)
             .spawn(move || {
-                let mut buffer = [0_u8; 4096];
+                let mut buffer = [0_u8; 32 << 10];
                 loop {
                     // SAFETY: the buffer is valid for writes of its length.
                     let read = unsafe { libc::read(fd, buffer.as_mut_ptr().cast(), buffer.len()) };
@@ -134,6 +138,9 @@ mod files {
                     if wake.send(Wake::Files).is_err() {
                         break;
                     }
+                    // Agents write in bursts. Let more events arrive, so that
+                    // they are read, and folders are looked through, together.
+                    std::thread::sleep(GATHER);
                 }
                 live.store(false, Ordering::Relaxed);
                 // SAFETY: the descriptor belongs to this thread and is closed once.
