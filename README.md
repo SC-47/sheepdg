@@ -101,6 +101,7 @@ sheepdg shows two panes. The conversation list is on the left. The right pane pr
 | Ctrl+L | Switch between English and Traditional Chinese from the main list and save the choice. |
 | `r` | Reload the list, including in Schedules, Trash, and Hidden Folders. |
 | `gs` | Open Schedules from the main list. |
+| `g,` | Open the keyboard shortcut settings from the main list. |
 | `m` | Open Manage. |
 | `0` or Esc | Cancel a numbered menu or return from Schedules, Trash, Hidden Folders, or the full-width preview. Enter and `p` also close the full-width preview. Esc clears the search on the main list. |
 | F12 | Return focus to the list from the connected terminal or the preview. |
@@ -150,6 +151,8 @@ Live bash, zsh, fish, and sh terminals from Herdr appear with ● under their wo
 Incognito options require the `claude-incognito` and `codex-incognito` commands on Herdr's path. They always launch in the `incognito` folder under sheepdg's state directory, which sheepdg creates when needed. sheepdg hides that folder, its subfolders, and their conversations and shells from the main list and search. The wrappers control what the agents record.
 
 ## Schedules
+
+Press `g,` from the main list, or choose **Keyboard shortcuts** in Manage, to change any shortcut. Select one, press Enter, and press the new key, or two keys in a row for a sequence such as `gs`. If the key is already used, sheepdg names the other shortcut and waits for you to pick another key or move it. Press `R` to restore every default. Changes are stored under `[keys]` in `config.toml`. Enter, Esc, the number keys, and text-editing keys are fixed. The keys in this README are the defaults.
 
 Press `gs` from the main list to see Claude and Codex schedules. The view shows each task's rule, status, last run, next run when available, and working folders. Select a row and press Enter or Space to open its menu. Press `1` in the menu to pause or enable the schedule, or `2` to open the deletion prompt. Press `dd` on a row to open the same prompt directly, then press `1` to confirm. Press `r` to refresh or Esc to go back.
 

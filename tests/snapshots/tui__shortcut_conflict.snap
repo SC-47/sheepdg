@@ -1,0 +1,28 @@
+---
+source: tests/tui.rs
+expression: "screen(&mut app, 100, 24)"
+---
+sheepdg
+Search scope: Title / folder
+┌ Keyboard shortcuts (* changed) ──────────────────────────────────────────────────────────────────┐
+│    ↑ / k           Move up in the list or scroll up in the full-width preview or help            │
+│    ↓ / j           Move down in the list or scroll down in the full-width preview or help        │
+│    gg              Jump to the first row or the top of the full-width preview                    │
+│    G               Jump to the last row or the bottom of the full-width preview                  │
+│    Ctrl+D          Move or scroll down half a page                                               │
+┌ Shortcut conflict ─────────────────────┐f a page                                                 │
+│"f" is already used by:                 │ help down one line                                      │
+│Toggle full-text search                 │ help up one line                                        │
+│                                        │ch match, wrapping at the end                            │
+│1  Choose another key                   │search match, wrapping at the start                      │
+│2  Move it here (unsets the other)      │expand or collapse more rows                             │
+│0  Cancel                               │versation or focus the selected shell                    │
+└────────────────────────────────────────┘tion menu                                                │
+│    p               Toggle the full-width preview                                                 │
+│    /               Search titles and folders, or full text when enabled                          │
+│    f               Toggle full-text search                                                       │
+│    Ctrl+R          Toggle regular expressions                                                    │
+│    Ctrl+G          Search by describing a conversation                                           │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+Number Select  0/Esc Cancel
+F12 Back to list  ? Help  < > Resize  p Preview  m Manage  q Quit

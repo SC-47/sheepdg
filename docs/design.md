@@ -55,6 +55,12 @@ sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code 和 Codex 對話�
 - Codex 排程來自 `$CODEX_HOME/sqlite/codex.db` 的 `automations` 表格。列表以唯讀方式開啟資料庫，暫停、啟用和刪除只修改指定排程。
 - 刪除前在終端機內確認，保留 Claude 提示詞檔案與 Codex 執行紀錄。變更可能需要重新啟動對應的應用程式。
 
+## 快捷鍵
+
+- 預設採 Vim 風格。使用者的修改存在 `config.toml` 的 `[keys]`，畫面提示會跟著改變。
+- 任兩個功能不可共用按鍵，單鍵也不可與連續鍵的第一鍵相同。設定時遇到衝突必須由使用者決定。手動改壞設定檔時，全部改用預設並提出警告。
+- Enter、Esc、數字鍵和文字編輯鍵不可修改，`q` 不可失去按鍵，確保一定能操作選單和離開。
+
 ## 自動清理（`sheepdg cleanup` 子指令，systemd 使用者計時器每小時跑）
 
 - 閒置超過 24 小時的對話終端機自動關掉（`hc kill`，對話紀錄保留，之後可 resume）。判斷方式：`hc get` 的 status 是 idle，且 `status_ms` 超過 24 小時；hc 沒有最後輸入時間可查。只處理 sheepdg 開的終端機（有 `sheepdg` label）。

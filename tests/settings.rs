@@ -222,3 +222,26 @@ fn cli_localizes_help_and_usage_errors() {
         assert!(stderr.contains(hc_error));
     }
 }
+
+#[test]
+fn saving_shortcuts_keeps_other_settings_and_reset_removes_the_table() {
+    let dir = tempfile::tempdir_in(".").unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let paths = sheepdg::Paths::new(home.clone(), &home, &home);
+    std::fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &paths.config_file,
+        "language = \"zh-TW\"\n[cleanup]\nidle_hours = 3\n",
+    )
+    .unwrap();
+    let keys = [("search".to_owned(), vec!["ctrl+f".to_owned()])].into();
+    sheepdg::Config::save_keys(&paths, &keys).unwrap();
+    assert_eq!(sheepdg::Config::load_keys(&paths).unwrap(), keys);
+    let config = sheepdg::Config::load(&paths).unwrap();
+    assert_eq!(config.cleanup.idle_hours, 3);
+    assert_eq!(config.language, sheepdg::Language::TraditionalChinese);
+    sheepdg::Config::save_keys(&paths, &Default::default()).unwrap();
+    assert!(!std::fs::read_to_string(&paths.config_file)
+        .unwrap()
+        .contains("keys"));
+}

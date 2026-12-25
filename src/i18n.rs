@@ -157,7 +157,6 @@ pub mod text {
         FOOTER_HINT => "F12 Back to list  ? Help  < > Resize  p Preview  m Manage  q Quit", "F12 回清單  ? 說明  < > 調欄寬  p 預覽  m 管理  q 離開";
         TEXT_FOOTER_HINT => "F12 Back to list  < > Resize  p Preview  m Manage  q Quit", "F12 回清單  < > 調欄寬  p 預覽  m 管理  q 離開";
         LIST_FOOTER_HINT => "F12 Back to list  ? Help  Ctrl+L Language  < > Resize  p View  m Manage  q Quit", "F12 回清單  ? 說明  Ctrl+L 語言  < > 調欄寬  p 預覽  m 管理  q 離開";
-        NO_ACTIVE_SEARCH => "No active search. Press / to search.", "目前沒有搜尋。按 / 開始搜尋。";
         HELP_TITLE => " Keyboard shortcuts ", " 鍵盤快捷鍵 ";
         HELP_CLOSE => "Close", "關閉";
         SPACE_KEY => "Space", "空白";
@@ -203,8 +202,27 @@ pub mod text {
         HIDDEN_FOLDERS => " Hidden folders ", " 隱藏資料夾 ";
         NO_HIDDEN_FOLDERS => "No hidden folders", "沒有隱藏的資料夾";
         TRASH => " Trash · Date deleted ", " 垃圾桶 · 刪除日期 ";
+        KEY_KEYS => "Open the shortcut settings from the main list", "從主清單開啟快捷鍵設定";
         KEY_COLLAPSE => "Collapse child conversations or go to the parent", "收合子對話或移到上層對話";
         KEY_EXPAND => "Expand child conversations", "展開子對話";
+        KEYS_TITLE => " Keyboard shortcuts (* changed) ", " 快捷鍵（* 已修改） ";
+        KEYS_OPTION => "4  Keyboard shortcuts", "4  快捷鍵";
+        KEY_PAGE_HINT => "↑↓ Move  Enter Change  R Restore all defaults  Esc Back", "↑↓ 移動　Enter 修改　R 全部還原預設　Esc 返回";
+        KEY_CAPTURE_HINT => "Press the new key  Esc Cancel", "請按新的按鍵　Esc 取消";
+        KEY_SECOND_HINT => "Enter Use this key  or press a second key for a sequence  Esc Cancel", "Enter 使用此鍵　或再按一鍵組成連續鍵　Esc 取消";
+        KEY_MENU_TITLE => " Change shortcut ", " 修改快捷鍵 ";
+        KEY_OPTIONS => "1  Replace the key\n2  Add another key\n3  Restore this default\n4  Restore all defaults", "1  更換按鍵\n2  增加按鍵\n3  還原此項預設\n4  全部還原預設";
+        KEY_CONFLICT => " Shortcut conflict ", " 快捷鍵衝突 ";
+        KEY_CHOOSE_ANOTHER => "1  Choose another key", "1  換一個按鍵";
+        KEY_TAKE_OVER => "2  Move the key here", "2  把按鍵移到這裡";
+        KEY_TAKE_LAST => "2  Move it here (unsets the other)", "2  移到這裡（原功能將沒有按鍵）";
+        KEY_AMBIGUOUS => "Terminals cannot tell this key from Enter, Tab, Esc or Backspace. Press another.", "終端機無法分辨此鍵與 Enter、Tab、Esc 或 Backspace，請換一個。";
+        KEY_NEEDS_MODIFIER => "This shortcut also works while typing. Use Ctrl or a function key.", "這個功能在輸入文字時也有效，請使用 Ctrl 組合鍵或 F 鍵。";
+        KEY_UNSUPPORTED => "This key cannot be a shortcut. Press another.", "此鍵無法設為快捷鍵，請換一個。";
+        KEYS_SAVED => "Shortcuts saved", "已儲存快捷鍵";
+        RESET_KEYS => " Restore all defaults ", " 全部還原預設 ";
+        RESET_KEYS_NOTE => "Every shortcut returns to its default key.", "所有快捷鍵都會恢復成預設按鍵。";
+        RESET_KEYS_CONFIRM => "1  Restore", "1  還原";
         SCHEDULES => " Schedules ", " 排程 ";
         NO_SCHEDULES => "No schedules found", "找不到排程";
         SCHEDULE_RESTART => "Changes may require an app restart.", "變更可能需要重新啟動應用程式。";
@@ -361,6 +379,9 @@ pub mod text {
     }
 
     messages! {
+        no_active_search(key) => "No active search. Press {key} to search.", "目前沒有搜尋。按 {key} 開始搜尋。";
+        key_taken(key) => "\"{key}\" is already used by:", "「{key}」已用於：";
+        keys_rejected(names) => "Using default shortcuts. Fix these in config.toml: {names}", "已改用預設快捷鍵，請修正 config.toml：{names}";
         description_input(before, after) => "Describe a conversation › {before}▏{after}", "描述要找的對話 › {before}▏{after}";
         description_stage(stage, query) => "{stage}  {query}", "{stage}　{query}";
         description_results(query) => "Description search › {query}  [Esc Back]", "描述搜尋 › {query}　[Esc 返回]";
@@ -377,7 +398,7 @@ pub mod text {
         read_path(path) => "Reading {path}", "讀取 {path}";
         parse_path(path) => "Parsing {path}", "解析 {path}";
         create_path(path) => "Creating {path}", "建立 {path}";
-        save_language(path) => "Could not save the language to {path}", "無法將語言設定儲存至 {path}";
+        save_config(path) => "Could not save the settings to {path}", "無法將設定儲存至 {path}";
         herdr_error(error) => "Herdr reported an error: {error}", "Herdr 回報錯誤 {error}";
         run_hc(verb) => "Could not run hc {verb}", "無法執行 hc {verb}";
         parse_hc_reply(verb) => "Could not parse the hc {verb} reply", "無法解析 hc {verb} 的回應";

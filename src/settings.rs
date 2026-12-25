@@ -11,6 +11,7 @@ use tempfile::NamedTempFile;
 use crate::{
     i18n::{text, Language, LocalizedContext},
     platform_paths,
+    tui::KeyChanges,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -96,6 +97,34 @@ impl Config {
     }
 
     pub fn save_language(paths: &Paths, language: Language) -> Result<()> {
+        Self::save(paths, "language", Some(toml::Value::try_from(language)?))
+    }
+
+    /// The changed shortcuts under `[keys]`.
+    pub fn load_keys(paths: &Paths) -> Result<KeyChanges> {
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Saved {
+            keys: KeyChanges,
+        }
+        let path = &paths.config_file;
+        match fs::read_to_string(path) {
+            Ok(contents) => toml::from_str::<Saved>(&contents)
+                .map(|saved| saved.keys)
+                .localized_context(|| text::parse_path(path.display())),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(KeyChanges::new()),
+            Err(error) => Err(error).localized_context(|| text::read_path(path.display())),
+        }
+    }
+
+    pub fn save_keys(paths: &Paths, keys: &KeyChanges) -> Result<()> {
+        let value = (!keys.is_empty())
+            .then(|| toml::Value::try_from(keys))
+            .transpose()?;
+        Self::save(paths, "keys", value)
+    }
+
+    fn save(paths: &Paths, name: &str, value: Option<toml::Value>) -> Result<()> {
         let path = match platform_paths::canonicalize(&paths.config_file) {
             Ok(path) => path,
             Err(error) if error.kind() == ErrorKind::NotFound => paths.config_file.clone(),
@@ -111,7 +140,10 @@ impl Config {
             Err(error) if error.kind() == ErrorKind::NotFound => toml::Table::new(),
             Err(error) => return Err(error).localized_context(|| text::read_path(path.display())),
         };
-        config.insert("language".into(), toml::Value::try_from(language)?);
+        match value {
+            Some(value) => config.insert(name.into(), value),
+            None => config.remove(name),
+        };
         let contents = toml::to_string_pretty(&config)?;
 
         let dir = path.parent().expect("config path includes a directory");
@@ -128,6 +160,6 @@ impl Config {
             file.persist(&path)?;
             Ok(())
         };
-        save().localized_context(|| text::save_language(path.display()))
+        save().localized_context(|| text::save_config(path.display()))
     }
 }

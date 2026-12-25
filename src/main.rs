@@ -114,6 +114,13 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
         pending: VecDeque::new(),
     };
     let mut app = App::new(catalog, paths.home.clone()).with_language(*language);
+    app = match Config::load_keys(paths) {
+        Ok(keys) => app.with_keys(&keys),
+        Err(error) => {
+            app.status(language.error(error.as_ref()));
+            app
+        }
+    };
     let mut screen = Screen::new()?;
     let mut events = EventStream::new();
     loop {
@@ -330,6 +337,7 @@ fn perform(
             purge_trash(paths, herdr, &CodexCli, &key, close)?;
             return reload.request(app, AfterRefresh::Status(text::PURGED.get(language).into()));
         }
+        Action::SaveKeys(keys) => return Config::save_keys(paths, &keys),
         Action::RefreshSchedules => {
             refresh_schedules(app, paths);
             return Ok(());

@@ -12,11 +12,13 @@ use crate::search::Matcher;
 use crate::{Agent, Catalog, HcTerminal, ListedConversation, OpenedTerminal, SessionKey};
 use browser::FolderBrowser;
 use description::Description;
-use keys::Shortcut;
+pub use keys::KeyChanges;
+use keys::{Keymap, Shortcut};
 
 mod browser;
 mod description;
 mod input;
+mod key_editor;
 mod keys;
 pub mod launch;
 mod links;
@@ -73,6 +75,7 @@ pub enum Action {
     OpenLink(String),
     Refresh,
     RefreshSchedules,
+    SaveKeys(KeyChanges),
     ChangeSchedule(ScheduleKey, ScheduleChange),
     Quit,
 }
@@ -96,6 +99,7 @@ enum View {
     HiddenFolders,
     Trash,
     Schedules,
+    Keys,
 }
 
 pub enum Row<'a> {
@@ -172,6 +176,9 @@ enum Menu {
     New(PathBuf),
     Input(InputKind, TextInput),
     BrowseFolders(FolderBrowser),
+    Key(Shortcut),
+    KeyConflict(key_editor::Conflict),
+    ResetKeys,
     Manage,
     Trashed(SessionKey, String, bool),
     Schedule(ScheduleKey, String, Option<bool>),
@@ -265,6 +272,8 @@ pub struct App {
     view: View,
     view_selected: usize,
     schedules: Vec<Schedule>,
+    keys: Keymap,
+    capture: Option<key_editor::Capture>,
     schedule_list: ListState,
     list: ListState,
     preview_back: usize,
@@ -303,6 +312,8 @@ impl App {
             view: View::Conversations,
             view_selected: 0,
             schedules: Vec::new(),
+            keys: Keymap::default(),
+            capture: None,
             schedule_list: ListState::default(),
             list: ListState::default(),
             preview_back: 0,
@@ -675,7 +686,10 @@ impl App {
     }
 
     pub fn key_event(&mut self, event: KeyEvent) -> Option<Action> {
-        let shortcut = Shortcut::for_event(event);
+        if self.capture.is_some() {
+            return self.captured_key(event);
+        }
+        let shortcut = self.keys.for_event(event);
         let pending_sequence = self.pending_sequence.take();
         if self.help_scroll.is_some() {
             self.help_key(shortcut);
@@ -692,6 +706,15 @@ impl App {
             if let Some(live) = &mut self.live {
                 live.key(event);
             }
+            return None;
+        }
+        // Works whatever the shortcuts are, so it can always repair them.
+        if matches!(self.view, View::Keys)
+            && self.focus == Focus::List
+            && self.menu.is_none()
+            && event.code == KeyCode::Char('R')
+        {
+            self.menu = Some(Menu::ResetKeys);
             return None;
         }
         if shortcut == Some(Shortcut::Language) && self.language_shortcut_available() {
@@ -738,13 +761,14 @@ impl App {
             return None;
         }
         let sequence = if self.menu.is_none() {
-            let enabled: &[Shortcut] = match (self.focus, &self.view) {
-                (Focus::List, View::Conversations) => &[Shortcut::First, Shortcut::Schedules],
-                (Focus::List, View::Schedules) => &[Shortcut::First, Shortcut::DeleteSchedule],
-                _ => &[Shortcut::First],
+            let disabled: &[Shortcut] = match (self.focus, &self.view) {
+                (Focus::List, View::Conversations) => &[Shortcut::DeleteSchedule],
+                (Focus::List, View::Schedules) => Shortcut::PAGES,
+                _ => Shortcut::LIST_ONLY,
             };
             self.pending_sequence = pending_sequence;
-            Shortcut::for_sequence(event, &mut self.pending_sequence, enabled)
+            self.keys
+                .for_sequence(event, &mut self.pending_sequence, disabled)
         } else {
             None
         };
@@ -841,6 +865,7 @@ impl App {
             }
             Shortcut::CursorLeft | Shortcut::Collapse => self.collapse_tree(),
             Shortcut::CursorRight | Shortcut::Expand => self.expand_tree(),
+            Shortcut::Keys => self.open_view(View::Keys),
             Shortcut::Menu => self.activate(),
             Shortcut::Enter | Shortcut::Open => match self.selected() {
                 Some(Row::Conversation { entry }) if !entry.conversation.subagent => {
@@ -945,7 +970,10 @@ impl App {
         if self.query.trim().is_empty()
             && !matches!(self.description, Some(Description::Results { .. }))
         {
-            self.status(text::NO_ACTIVE_SEARCH.get(self.language).into());
+            self.status(
+                text::no_active_search(self.keys.label(Shortcut::Search, self.language))
+                    .get(self.language),
+            );
             return;
         }
         let rows = self.rows();
@@ -991,6 +1019,7 @@ impl App {
             self.pending_sequence = None;
         }
         if self.help_scroll.is_some()
+            || self.capture.is_some()
             || self.focus == Focus::Preview
             || matches!(self.description, Some(Description::Input(_)))
             || matches!(self.menu, Some(Menu::BrowseFolders(_)))
@@ -1249,6 +1278,14 @@ impl App {
             }
             (Menu::Manage, KeyCode::Char('2')) => self.open_view(View::HiddenFolders),
             (Menu::Manage, KeyCode::Char('3')) => self.open_view(View::Trash),
+            (Menu::Manage, KeyCode::Char('4')) => self.open_view(View::Keys),
+            (Menu::Key(shortcut), KeyCode::Char(choice)) => {
+                return self.key_menu(*shortcut, choice);
+            }
+            (Menu::KeyConflict(conflict), KeyCode::Char(choice)) => {
+                return self.conflict_menu(*conflict, choice);
+            }
+            (Menu::ResetKeys, KeyCode::Char('1')) => return self.reset_keys(),
             (Menu::Folder(folder), KeyCode::Char('2' | '3')) => {
                 let action = if key == KeyCode::Char('2') {
                     FolderAction::TogglePin
@@ -1291,6 +1328,7 @@ impl App {
             View::HiddenFolders => self.catalog.hidden_folders().count(),
             View::Trash => self.catalog.trash().len(),
             View::Schedules => self.schedules.len(),
+            View::Keys => Shortcut::editable().count(),
         }
     }
 
@@ -1312,6 +1350,9 @@ impl App {
                     row.enabled,
                 ));
             }
+            Shortcut::Enter | Shortcut::Menu if matches!(self.view, View::Keys) => {
+                self.open_key_menu();
+            }
             Shortcut::DeleteSchedule => {
                 let row = self.schedules.get(self.view_selected)?;
                 self.menu = Some(Menu::ConfirmScheduleDelete(
@@ -1329,7 +1370,7 @@ impl App {
                     let title = row.title.unwrap_or(&row.key.id).to_owned();
                     self.menu = Some(Menu::Trashed(row.key, title, row.running));
                 }
-                View::Conversations | View::Schedules => {}
+                View::Conversations | View::Schedules | View::Keys => {}
             },
             _ => {}
         }

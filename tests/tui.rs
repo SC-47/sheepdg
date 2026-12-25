@@ -1613,3 +1613,110 @@ fn subagents_are_preview_only() {
     press(&mut app, [KeyCode::Char('p')]);
     assert!(screen(&mut app, 100, 14).contains("Esc"));
 }
+
+fn select_shortcut(app: &mut App, description: &str) {
+    press(app, [KeyCode::Char('g'), KeyCode::Char(',')]);
+    for _ in 0..60 {
+        let page = screen(app, 110, 60);
+        if page
+            .lines()
+            .any(|line| line.contains('›') && line.contains(description))
+        {
+            return;
+        }
+        press(app, [KeyCode::Down]);
+    }
+    panic!("{description} is not on the page: {}", screen(app, 110, 30));
+}
+
+#[test]
+fn shortcuts_can_be_changed_and_hints_follow() {
+    let mut app = app(1, false, false);
+    select_shortcut(&mut app, "Open the new-conversation menu");
+    press(
+        &mut app,
+        [KeyCode::Enter, KeyCode::Char('1'), KeyCode::Char('x')],
+    );
+    let Some(Action::SaveKeys(keys)) = app.key(KeyCode::Enter) else {
+        panic!("not saved")
+    };
+    assert_eq!(keys["new"], ["x"]);
+    select_shortcut(&mut app, "Search titles and folders");
+    press(
+        &mut app,
+        [KeyCode::Enter, KeyCode::Char('1'), KeyCode::Char('g')],
+    );
+    let Some(Action::SaveKeys(keys)) = app.key(KeyCode::Char('x')) else {
+        panic!("not saved")
+    };
+    assert_eq!(keys["search"], ["gx"]);
+    press(&mut app, [KeyCode::Esc, KeyCode::Char('c')]);
+    let list = screen(&mut app, 120, 20);
+    assert!(
+        list.contains("x New") && list.contains("gx Search"),
+        "{list}"
+    );
+    press(
+        &mut app,
+        [KeyCode::Char('g'), KeyCode::Char('x'), KeyCode::Char('q')],
+    );
+    assert!(screen(&mut app, 120, 20).contains("q▏"));
+
+    // The saved form restores the same keys.
+    let mut app = self::app(1, false, false).with_keys(&keys);
+    assert!(screen(&mut app, 120, 20).contains("gx Search"));
+}
+
+#[test]
+fn a_conflicting_shortcut_is_refused_until_the_user_decides() {
+    let mut app = app(1, false, false);
+    select_shortcut(&mut app, "Open the new-conversation menu");
+    press(
+        &mut app,
+        [
+            KeyCode::Enter,
+            KeyCode::Char('1'),
+            KeyCode::Char('f'),
+            KeyCode::Enter,
+        ],
+    );
+    insta::assert_snapshot!("shortcut_conflict", screen(&mut app, 100, 24));
+    // Cancelling keeps both; moving the key leaves the other without one.
+    press(&mut app, [KeyCode::Esc, KeyCode::Enter, KeyCode::Char('1')]);
+    press(&mut app, [KeyCode::Char('f'), KeyCode::Enter]);
+    let Some(Action::SaveKeys(keys)) = app.key(KeyCode::Char('2')) else {
+        panic!("not saved")
+    };
+    assert_eq!(keys["new"], ["f"]);
+    assert!(keys["full_text"].is_empty());
+
+    // Fixed keys and the only way to quit cannot be taken.
+    for key in ['3', 'q'] {
+        press(
+            &mut app,
+            [KeyCode::Enter, KeyCode::Char('1'), KeyCode::Char(key)],
+        );
+        press(&mut app, [KeyCode::Enter, KeyCode::Char('2')]);
+        assert!(
+            screen(&mut app, 100, 24).contains("Shortcut conflict"),
+            "{key}"
+        );
+        press(&mut app, [KeyCode::Esc]);
+    }
+
+    press(&mut app, [KeyCode::Char('R')]);
+    assert_eq!(
+        app.key(KeyCode::Char('1')),
+        Some(Action::SaveKeys(Default::default()))
+    );
+}
+
+#[test]
+fn invalid_saved_shortcuts_warn_and_use_the_defaults() {
+    let keys = [("search".to_owned(), vec!["f".to_owned()])].into();
+    let mut app = app(1, false, false).with_keys(&keys);
+    let list = screen(&mut app, 120, 20);
+    assert!(list.contains("Fix these in config.toml: search"), "{list}");
+    press(&mut app, [KeyCode::Char('/'), KeyCode::Char('z')]);
+    assert!(screen(&mut app, 120, 20).contains("z▏"));
+}

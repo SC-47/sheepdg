@@ -9,13 +9,16 @@ use ratatui::{
 };
 
 use super::{agent_name, row_title, App, DeleteKind, Focus, InputKind, Menu, Program, Row, View};
-use super::{browser::FolderBrowser, keys::Shortcut};
+use super::{
+    browser::FolderBrowser,
+    keys::{Keymap, Shortcut},
+};
 use crate::i18n::text;
 use crate::{schedules::Schedule, Role};
 
 /// Colors the key of each `key label` hint so a key such as `/` cannot be
 /// read as a separator between labels.
-fn key_hints(text: &str) -> Vec<Line<'_>> {
+fn key_hints<'a>(text: &'a str, keys: &Keymap, language: crate::i18n::Language) -> Vec<Line<'a>> {
     let key = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
     text.lines()
         .map(|mut rest| {
@@ -38,7 +41,7 @@ fn key_hints(text: &str) -> Vec<Line<'_>> {
                     .or_else(|| group.split_once(' '));
                 match hint {
                     Some((k, label)) => {
-                        spans.push(Span::styled(k, key));
+                        spans.push(Span::styled(keys.hint(k, language), key));
                         spans.push(Span::raw(" "));
                         spans.push(Span::raw(label));
                     }
@@ -92,7 +95,7 @@ impl App {
     pub(super) fn render(&mut self, frame: &mut Frame<'_>, list_state: &mut ListState) {
         let area = frame.area();
         if let Some(Menu::BrowseFolders(browser)) = &mut self.menu {
-            Self::render_browser(frame, area, browser, self.language, &self.home);
+            Self::render_browser(frame, area, browser, self.language, &self.home, &self.keys);
             return;
         }
         let [header, body, footer] = self.regions(area);
@@ -167,6 +170,8 @@ impl App {
             } else if !preview.is_empty() {
                 self.preview_back = self.render_preview(frame, preview, rows.get(self.selected));
             }
+        } else if matches!(self.view, View::Keys) {
+            self.render_view(frame, body, list_state);
         } else {
             self.render_view(frame, list, list_state);
             self.render_preview(frame, preview, None);
@@ -194,7 +199,11 @@ impl App {
         } else if self.menu.is_some() {
             text::MENU_HINT.get(self.language)
         } else if !matches!(self.view, View::Conversations) {
-            text::VIEW_HINT.get(self.language)
+            if matches!(self.view, View::Keys) {
+                self.key_page_hint()
+            } else {
+                text::VIEW_HINT.get(self.language)
+            }
         } else if usize::from(area.width) >= 75.max(Line::from(list_keys.as_str()).width()) {
             &list_keys
         } else {
@@ -207,20 +216,24 @@ impl App {
         if self.focus == Focus::Terminal {
             lines.push(Line::from(keys));
         } else {
-            lines.extend(key_hints(keys));
+            lines.extend(key_hints(keys, &self.keys, self.language));
         }
-        lines.extend(key_hints(if self.focus == Focus::Terminal {
-            text::FOCUS_HINT.get(self.language)
-        } else if self.language_shortcut_available() {
-            text::LIST_FOOTER_HINT.get(self.language)
-        } else if self.editing
-            || matches!(self.menu, Some(Menu::Input(..)))
-            || matches!(self.description, Some(super::Description::Input(_)))
-        {
-            text::TEXT_FOOTER_HINT.get(self.language)
-        } else {
-            text::FOOTER_HINT.get(self.language)
-        }));
+        lines.extend(key_hints(
+            if self.focus == Focus::Terminal {
+                text::FOCUS_HINT.get(self.language)
+            } else if self.language_shortcut_available() {
+                text::LIST_FOOTER_HINT.get(self.language)
+            } else if self.editing
+                || matches!(self.menu, Some(Menu::Input(..)))
+                || matches!(self.description, Some(super::Description::Input(_)))
+            {
+                text::TEXT_FOOTER_HINT.get(self.language)
+            } else {
+                text::FOOTER_HINT.get(self.language)
+            },
+            &self.keys,
+            self.language,
+        ));
         frame.render_widget(Paragraph::new(lines), footer);
 
         if let Some(menu) = &self.menu {
@@ -241,7 +254,7 @@ impl App {
             area.height,
         );
         let close_keys = [Shortcut::Escape, Shortcut::Quit, Shortcut::Help]
-            .map(|shortcut| shortcut.label(self.language))
+            .map(|shortcut| self.keys.label(shortcut, self.language))
             .join(" / ");
         let block = Block::bordered()
             .title(text::HELP_TITLE.get(self.language))
@@ -250,7 +263,9 @@ impl App {
                 text::HELP_CLOSE.get(self.language)
             )));
         let inner = block.inner(area);
-        let lines: Vec<_> = Shortcut::help_lines(self.language)
+        let lines: Vec<_> = self
+            .keys
+            .help_lines(self.language)
             .map(|(keys, action)| {
                 Line::from(vec![
                     Span::styled(keys, Style::new().fg(Color::Cyan).bold()),
@@ -308,6 +323,11 @@ impl App {
                         ))
                     })
                     .collect(),
+            ),
+            View::Keys => (
+                text::KEYS_TITLE.get(self.language),
+                "",
+                self.key_items(state),
             ),
             View::Conversations | View::Schedules => return,
         };
@@ -392,8 +412,12 @@ impl App {
         } else {
             text::SCHEDULE_HINT
         };
-        lines.extend(key_hints(hint.get(language)));
-        lines.extend(key_hints(text::SCHEDULE_FOOTER.get(language)));
+        lines.extend(key_hints(hint.get(language), &self.keys, language));
+        lines.extend(key_hints(
+            text::SCHEDULE_FOOTER.get(language),
+            &self.keys,
+            language,
+        ));
         frame.render_widget(Paragraph::new(lines), footer);
 
         if let Some(menu) = &self.menu {
@@ -584,6 +608,7 @@ impl App {
         browser: &mut FolderBrowser,
         language: crate::i18n::Language,
         home: &Path,
+        keymap: &Keymap,
     ) {
         let search_height = u16::from(browser.search_prompt.is_some());
         let keys = if browser.search_prompt.is_some() {
@@ -591,7 +616,8 @@ impl App {
         } else {
             text::BROWSER_HINT
         };
-        let hints = Paragraph::new(key_hints(keys.get(language))).wrap(Wrap { trim: true });
+        let hints = Paragraph::new(key_hints(keys.get(language), keymap, language))
+            .wrap(Wrap { trim: true });
         let hint_height = hints
             .line_count(area.width)
             .min(usize::from(area.height.saturating_sub(4 + search_height)));
@@ -759,7 +785,26 @@ impl App {
                     Line::from(text::ADD_FOLDER_OPTION.get(self.language)),
                     Line::from(text::HIDDEN_FOLDERS_OPTION.get(self.language)),
                     Line::from(text::OPEN_TRASH_OPTION.get(self.language)),
+                    Line::from(text::KEYS_OPTION.get(self.language)),
                 ],
+            ),
+            Menu::Key(shortcut) => (
+                text::KEY_MENU_TITLE.get(self.language),
+                shortcut.description(self.language).into(),
+                text::KEY_OPTIONS
+                    .get(self.language)
+                    .lines()
+                    .map(Line::from)
+                    .collect(),
+            ),
+            Menu::KeyConflict(conflict) => {
+                let (message, lines) = self.conflict_lines(conflict);
+                (text::KEY_CONFLICT.get(self.language), message, lines)
+            }
+            Menu::ResetKeys => (
+                text::RESET_KEYS.get(self.language),
+                text::RESET_KEYS_NOTE.get(self.language).into(),
+                vec![Line::from(text::RESET_KEYS_CONFIRM.get(self.language))],
             ),
             Menu::Input(InputKind::AddFolder, input) => (
                 text::ADD_FOLDER.get(self.language),
