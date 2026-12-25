@@ -10,7 +10,6 @@ use tempfile::NamedTempFile;
 
 use crate::{
     i18n::{text, Language, LocalizedContext},
-    platform_paths,
     tui::KeyChanges,
 };
 
@@ -25,12 +24,10 @@ pub struct Paths {
 
 impl Paths {
     pub fn from_env() -> Result<Self> {
-        let home = platform_paths::home_dir()
+        let home = env::home_dir()
             .filter(|path| path.is_absolute())
             .localized_context(|| text::INVALID_HOME)?;
-        let (config, data) = platform_paths::base_dirs(&home);
-        let config_dir = config.localized_context(|| text::MISSING_CONFIG_DIR)?;
-        let data_dir = data.localized_context(|| text::MISSING_DATA_DIR)?;
+        let (config_dir, data_dir) = base_dirs(&home);
         let mut paths = Self::new(home, &config_dir, &data_dir);
         for (name, path) in [
             ("CLAUDE_CONFIG_DIR", &mut paths.claude_home),
@@ -58,6 +55,27 @@ impl Paths {
     pub fn incognito_folder(&self) -> PathBuf {
         self.data_dir.join("incognito")
     }
+}
+
+/// Where the platform keeps settings and data.
+#[cfg(target_os = "macos")]
+fn base_dirs(home: &Path) -> (PathBuf, PathBuf) {
+    let support = home.join("Library/Application Support");
+    (support.clone(), support)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn base_dirs(home: &Path) -> (PathBuf, PathBuf) {
+    let dir = |name, default| {
+        env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| home.join(default))
+    };
+    (
+        dir("XDG_CONFIG_HOME", ".config"),
+        dir("XDG_DATA_HOME", ".local/share"),
+    )
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
@@ -131,7 +149,7 @@ impl Config {
     }
 
     fn save(paths: &Paths, name: &str, value: Option<toml::Value>) -> Result<()> {
-        let path = match platform_paths::canonicalize(&paths.config_file) {
+        let path = match fs::canonicalize(&paths.config_file) {
             Ok(path) => path,
             Err(error) if error.kind() == ErrorKind::NotFound => paths.config_file.clone(),
             Err(error) => {

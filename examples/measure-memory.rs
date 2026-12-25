@@ -9,7 +9,6 @@
 //! mapping, running sheepdg inside bubblewrap when `bwrap` is installed. On
 //! macOS it reports the resident size and the physical footprint (the number
 //! Activity Monitor shows) from `proc_pid_rusage`.
-#![cfg(unix)]
 
 use std::{
     ffi::CString,

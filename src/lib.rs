@@ -14,12 +14,10 @@ pub use model::{Agent, Conversation, Message, Role, SessionKey};
 
 pub mod error;
 pub mod i18n;
-mod platform_paths;
 mod settings;
 mod store;
 
 pub use i18n::Language;
-pub use platform_paths::canonicalize;
 pub use settings::{CleanupConfig, Config, Paths};
 pub use store::{State, Store};
 

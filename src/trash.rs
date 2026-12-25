@@ -167,7 +167,6 @@ fn filter_history(home: &Path, id: &str) -> Result<()> {
             text::HISTORY_CHANGED.diagnostic()
         );
         output.persist(&path)?;
-        #[cfg(unix)]
         File::open(home)?.sync_all()?;
     }
     Ok(())

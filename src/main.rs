@@ -10,13 +10,12 @@ use std::{
     time::Duration,
 };
 
-#[cfg(unix)]
-use crossterm::event::{
-    DisableBracketedPaste, EnableBracketedPaste, KeyboardEnhancementFlags,
-    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
-};
 use crossterm::{
-    event::{DisableMouseCapture, EnableMouseCapture, Event, EventStream, KeyEventKind},
+    event::{
+        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+        Event, EventStream, KeyEventKind, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+        PushKeyboardEnhancementFlags,
+    },
     execute,
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
 };
@@ -291,7 +290,7 @@ fn perform(
                     .map(|relative| paths.home.join(relative))
                     .unwrap_or(input)
             };
-            let folder = sheepdg::canonicalize(&folder)
+            let folder = std::fs::canonicalize(&folder)
                 .localized_context(|| text::folder_unavailable(folder.display()))?;
             sheepdg::ensure!(folder.is_dir(), text::NOT_A_FOLDER.diagnostic());
             sheepdg::ensure!(
@@ -506,11 +505,7 @@ impl Screen {
         execute!(
             self.0.backend_mut(),
             EnterAlternateScreen,
-            EnableMouseCapture
-        )?;
-        #[cfg(unix)]
-        execute!(
-            self.0.backend_mut(),
+            EnableMouseCapture,
             EnableBracketedPaste,
             PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
         )?;
@@ -521,21 +516,15 @@ impl Screen {
 
     fn leave(&mut self) -> Result<()> {
         let raw = terminal::disable_raw_mode();
-        #[cfg(unix)]
-        let keyboard = execute!(
-            self.0.backend_mut(),
-            PopKeyboardEnhancementFlags,
-            DisableBracketedPaste
-        );
-        #[cfg(not(unix))]
-        let keyboard = Ok(());
         let display = execute!(
             self.0.backend_mut(),
+            PopKeyboardEnhancementFlags,
+            DisableBracketedPaste,
             DisableMouseCapture,
             LeaveAlternateScreen
         );
         let cursor = self.0.show_cursor();
-        raw.and(keyboard).and(display).and(cursor)?;
+        raw.and(display).and(cursor)?;
         Ok(())
     }
 }

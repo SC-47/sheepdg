@@ -12,6 +12,7 @@ crossterm = { version = "0.29", features = ["event-stream"] }
 deunicode = "1"
 futures-core = "0.3"
 getrandom = "0.4"
+libc = "0.2"
 percent-encoding = "2"
 ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }
 regex = "1"
@@ -23,9 +24,6 @@ toml = "1"
 
 vt100 = { version = "0.18.1", path = "vendor/vt100" }
 vte = "0.15.0"
-
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
 
 [dev-dependencies]
 # Tests check the libc-based local offset against chrono::Local (not in release builds).

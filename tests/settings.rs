@@ -1,11 +1,9 @@
-#[cfg(unix)]
 mod common;
 
 use std::{env, fs, path::PathBuf, process::Command};
 
 use sheepdg::{Config, Language, Paths};
 
-#[cfg(unix)]
 fn cli(home: &std::path::Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_sheepdg"))
         .env_clear()
@@ -23,14 +21,6 @@ fn paths_resolve_without_home_and_preserve_overrides() {
     if let Some(mode) = env::var_os("SHEEPDG_TEST_PATHS") {
         let paths = Paths::from_env().unwrap();
         assert!(paths.home.is_absolute());
-        #[cfg(windows)]
-        if mode == "platform" {
-            let config = paths.config_file.parent().unwrap();
-            assert!(paths.data_dir.is_absolute());
-            assert_eq!(config, paths.data_dir);
-            assert!(config.ends_with("sheepdg"));
-            return;
-        }
         let home = env::home_dir().unwrap();
         let (config, data) = match mode.to_str().unwrap() {
             "xdg" => (home.join("config"), home.join("data")),
@@ -165,7 +155,6 @@ codex_days = 14
     }
 }
 
-#[cfg(unix)] // The subprocess uses HOME to redirect the platform config directory.
 #[test]
 fn cli_localizes_help_and_usage_errors() {
     let fixture = tempfile::tempdir_in(".").unwrap();

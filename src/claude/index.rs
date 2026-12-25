@@ -53,8 +53,7 @@ impl ListRows {
     }
 }
 
-// On Unix, writes (including those followed by restoring mtime) change ctime.
-// If the platform cannot provide a change time, skip transcript reuse.
+// Every write changes ctime, even when mtime is restored afterwards.
 #[derive(Clone, Copy, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub(crate) struct FileStamp {
     len: u64,
@@ -63,7 +62,6 @@ pub(crate) struct FileStamp {
 }
 
 impl FileStamp {
-    #[cfg(unix)]
     pub(crate) fn read(metadata: &Metadata) -> Option<Self> {
         use std::os::unix::fs::MetadataExt;
         Some(Self {
@@ -76,11 +74,6 @@ impl FileStamp {
                 metadata.ctime_nsec(),
             ),
         })
-    }
-
-    #[cfg(not(unix))]
-    pub(crate) fn read(_metadata: &Metadata) -> Option<Self> {
-        None
     }
 }
 

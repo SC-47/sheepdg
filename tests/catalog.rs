@@ -129,7 +129,6 @@ fn catalog_keeps_private_hidden_and_trashed_sessions_out() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn catalog_loads_both_agents_and_queries_live_hc_details() {
     use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};

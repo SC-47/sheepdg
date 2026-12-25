@@ -308,7 +308,7 @@ fn added_folder_can_be_selected_after_catalog_refresh() {
     let Some(Action::AddFolder(added)) = app.key(KeyCode::Char('a')) else {
         panic!("expected the highlighted folder to be added");
     };
-    let added = sheepdg::canonicalize(&added).unwrap();
+    let added = fs::canonicalize(&added).unwrap();
     let paths = Paths::new(home.clone(), &home, &home);
     let mut state = State::default();
     state.toggle_pin(project.clone());

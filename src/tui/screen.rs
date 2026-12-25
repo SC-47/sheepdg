@@ -965,7 +965,6 @@ pub(super) fn local_time(secs: i64) -> String {
 /// The local UTC offset at `secs`, from the C library's time zone rules.
 /// Used instead of `chrono::Local`, which links CoreFoundation on macOS and
 /// keeps the macOS release from being cross-compiled on Linux.
-#[cfg(unix)]
 fn local_offset(secs: i64) -> chrono::FixedOffset {
     let utc = chrono::FixedOffset::east_opt(0).expect("zero offset is valid");
     // time_t is 64-bit on every target sheepdg ships for.
@@ -985,12 +984,7 @@ fn local_offset(secs: i64) -> chrono::FixedOffset {
         .unwrap_or(utc)
 }
 
-#[cfg(not(unix))]
-fn local_offset(_secs: i64) -> chrono::FixedOffset {
-    chrono::FixedOffset::east_opt(0).expect("zero offset is valid")
-}
-
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use chrono::{Offset, TimeZone};
 

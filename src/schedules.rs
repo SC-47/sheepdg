@@ -14,7 +14,7 @@ use serde_json::Value;
 use crate::{
     error::{Error, Result},
     i18n::{text, LocalizedContext},
-    now_ms, platform_paths, Agent, Paths,
+    now_ms, Agent, Paths,
 };
 
 const CLAUDE_TASKS_FILE: &str = "scheduled-tasks.json";
@@ -71,7 +71,11 @@ pub enum ScheduleChange {
 pub fn list(paths: &Paths) -> (Vec<Schedule>, Vec<Error>) {
     let mut schedules = Vec::new();
     let mut errors = Vec::new();
-    let claude = platform_paths::claude_desktop_config(&paths.home);
+    let claude = paths.home.join(if cfg!(target_os = "macos") {
+        "Library/Application Support/Claude"
+    } else {
+        ".config/Claude"
+    });
     for root in ["claude-code-sessions", "local-agent-mode-sessions"] {
         for profile in directories(&claude.join(root), &mut errors) {
             for workspace in directories(&profile, &mut errors) {

@@ -1,9 +1,8 @@
 use crate::{error::Result, i18n::text};
-use std::path::{Path, PathBuf};
-#[cfg(unix)]
 use std::{
     ffi::OsString,
     os::unix::{ffi::OsStringExt, process::CommandExt},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
@@ -32,7 +31,6 @@ fn link_path(target: &str) -> Result<Option<&str>> {
     Ok(Some(path))
 }
 
-#[cfg(unix)]
 fn resolve(target: &str, cwd: impl FnOnce() -> Option<PathBuf>) -> Result<Option<OsString>> {
     let Some(path) = link_path(target)? else {
         return Ok((!target.contains('\0')).then(|| target.into()));
@@ -51,15 +49,14 @@ fn resolve(target: &str, cwd: impl FnOnce() -> Option<PathBuf>) -> Result<Option
     }
 }
 
-#[cfg(unix)]
 pub(super) fn open(target: &str, cwd: impl FnOnce() -> Option<PathBuf>) -> Result<()> {
     let Some(argument) = resolve(target, cwd)? else {
         return Ok(());
     };
-    let program = match std::env::consts::OS {
-        "linux" => "xdg-open",
-        "macos" => "open",
-        _ => return Ok(()),
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
     };
     let mut command = Command::new(program);
     command
@@ -80,11 +77,6 @@ pub(super) fn open(target: &str, cwd: impl FnOnce() -> Option<PathBuf>) -> Resul
         crate::worker::reap(child);
     }
     Ok(())
-}
-
-#[cfg(not(unix))]
-pub(super) fn open(target: &str, _: impl FnOnce() -> Option<PathBuf>) -> Result<()> {
-    link_path(target).map(|_| ())
 }
 
 /// Finds a plain `http(s)://` URL under a cell that carries no OSC 8 link,
@@ -142,7 +134,7 @@ fn path_in(line: &str, clicked: usize, cwd: Option<&Path>) -> Option<PathBuf> {
         return None;
     }
     let path = if let Some(rest) = word.strip_prefix("~/") {
-        crate::platform_paths::home_dir()?.join(rest)
+        std::env::home_dir()?.join(rest)
     } else if Path::new(word).is_absolute() {
         PathBuf::from(word)
     } else {
@@ -312,7 +304,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn plain_path_uris_resolve_back_to_the_literal_file() {
         let uri = "file:///tmp/50%25%20done.md";
@@ -521,7 +512,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
     fn resolves_file_uris_and_relative_paths() {
         use super::{resolve, PathBuf};
         use std::ffi::OsStr;
