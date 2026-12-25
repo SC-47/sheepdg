@@ -2,14 +2,18 @@
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
+    layout::{Position, Rect},
     style::Stylize,
     text::Line,
-    widgets::{ListItem, ListState},
+    widgets::ListItem,
+    Frame,
 };
 
 use super::{
     keys::{Binding, Keymap, Problem, Shortcut},
-    Action, App, Menu,
+    menu::Menu,
+    page::Page,
+    Action, App,
 };
 use crate::i18n::text;
 
@@ -21,40 +25,96 @@ pub(super) struct Capture {
     first: Option<char>,
 }
 
-/// New keys that other shortcuts already have.
-#[derive(Clone)]
-pub(super) struct Conflict {
-    shortcut: Shortcut,
-    keys: Vec<Binding>,
-    others: Vec<Shortcut>,
-    add: bool,
-}
+/// The page itself.
+pub(super) struct Keys;
 
-impl App {
-    fn selected_shortcut(&self) -> Option<Shortcut> {
-        Shortcut::all().nth(self.view_selected)
+impl Page for Keys {
+    fn len(&self, _: &App) -> usize {
+        Shortcut::all().count()
     }
 
-    pub(super) fn open_key_menu(&mut self) {
-        match self.selected_shortcut() {
-            Some(shortcut) if shortcut.fixed() => {
-                self.status(text::KEY_FIXED.get().into());
-            }
-            shortcut => self.menu = shortcut.map(Menu::Key),
+    fn raw_key(&self, app: &mut App, event: KeyEvent) -> Option<Option<Action>> {
+        if app.capture.is_some() {
+            return Some(app.captured_key(event));
+        }
+        // Works whatever the shortcuts are, so it can always repair them.
+        if app.menu.is_none() && event.code == KeyCode::Char('R') {
+            return Some(app.open_menu(reset_menu()));
+        }
+        None
+    }
+
+    fn key(&self, app: &mut App, shortcut: Shortcut, _: KeyCode) -> Option<Action> {
+        if !matches!(shortcut, Shortcut::Enter | Shortcut::Menu) {
+            return app.page_key(shortcut);
+        }
+        let selected = Shortcut::all().nth(app.page_row())?;
+        if selected.fixed() {
+            app.status(text::KEY_FIXED.get().into());
+            return None;
+        }
+        app.open_menu(key_menu(selected))
+    }
+
+    fn click(&self, app: &mut App, point: Position) {
+        if app.capture.is_none() {
+            app.click_row(point, self.len(app));
         }
     }
 
-    pub(super) fn capture_key(&mut self, shortcut: Shortcut, add: bool) {
-        self.menu = None;
+    fn hint(&self, app: &App) -> &'static str {
+        match &app.capture {
+            Some(capture) if capture.first.is_some() => text::KEY_SECOND_HINT,
+            Some(_) => text::KEY_CAPTURE_HINT,
+            None => text::KEY_PAGE_HINT,
+        }
+        .get()
+    }
+
+    fn draw(&self, app: &mut App, frame: &mut Frame<'_>, area: Rect) {
+        let items = app.key_items();
+        app.draw_page_list(frame, area, text::KEYS_TITLE, items, "");
+    }
+}
+
+fn key_menu(shortcut: Shortcut) -> Menu {
+    Menu::new(text::KEY_MENU_TITLE)
+        .about(shortcut.description())
+        .option(text::KEY_REPLACE.get(), move |app| {
+            app.capture_key(shortcut, false)
+        })
+        .option(text::KEY_ADD.get(), move |app| {
+            app.capture_key(shortcut, true)
+        })
+        .option(text::KEY_RESTORE.get(), move |app| {
+            app.use_keys(shortcut, shortcut.default_keys(), false)
+        })
+        .option(text::RESET_KEYS.get().trim(), |app| {
+            app.open_menu(reset_menu())
+        })
+}
+
+fn reset_menu() -> Menu {
+    Menu::new(text::RESET_KEYS)
+        .about(text::RESET_KEYS_NOTE.get())
+        .option(text::RESET_KEYS_CONFIRM.get(), |app| {
+            app.keys = Keymap::default();
+            app.save_keys()
+        })
+}
+
+impl App {
+    fn capture_key(&mut self, shortcut: Shortcut, add: bool) -> Option<Action> {
         self.status = None;
         self.capture = Some(Capture {
             shortcut,
             add,
             first: None,
         });
+        None
     }
 
-    pub(super) fn captured_key(&mut self, event: KeyEvent) -> Option<Action> {
+    fn captured_key(&mut self, event: KeyEvent) -> Option<Action> {
         let mut capture = self.capture.take()?;
         self.status = None;
         let key = match (capture.first, event.code, Binding::from_event(event)) {
@@ -106,85 +166,49 @@ impl App {
             self.keys.assign(shortcut, keys);
             return self.save_keys();
         }
-        self.menu = Some(Menu::KeyConflict(Conflict {
-            shortcut,
-            keys,
-            others,
-            add,
-        }));
-        None
+        let names: Vec<_> = keys.iter().map(|key| key.label()).collect();
+        let mut menu =
+            Menu::new(text::KEY_CONFLICT).about(&text::key_taken(names.join(" / ")).get());
+        for other in &others {
+            menu = menu.line(Line::from(other.description()).yellow());
+        }
+        menu = menu
+            .line("")
+            .option(text::KEY_CHOOSE_ANOTHER.get(), move |app| {
+                app.capture_key(shortcut, add)
+            });
+        if others
+            .iter()
+            .all(|other| self.keys.can_release(*other, &keys))
+        {
+            let keep = others
+                .iter()
+                .all(|other| self.keys.keeps_a_key(*other, &keys));
+            let label = if keep {
+                text::KEY_TAKE_OVER
+            } else {
+                text::KEY_TAKE_LAST
+            };
+            menu = menu.option(label.get(), move |app| {
+                app.keys.assign(shortcut, keys);
+                app.save_keys()
+            });
+        }
+        self.open_menu(menu)
     }
 
     fn save_keys(&mut self) -> Option<Action> {
-        self.menu = None;
         self.status(text::KEYS_SAVED.get().into());
         Some(Action::SaveKeys(self.keys.changes()))
     }
 
-    pub(super) fn key_menu(&mut self, shortcut: Shortcut, choice: char) -> Option<Action> {
-        match choice {
-            '1' => self.capture_key(shortcut, false),
-            '2' => self.capture_key(shortcut, true),
-            '3' => return self.use_keys(shortcut, shortcut.default_keys(), false),
-            '4' => self.menu = Some(Menu::ResetKeys),
-            _ => {}
-        }
-        None
-    }
-
-    fn can_take_over(&self, conflict: &Conflict) -> bool {
-        let mut others = conflict.others.iter();
-        others.all(|other| self.keys.can_release(*other, &conflict.keys))
-    }
-
-    pub(super) fn conflict_menu(&mut self, conflict: Conflict, choice: char) -> Option<Action> {
-        match choice {
-            '1' => self.capture_key(conflict.shortcut, conflict.add),
-            '2' if self.can_take_over(&conflict) => {
-                self.keys.assign(conflict.shortcut, conflict.keys);
-                return self.save_keys();
-            }
-            _ => {}
-        }
-        None
-    }
-
-    pub(super) fn reset_keys(&mut self) -> Option<Action> {
-        self.keys = Keymap::default();
-        self.save_keys()
-    }
-
-    pub(super) fn conflict_lines(&self, conflict: &Conflict) -> (String, Vec<Line<'static>>) {
-        let mut lines: Vec<_> = conflict
-            .others
-            .iter()
-            .map(|other| Line::from(other.description()).yellow())
-            .collect();
-        lines.push(Line::default());
-        lines.push(Line::from(text::KEY_CHOOSE_ANOTHER.get()));
-        if self.can_take_over(conflict) {
-            let mut others = conflict.others.iter();
-            let keep = others.all(|other| self.keys.keeps_a_key(*other, &conflict.keys));
-            lines.push(Line::from(
-                if keep {
-                    text::KEY_TAKE_OVER
-                } else {
-                    text::KEY_TAKE_LAST
-                }
-                .get(),
-            ));
-        }
-        let keys: Vec<_> = conflict.keys.iter().map(|key| key.label()).collect();
-        (text::key_taken(keys.join(" / ")).get(), lines)
-    }
-
-    pub(super) fn key_items(&self, state: &mut ListState) -> Vec<ListItem<'static>> {
-        state.select(Some(self.view_selected));
+    fn key_items(&self) -> Vec<ListItem<'static>> {
+        let selected = self.page_row();
         Shortcut::all()
             .enumerate()
             .map(|(row, shortcut)| {
                 let keys = match &self.capture {
-                    Some(capture) if row == self.view_selected => match capture.first {
+                    Some(capture) if row == selected => match capture.first {
                         Some(first) => format!("{first}…"),
                         None => "…".into(),
                     },
@@ -210,14 +234,5 @@ impl App {
                 })
             })
             .collect()
-    }
-
-    pub(super) fn key_page_hint(&self) -> &'static str {
-        match &self.capture {
-            Some(capture) if capture.first.is_some() => text::KEY_SECOND_HINT,
-            Some(_) => text::KEY_CAPTURE_HINT,
-            None => text::KEY_PAGE_HINT,
-        }
-        .get()
     }
 }

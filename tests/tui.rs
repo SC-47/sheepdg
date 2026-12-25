@@ -694,16 +694,9 @@ fn live_shells_share_folder_order_and_title_search() {
     app.paste("Build logs");
     press(&mut app, [KeyCode::Enter]);
     assert!(app.rows().is_empty());
-    press(
-        &mut app,
-        [
-            KeyCode::Esc,
-            KeyCode::Char('f'),
-            KeyCode::Down,
-            KeyCode::Char(' '),
-        ],
-    );
+    press(&mut app, [KeyCode::Esc, KeyCode::Char('f'), KeyCode::Down]);
     Language::TraditionalChinese.show();
+    press(&mut app, [KeyCode::Char(' ')]);
     app.sync_stream(
         &PaintFixture {
             address: "t27",
@@ -1674,4 +1667,30 @@ fn the_computer_stays_awake_only_while_an_agent_works() {
         assert!(!app.wants_awake());
         assert_eq!(app.with_config(&config).wants_awake(), awake, "{state}");
     }
+}
+
+#[test]
+fn idle_conversations_are_closed_after_a_confirmation() {
+    let home = PathBuf::from("/fixture");
+    let paths = Paths::new(home.clone(), &home, &home);
+    let terminal = |state: &str| {
+        serde_json::from_value(serde_json::json!({
+            "address": state, "state": "live", "status": {"state": state},
+            "labels": {"sheepdg": "1", "agent": "claude", "session_id": state}
+        }))
+        .unwrap()
+    };
+    let terminals = vec![terminal("done"), terminal("working")];
+    let catalog = Catalog::new(&paths, State::default(), vec![], terminals);
+    let mut app = App::new(catalog, home);
+    let close = ['m', '5'].map(KeyCode::Char);
+    press(&mut app, close);
+    assert!(screen(&mut app, 100, 24).contains("Close idle conversations"));
+    press(&mut app, [KeyCode::Char('0')]);
+    press(&mut app, close);
+    assert_eq!(
+        app.key(KeyCode::Char('1')),
+        Some(Action::CloseIdle(vec!["done".into()]))
+    );
+    assert_eq!(app.key(KeyCode::Char('1')), None);
 }

@@ -12,7 +12,11 @@ use crate::{
     i18n::{explain, text, LocalizedContext},
 };
 
-use super::{keys::Shortcut, Action, App, InputKind, Menu, TextInput};
+use super::{
+    keys::Shortcut,
+    menu::{Menu, TextInput},
+    Action, App,
+};
 
 pub(super) struct FolderBrowser {
     pub(super) directory: PathBuf,
@@ -162,9 +166,7 @@ impl App {
         shortcut: Option<Shortcut>,
         pending_sequence: Option<char>,
     ) -> Option<Action> {
-        let Some(Menu::BrowseFolders(browser)) = &mut self.menu else {
-            return None;
-        };
+        let browser = self.browser.as_mut()?;
         if browser.search_prompt.is_some() {
             browser.search_key(event, shortcut);
             return None;
@@ -181,7 +183,7 @@ impl App {
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         match (shortcut, event.code, plain) {
-            (Some(Shortcut::Escape), _, _) => self.menu = None,
+            (Some(Shortcut::Escape), _, _) => self.browser = None,
             (Some(Shortcut::Search), _, _) => {
                 browser.search_prompt = Some(TextInput::new(String::new()));
             }
@@ -202,10 +204,11 @@ impl App {
             (_, KeyCode::Char('~'), true) => browser.open(&self.home),
             (_, KeyCode::Char(':'), true) => {
                 let path = browser.directory.join("");
-                self.menu = Some(Menu::Input(
-                    InputKind::OpenFolder,
-                    TextInput::new(path.to_string_lossy().into_owned()),
-                ));
+                let path = path.to_string_lossy().into_owned();
+                let menu = Menu::new(text::OPEN_FOLDER)
+                    .note(text::OPEN_FOLDER_HINT)
+                    .input(path, |app, path| app.open_typed_folder(path.trim()));
+                (self.browser, self.menu) = (None, Some(menu));
             }
             (Some(Shortcut::Menu), _, _) | (_, KeyCode::Char('a' | 'A'), true) => {
                 let folder = if event.code == KeyCode::Char('A') {
@@ -214,7 +217,7 @@ impl App {
                     browser.selected_path()?
                 };
                 if folder.is_absolute() {
-                    self.menu = Some(Menu::Folder(folder));
+                    (self.browser, self.menu) = (None, Some(self.folder_menu(folder)));
                 }
             }
             _ => browser.navigate(shortcut),
@@ -223,7 +226,7 @@ impl App {
     }
 
     /// Opens the menu of a folder whose path was typed.
-    pub(super) fn open_typed_folder(&mut self, input: &str) {
+    pub(super) fn open_typed_folder(&mut self, input: &str) -> Option<Action> {
         let find = || -> Result<PathBuf> {
             crate::ensure!(!input.is_empty(), text::PATH_REQUIRED.diagnostic());
             let folder = match input.strip_prefix('~') {
@@ -238,8 +241,9 @@ impl App {
             Ok(folder)
         };
         match find() {
-            Ok(folder) => self.menu = Some(Menu::Folder(folder)),
+            Ok(folder) => self.menu = Some(self.folder_menu(folder)),
             Err(error) => self.status(explain(&error)),
         }
+        None
     }
 }

@@ -8,7 +8,7 @@ use ratatui::{
     Frame,
 };
 
-use super::{input, links, shell_target, Action, App, Focus, LaunchTarget, Row, View};
+use super::{input, links, shell_target, Action, App, Focus, LaunchTarget, Row};
 use crate::i18n::{explain, text};
 use crate::{
     error::Result,
@@ -53,15 +53,14 @@ impl App {
     /// Move the keyboard into a conversation, and start it first if it is not running.
     pub(super) fn open_conversation(&mut self, key: SessionKey) -> Option<Action> {
         let Some(terminal) = self.conversation(&key).as_ref().and_then(running_terminal) else {
-            return self.request_launch(LaunchTarget::Open(key));
+            return Some(Action::Launch(LaunchTarget::Open(key)));
         };
-        self.menu = None;
         self.focus_terminal(terminal);
         None
     }
 
     pub(super) fn selected_terminal(&self) -> Option<OpenedTerminal> {
-        if !matches!(self.view, View::Conversations) {
+        if self.page.is_some() {
             return None;
         }
         if let Some(opened) = &self.opened {

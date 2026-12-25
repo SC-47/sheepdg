@@ -8,7 +8,17 @@ use crate::{
     Agent, Herdr, ListedConversation, OpenedTerminal, Paths, SessionKey, StartTerminal,
 };
 
-use super::{row_title, Program};
+use super::row_title;
+
+/// What runs in a new terminal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Program {
+    Agent(Agent),
+    Incognito(Agent),
+    /// Claude Code, asked to reset its limits.
+    LimitReset,
+    Shell,
+}
 
 pub fn open(herdr: &impl Herdr, entry: &ListedConversation<'_>) -> Result<OpenedTerminal> {
     let session = entry.conversation;

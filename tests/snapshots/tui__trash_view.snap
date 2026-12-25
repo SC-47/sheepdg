@@ -3,18 +3,18 @@ source: tests/tui.rs
 expression: normalized
 ---
 sheepdg
-Search scope: Title / folder
-┌ Trash · Date deleted ──────────────────┐┌ Preview ───────────────────────────────────────────────┐
-│› 2025-01-01 [Claude] Chat 1            ││Select a conversation to see recent messages            │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-└────────────────────────────────────────┘└────────────────────────────────────────────────────────┘
+
+┌ Trash · Date deleted ────────────────────────────────────────────────────────────────────────────┐
+│› 2025-01-01 [Claude] Chat 1                                                                      │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
 ↑↓ Move  Enter Select  r Refresh  Esc Back
-F12 Back to list  ? Shortcuts  < > Resize  m Manage  q Quit
+? Shortcuts  q Quit

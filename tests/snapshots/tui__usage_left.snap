@@ -3,7 +3,7 @@ source: tests/tui.rs
 expression: "screen(&mut app, 80, 16)"
 ---
 sheepdg
-Search scope: Title / folder
+
 ┌ Usage limits: left ──────────────────────────────────────────────────────────┐
 │Claude                                                                        │
 │    5 hours   ██████████████████░░   89% left  resets Jan 3, 9pm              │
@@ -17,4 +17,4 @@ Search scope: Title / folder
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
 Enter/Space Switch left/used  r Refresh  Esc Back
-F12 Back to list  ? Shortcuts  < > Resize  m Manage  q Quit
+? Shortcuts  q Quit

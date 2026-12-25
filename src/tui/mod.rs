@@ -4,17 +4,17 @@ use std::{
 };
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use ratatui::{layout::Rect, widgets::ListState, Frame};
+use ratatui::{layout::Rect, widgets::ListState};
 
 use crate::i18n::{text, Language};
-use crate::schedules::{Schedule, ScheduleChange, ScheduleKey};
+use crate::schedules::{ScheduleChange, ScheduleKey};
 use crate::search::{Matcher, Progress, Search};
-use crate::{
-    Agent, Catalog, Config, HcTerminal, ListedConversation, Message, OpenedTerminal, SessionKey,
-};
+use crate::{Catalog, Config, HcTerminal, ListedConversation, Message, OpenedTerminal, SessionKey};
 use browser::FolderBrowser;
 pub use keys::KeyChanges;
 use keys::{Keymap, Shortcut};
+pub use launch::Program;
+use menu::Menu;
 
 mod browser;
 mod input;
@@ -23,37 +23,11 @@ mod keys;
 pub mod launch;
 pub mod links;
 mod live;
+mod menu;
+mod page;
+mod schedules;
 mod screen;
 mod usage;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Program {
-    Agent(Agent),
-    Incognito(Agent),
-    /// Claude Code, asked to reset its limits.
-    LimitReset,
-    Shell,
-}
-
-impl Program {
-    /// What the menu for new conversations offers.
-    fn all() -> Vec<Self> {
-        let agents = || Agent::ALL.iter().copied();
-        let mut all: Vec<_> = agents().map(Self::Agent).collect();
-        all.extend(agents().map(Self::Incognito));
-        all.push(Self::Shell);
-        all
-    }
-
-    fn label(self) -> String {
-        match self {
-            Self::Agent(agent) => agent.name().into(),
-            Self::Incognito(agent) => text::incognito(agent.name()).get(),
-            Self::LimitReset => text::CLAUDE_RESET_TITLE.get().trim().into(),
-            Self::Shell => text::BASH.get().into(),
-        }
-    }
-}
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum Action {
@@ -94,16 +68,6 @@ pub enum FolderAction {
     TogglePin,
     Hide,
     Unhide,
-}
-
-#[derive(Clone, Copy)]
-enum View {
-    Conversations,
-    HiddenFolders,
-    Trash,
-    Schedules,
-    Usage,
-    Keys,
 }
 
 pub enum Row<'a> {
@@ -172,87 +136,6 @@ impl RowId {
     }
 }
 
-enum Menu {
-    Conversation(SessionKey, String, bool),
-    Shell(OpenedTerminal),
-    ConfirmCloseShell(OpenedTerminal),
-    Folder(PathBuf),
-    New(PathBuf),
-    Input(InputKind, TextInput),
-    BrowseFolders(FolderBrowser),
-    ConfirmCloseIdle(Vec<String>),
-    Key(Shortcut),
-    KeyConflict(key_editor::Conflict),
-    ResetKeys,
-    ConfirmUsageReset(Agent),
-    Manage,
-    Trashed(SessionKey, String, bool),
-    Schedule(ScheduleKey, String, Option<bool>),
-    ConfirmDelete(SessionKey, String, bool, DeleteKind),
-}
-
-#[derive(Clone, Copy)]
-enum DeleteKind {
-    Trash,
-    Permanent,
-}
-
-enum InputKind {
-    ScheduleTime(ScheduleKey),
-    Rename(SessionKey),
-    OpenFolder,
-}
-
-struct TextInput {
-    value: String,
-    cursor: usize,
-}
-
-impl TextInput {
-    fn new(value: String) -> Self {
-        let cursor = value.len();
-        Self { value, cursor }
-    }
-
-    fn insert(&mut self, text: &str) {
-        let text: String = text.chars().filter(|c| !c.is_control()).collect();
-        self.value.insert_str(self.cursor, &text);
-        self.cursor += text.len();
-    }
-
-    fn key(&mut self, key: KeyCode, shortcut: Option<Shortcut>) {
-        let previous = self.value[..self.cursor]
-            .char_indices()
-            .next_back()
-            .map(|(at, _)| at);
-        let next = self.value[self.cursor..]
-            .chars()
-            .next()
-            .map(|c| self.cursor + c.len_utf8());
-        match (shortcut, previous, next) {
-            (Some(Shortcut::CursorLeft), Some(at), _) => self.cursor = at,
-            (Some(Shortcut::CursorRight), _, Some(at)) => self.cursor = at,
-            (Some(Shortcut::CursorStart), _, _) => self.cursor = 0,
-            (Some(Shortcut::CursorEnd), _, _) => self.cursor = self.value.len(),
-            (Some(Shortcut::DeleteBefore), Some(at), _) => {
-                self.value.drain(at..self.cursor);
-                self.cursor = at;
-            }
-            (Some(Shortcut::DeleteAfter), _, Some(at)) => {
-                self.value.drain(self.cursor..at);
-            }
-            _ => {
-                if let KeyCode::Char(c) = key {
-                    if !c.is_control() {
-                        self.value.insert(self.cursor, c);
-                        self.cursor += c.len_utf8();
-                    }
-                }
-            }
-        }
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Focus {
     List,
@@ -273,16 +156,17 @@ pub struct App {
     matcher: Option<Matcher>,
     menu: Option<Menu>,
     selected: usize,
-    view: View,
-    view_selected: usize,
-    schedules: Vec<Schedule>,
-    usage: usage::UsagePage,
-    usage_remaining: bool,
+    browser: Option<FolderBrowser>,
+    /// What is shown instead of the conversations.
+    page: Option<&'static dyn page::Page>,
+    page_list: ListState,
+    /// Where the rows of the page were drawn.
+    page_area: Rect,
+    schedules: schedules::ScheduleRows,
+    usage: usage::Limits,
     keep_awake: bool,
     keys: Keymap,
     capture: Option<key_editor::Capture>,
-    schedule_list: ListState,
-    schedule_log: Option<(ScheduleKey, Vec<String>)>,
     list: ListState,
     /// The messages of the conversation that was shown last, and its age.
     preview: Option<(SessionKey, i64, Vec<Message>)>,
@@ -302,7 +186,7 @@ impl App {
     pub fn new(catalog: Catalog, home: PathBuf) -> Self {
         Self {
             list_percent: catalog.list_width_percent(),
-            usage_remaining: !catalog.usage_shows_used(),
+            usage: usage::Limits::new(catalog.usage_shows_used()),
             dragging: false,
             captured_left_click: false,
             catalog,
@@ -317,15 +201,14 @@ impl App {
             matcher: None,
             menu: None,
             selected: 0,
-            view: View::Conversations,
-            view_selected: 0,
-            schedules: Vec::new(),
-            usage: usage::UsagePage::default(),
+            browser: None,
+            page: None,
+            page_list: ListState::default(),
+            page_area: Rect::default(),
+            schedules: Default::default(),
             keep_awake: false,
             keys: Keymap::default(),
             capture: None,
-            schedule_list: ListState::default(),
-            schedule_log: None,
             list: ListState::default(),
             preview: None,
             preview_back: 0,
@@ -540,6 +423,8 @@ impl App {
         self.rows().into_iter().nth(self.selected)
     }
 
+    /// Keeps the cursor on its row, even if a change hides it: a new
+    /// conversation can push it under "More", or a parent can take it in.
     fn preserve_selection(&mut self, update: impl FnOnce(&mut Self)) {
         let previous = self
             .selected()
@@ -548,11 +433,7 @@ impl App {
         let position = previous.and_then(|(id, folder)| {
             let position = self.rows().iter().position(|row| id.matches(row));
             match &id {
-                RowId::Conversation(key)
-                    if position.is_none() && !self.catalog.ancestors(key).is_empty() =>
-                {
-                    self.reveal(key, &folder)
-                }
+                RowId::Conversation(key) => position.or_else(|| self.reveal(key, &folder)),
                 _ => position,
             }
         });
@@ -583,28 +464,10 @@ impl App {
         let active = (self.focus == Focus::Terminal)
             .then(|| self.selected_terminal())
             .flatten();
-        let previous = self
-            .selected()
-            .map(|row| (row.id(), row.folder().to_owned()));
-        let old_index = self.selected;
-        let offset = self.list.offset();
-        self.catalog = catalog;
-        let position = previous.and_then(|(id, folder)| {
-            let position = self.rows().iter().position(|row| id.matches(row));
-            match &id {
-                // A new conversation can push the selected one under "More",
-                // or a newly read parent can take it in.
-                RowId::Conversation(key) if position.is_none() => self.reveal(key, &folder),
-                _ => position,
-            }
-        });
-        self.selected = position.unwrap_or(0);
-        if position.is_none() {
-            self.preview_back = 0;
-        } else if matches!(self.view, View::Conversations) && offset != 0 {
-            *self.list.offset_mut() = self
-                .selected
-                .saturating_sub(old_index.saturating_sub(offset));
+        let above = self.selected.saturating_sub(self.list.offset());
+        self.preserve_selection(|app| app.catalog = catalog);
+        if self.list.offset() != 0 {
+            *self.list.offset_mut() = self.selected.saturating_sub(above);
         }
         if let Some(active) = active {
             if self
@@ -614,7 +477,6 @@ impl App {
                 self.opened = Some(active);
             }
         }
-        self.view_selected = self.view_selected.min(self.view_len().saturating_sub(1));
         crate::catalog::release_scan_pages();
     }
 
@@ -645,12 +507,12 @@ impl App {
     }
 
     pub fn key_event(&mut self, event: KeyEvent) -> Option<Action> {
-        if self.capture.is_some() {
-            return self.captured_key(event);
+        if let Some(done) = self.page.and_then(|page| page.raw_key(self, event)) {
+            return done;
         }
         let shortcut = self.keys.for_event(event);
         let pending_sequence = self.pending_sequence.take();
-        if matches!(self.menu, Some(Menu::BrowseFolders(_))) {
+        if self.browser.is_some() {
             return self.browser_key(event, shortcut, pending_sequence);
         }
         if shortcut == Some(Shortcut::Focus) {
@@ -663,35 +525,20 @@ impl App {
             }
             return None;
         }
-        // Works whatever the shortcuts are, so it can always repair them.
-        if matches!(self.view, View::Keys)
-            && self.focus == Focus::List
-            && self.menu.is_none()
-            && event.code == KeyCode::Char('R')
-        {
-            self.menu = Some(Menu::ResetKeys);
-            return None;
-        }
         let key = event.code;
-        if self.editing || matches!(self.menu, Some(Menu::Input(..))) {
-            if event
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-            {
+        if self.typing() {
+            let command = KeyModifiers::CONTROL | KeyModifiers::ALT;
+            if event.modifiers.intersects(command) {
                 return None;
             }
             if self.editing {
                 self.search_key(key, shortcut);
-            } else {
-                return self.input_key(key, shortcut);
+                return None;
             }
-            return None;
+            return self.menu_key(key, shortcut);
         }
         let sequence = if self.menu.is_none() {
-            let disabled: &[Shortcut] = match (self.focus, &self.view) {
-                (Focus::List, View::Conversations) => &[],
-                _ => Shortcut::PAGES,
-            };
+            let disabled = self.page.map_or(&[][..], |_| Shortcut::PAGES);
             self.pending_sequence = pending_sequence;
             self.keys
                 .for_sequence(event, &mut self.pending_sequence, disabled)
@@ -713,49 +560,43 @@ impl App {
                 shortcut,
                 Shortcut::Number | Shortcut::Cancel | Shortcut::Escape
             ) {
-                self.menu_key(key)
+                self.menu_key(key, Some(shortcut))
             } else {
                 None
             };
         }
         self.status = None;
-        let half_page = (self.page_height / 2).max(1);
-        if matches!(shortcut, Shortcut::Narrow | Shortcut::Widen)
-            && !matches!(self.view, View::Schedules)
-        {
-            self.list_percent = if shortcut == Shortcut::Narrow {
-                self.list_percent.saturating_sub(5).max(15)
-            } else {
-                (self.list_percent + 5).min(85)
-            };
-            return Some(Action::SaveWidth(self.list_percent));
-        }
-        if let Some(index) = self.list_destination(shortcut, half_page) {
-            if matches!(self.view, View::Conversations) {
-                // Moving away cancels selecting a shell once its launch refresh lands.
-                if self.selected != index {
-                    self.opened = None;
+        if let Some(page) = self.page {
+            let length = page.len(self);
+            return match self.moved(shortcut, self.page_row(), length) {
+                Some(row) if length > 0 => {
+                    self.page_list.select(Some(row));
+                    None
                 }
-                self.selected = index;
-                self.preview_back = 0;
-            } else {
-                self.view_selected = index;
-            }
+                _ => page.key(self, shortcut, key),
+            };
+        }
+        if let Some(row) = self.moved(shortcut, self.selected, self.rows().len()) {
+            self.select(row);
             return None;
         }
-        if !matches!(self.view, View::Conversations) {
-            return self.view_key(shortcut, key);
-        }
         match shortcut {
-            Shortcut::Manage => self.menu = Some(Menu::Manage),
+            Shortcut::Narrow | Shortcut::Widen => {
+                self.list_percent = if shortcut == Shortcut::Narrow {
+                    self.list_percent.saturating_sub(5).max(15)
+                } else {
+                    (self.list_percent + 5).min(85)
+                };
+                return Some(Action::SaveWidth(self.list_percent));
+            }
+            Shortcut::Manage => self.menu = Some(self.manage_menu()),
             Shortcut::Schedules => {
-                self.open_view(View::Schedules);
-                self.schedule_list = ListState::default();
-                self.schedules.clear();
+                self.schedules = Default::default();
+                self.open_page(&schedules::Schedules);
                 return Some(Action::RefreshSchedules);
             }
             Shortcut::Usage => {
-                self.open_view(View::Usage);
+                self.open_page(&usage::Usage);
                 return Some(Action::RefreshUsage);
             }
             Shortcut::Reload => {
@@ -772,7 +613,7 @@ impl App {
             }
             Shortcut::CursorLeft | Shortcut::Collapse => self.collapse_tree(),
             Shortcut::CursorRight | Shortcut::Expand => self.expand_tree(),
-            Shortcut::Keys => self.open_view(View::Keys),
+            Shortcut::Keys => self.open_page(&key_editor::Keys),
             Shortcut::Menu => self.activate(),
             Shortcut::Enter => match self.selected() {
                 Some(Row::Conversation { entry }) if !entry.conversation.subagent => {
@@ -782,94 +623,48 @@ impl App {
                 _ => self.activate(),
             },
             Shortcut::New => {
-                self.menu = self.new_folder().map(Menu::New);
+                self.menu = self.new_folder().map(|folder| self.new_menu(folder));
             }
             _ => {}
         }
         None
     }
 
-    fn input_key(&mut self, key: KeyCode, shortcut: Option<Shortcut>) -> Option<Action> {
-        let Some(Menu::Input(_, input)) = &mut self.menu else {
-            return None;
-        };
-        match shortcut {
-            Some(Shortcut::Enter) => {
-                if let Some(Menu::Input(kind, input)) = self.menu.take() {
-                    return Some(match kind {
-                        InputKind::Rename(session) => Action::Rename(session, input.value),
-                        InputKind::ScheduleTime(key) if input.value == self.schedule_rule(&key) => {
-                            return None;
-                        }
-                        InputKind::ScheduleTime(key) => Action::SetScheduleTime(key, input.value),
-                        InputKind::OpenFolder => {
-                            self.open_typed_folder(input.value.trim());
-                            return None;
-                        }
-                    });
-                }
-            }
-            Some(Shortcut::Escape) => self.menu = None,
-            _ => input.key(key, shortcut),
-        }
-        None
-    }
-
-    fn schedule_rule(&self, key: &ScheduleKey) -> String {
-        self.schedules
-            .iter()
-            .find(|row| row.key == *key)
-            .and_then(|row| row.rule.clone())
-            .unwrap_or_default()
-    }
-
-    fn list_destination(&self, shortcut: Shortcut, half_page: usize) -> Option<usize> {
-        let conversations = matches!(self.view, View::Conversations);
-        let current = if conversations {
-            self.selected
-        } else {
-            self.view_selected
-        };
-        let destination = match shortcut {
+    /// Where a shortcut moves the cursor of a list.
+    fn moved(&self, shortcut: Shortcut, from: usize, length: usize) -> Option<usize> {
+        let half_page = (self.page_height / 2).max(1);
+        let to = match shortcut {
             Shortcut::First => 0,
             Shortcut::Last => usize::MAX,
-            Shortcut::Up => current.saturating_sub(1),
-            Shortcut::Down => current.saturating_add(1),
-            Shortcut::HalfUp => current.saturating_sub(half_page),
-            Shortcut::HalfDown => current.saturating_add(half_page),
+            Shortcut::Up => from.saturating_sub(1),
+            Shortcut::Down => from + 1,
+            Shortcut::HalfUp => from.saturating_sub(half_page),
+            Shortcut::HalfDown => from + half_page,
             _ => return None,
         };
-        let length = if conversations {
-            self.rows().len()
-        } else {
-            self.view_len()
-        };
-        Some(destination.min(length.saturating_sub(1)))
+        Some(to.min(length.saturating_sub(1)))
+    }
+
+    /// Moves the cursor to another conversation, folder or terminal.
+    fn select(&mut self, row: usize) {
+        // Moving away cancels selecting a shell once its launch refresh lands.
+        if self.selected != row {
+            self.opened = None;
+        }
+        self.selected = row;
+        self.preview_back = 0;
     }
 
     pub fn mouse(&mut self, mouse: MouseEvent, area: Rect) -> Option<Action> {
         if matches!(mouse.kind, MouseEventKind::Down(_)) {
             self.pending_sequence = None;
         }
-        if self.capture.is_some() || matches!(self.menu, Some(Menu::BrowseFolders(_))) {
+        if self.browser.is_some() {
             return None;
         }
-        if matches!(self.view, View::Usage) {
+        if let Some(page) = self.page {
             if self.menu.is_none() && mouse.kind == MouseEventKind::Down(MouseButton::Left) {
-                self.usage_reset_click((mouse.column, mouse.row).into());
-            }
-            return None;
-        }
-        if matches!(self.view, View::Schedules) {
-            if self.menu.is_none() && mouse.kind == MouseEventKind::Down(MouseButton::Left) {
-                let (list, _) = self.schedule_panes(self.regions(area)[1]);
-                let inner = ratatui::widgets::Block::bordered().inner(list);
-                if inner.contains((mouse.column, mouse.row).into()) {
-                    let row = self.schedule_list.offset() + usize::from(mouse.row - inner.y);
-                    if row < self.schedules.len() {
-                        self.view_selected = row;
-                    }
-                }
+                page.click(self, (mouse.column, mouse.row).into());
             }
             return None;
         }
@@ -929,14 +724,8 @@ impl App {
                     && mouse.row.saturating_add(1) < list.bottom()
                 {
                     let index = self.list.offset() + usize::from(mouse.row - list.y - 1);
-                    if matches!(self.view, View::Conversations) && index < self.rows().len() {
-                        if self.selected != index {
-                            self.opened = None;
-                        }
-                        self.selected = index;
-                        self.preview_back = 0;
-                    } else if index < self.view_len() {
-                        self.view_selected = index;
+                    if index < self.rows().len() {
+                        self.select(index);
                     }
                 }
             }
@@ -982,294 +771,19 @@ impl App {
             }
             return;
         }
-        if let Some(Menu::Input(_, input)) = &mut self.menu {
-            input.insert(text);
-        } else if let Some(Menu::BrowseFolders(browser)) = &mut self.menu {
+        if let Some(menu) = &mut self.menu {
+            menu.paste(text);
+        } else if let Some(browser) = &mut self.browser {
             browser.paste(text);
         } else if self.editing {
             self.update_search(|app| app.query.extend(text.chars().filter(|c| !c.is_control())));
         }
     }
 
-    fn activate(&mut self) {
-        match self.selected() {
-            Some(Row::Folder(folder)) => self.menu = Some(Menu::Folder(folder.to_path_buf())),
-            // Claude Code cannot resume a subagent, and its file belongs to its parent.
-            Some(Row::Conversation { entry }) if entry.conversation.subagent => {
-                self.status(text::SUBAGENT_READ_ONLY.get().into());
-            }
-            Some(Row::Conversation { entry }) => {
-                self.menu = Some(Menu::Conversation(
-                    entry.conversation.key(),
-                    row_title(&entry).to_owned(),
-                    entry.running(),
-                ));
-            }
-            Some(Row::Shell { terminal, .. }) => {
-                self.menu = Some(Menu::Shell(shell_target(terminal)))
-            }
-            Some(Row::More {
-                folder, expanded, ..
-            }) => {
-                let folder = folder.to_path_buf();
-                if expanded {
-                    self.expanded.remove(&folder);
-                } else {
-                    self.expanded.insert(folder);
-                }
-            }
-            None => self.menu = Some(Menu::Manage),
-        }
-    }
-
-    fn menu_key(&mut self, key: KeyCode) -> Option<Action> {
-        match (self.menu.as_ref()?, key) {
-            (_, KeyCode::Esc | KeyCode::Char('0')) => self.menu = None,
-            (Menu::ConfirmUsageReset(agent), KeyCode::Char('1')) => {
-                let agent = *agent;
-                self.menu = None;
-                return self.confirm_usage_reset(agent);
-            }
-            (Menu::Conversation(session, ..), KeyCode::Char('1')) => {
-                return self.open_conversation(session.clone());
-            }
-            (Menu::Shell(terminal), KeyCode::Char('1')) => {
-                let terminal = terminal.clone();
-                self.menu = None;
-                self.focus_terminal(terminal);
-            }
-            (Menu::Shell(terminal), KeyCode::Char('2')) => {
-                self.menu = Some(Menu::ConfirmCloseShell(terminal.clone()));
-            }
-            (Menu::ConfirmCloseShell(terminal), KeyCode::Char('1')) => {
-                let action = Action::CloseShell(terminal.address.clone());
-                self.menu = None;
-                return Some(action);
-            }
-            (Menu::Conversation(session, title, _), KeyCode::Char('2')) => {
-                self.menu = Some(Menu::Input(
-                    InputKind::Rename(session.clone()),
-                    TextInput::new(title.lines().next().unwrap_or_default().to_owned()),
-                ));
-            }
-            (Menu::Conversation(session, title, running), KeyCode::Char('3')) => {
-                self.menu = Some(Menu::ConfirmDelete(
-                    session.clone(),
-                    title.clone(),
-                    *running,
-                    DeleteKind::Trash,
-                ));
-            }
-            (Menu::Schedule(key, _, Some(_)), KeyCode::Char('1')) => {
-                let action = Action::ChangeSchedule(key.clone(), ScheduleChange::Toggle);
-                self.menu = None;
-                return Some(action);
-            }
-            (Menu::Schedule(key, ..), KeyCode::Char('2')) => {
-                let action = Action::ChangeSchedule(key.clone(), ScheduleChange::Run);
-                self.menu = None;
-                return Some(action);
-            }
-            (Menu::Schedule(key, ..), KeyCode::Char('3')) => {
-                self.menu = Some(Menu::Input(
-                    InputKind::ScheduleTime(key.clone()),
-                    TextInput::new(self.schedule_rule(key)),
-                ));
-            }
-            (Menu::Schedule(key, ..), KeyCode::Char('4')) => {
-                let action = Action::ScheduleLog(key.clone());
-                self.menu = None;
-                return Some(action);
-            }
-            (Menu::Trashed(session, ..), KeyCode::Char('1')) => {
-                let action = Action::Restore(session.clone());
-                self.menu = None;
-                return Some(action);
-            }
-            (Menu::Trashed(session, title, running), KeyCode::Char('2')) => {
-                self.menu = Some(Menu::ConfirmDelete(
-                    session.clone(),
-                    title.clone(),
-                    *running,
-                    DeleteKind::Permanent,
-                ));
-            }
-            (Menu::ConfirmDelete(session, _, close, kind), KeyCode::Char('1')) => {
-                let action = match kind {
-                    DeleteKind::Trash => Action::Trash(session.clone(), *close),
-                    DeleteKind::Permanent => Action::Purge(session.clone(), *close),
-                };
-                self.menu = None;
-                return Some(action);
-            }
-            (Menu::Conversation(..) | Menu::Folder(_), KeyCode::Char('4')) => {
-                self.menu = Some(Menu::Manage)
-            }
-            (Menu::Manage, KeyCode::Char('1')) => {
-                let row = self.selected();
-                let directory = row
-                    .as_ref()
-                    .map(Row::folder)
-                    .filter(|path| path.is_dir())
-                    .unwrap_or(&self.home);
-                self.menu = Some(Menu::BrowseFolders(FolderBrowser::new(directory)));
-            }
-            (Menu::Manage, KeyCode::Char('2')) => self.open_view(View::HiddenFolders),
-            (Menu::Manage, KeyCode::Char('3')) => self.open_view(View::Trash),
-            (Menu::Manage, KeyCode::Char('6')) => {
-                self.keep_awake = !self.keep_awake;
-                return Some(Action::SaveKeepAwake(self.keep_awake));
-            }
-            (Menu::Manage, KeyCode::Char('4')) => self.open_view(View::Keys),
-            (Menu::Manage, KeyCode::Char('7')) => {
-                self.menu = None;
-                let language = match Language::current() {
-                    Language::English => Language::TraditionalChinese,
-                    Language::TraditionalChinese => Language::English,
-                };
-                language.show();
-                self.status(text::LANGUAGE_SWITCHED.get().into());
-                return Some(Action::SaveLanguage(language));
-            }
-            (Menu::Manage, KeyCode::Char('5')) => {
-                let keep = self.live.as_ref().map(|live| live.address.as_str());
-                let idle: Vec<_> = self
-                    .catalog
-                    .idle_terminals()
-                    .filter(|address| Some(*address) != keep)
-                    .map(str::to_owned)
-                    .collect();
-                self.menu = None;
-                if idle.is_empty() {
-                    self.status(text::NO_IDLE.get().into());
-                } else {
-                    self.menu = Some(Menu::ConfirmCloseIdle(idle));
-                }
-            }
-            (Menu::ConfirmCloseIdle(idle), KeyCode::Char('1')) => {
-                let action = Action::CloseIdle(idle.clone());
-                self.menu = None;
-                return Some(action);
-            }
-            (Menu::Key(shortcut), KeyCode::Char(choice)) => {
-                return self.key_menu(*shortcut, choice);
-            }
-            (Menu::KeyConflict(conflict), KeyCode::Char(choice)) => {
-                return self.conflict_menu(conflict.clone(), choice);
-            }
-            (Menu::ResetKeys, KeyCode::Char('1')) => return self.reset_keys(),
-            (Menu::Folder(folder), KeyCode::Char('2' | '3')) => {
-                let action = if key == KeyCode::Char('2') {
-                    FolderAction::TogglePin
-                } else {
-                    FolderAction::Hide
-                };
-                let folder = folder.clone();
-                self.menu = None;
-                return Some(Action::Folder(folder, action));
-            }
-            (Menu::Folder(folder), KeyCode::Char('1')) => {
-                self.menu = Some(Menu::New(folder.clone()));
-            }
-            (Menu::New(folder), KeyCode::Char(digit @ '1'..='9')) => {
-                let program = *Program::all().get(digit as usize - '1' as usize)?;
-                return self.request_launch(LaunchTarget::New(folder.clone(), program));
-            }
-            _ => {}
-        }
-        None
-    }
-
-    fn request_launch(&mut self, target: LaunchTarget) -> Option<Action> {
-        self.menu = None;
-        Some(Action::Launch(target))
-    }
-
     fn new_folder(&self) -> Option<PathBuf> {
         self.selected()
             .filter(|row| !matches!(row, Row::Shell { .. }))
             .map(|row| row.folder().to_owned())
-    }
-
-    fn open_view(&mut self, view: View) {
-        self.menu = None;
-        self.view = view;
-        self.schedule_log = None;
-        self.view_selected = 0;
-    }
-
-    fn view_len(&self) -> usize {
-        match self.view {
-            View::Conversations => 0,
-            View::HiddenFolders => self.catalog.hidden_folders().count(),
-            View::Trash => self.catalog.trash().len(),
-            View::Schedules => self.schedules.len(),
-            View::Usage => 0,
-            View::Keys => Shortcut::all().count(),
-        }
-    }
-
-    fn view_key(&mut self, shortcut: Shortcut, key: KeyCode) -> Option<Action> {
-        match shortcut {
-            Shortcut::Escape | Shortcut::Cancel if self.schedule_log.is_some() => {
-                self.schedule_log = None;
-            }
-            Shortcut::Escape | Shortcut::Cancel => self.open_view(View::Conversations),
-            Shortcut::Keys => self.open_view(View::Keys),
-            Shortcut::Reload => {
-                return Some(match self.view {
-                    View::Schedules => Action::RefreshSchedules,
-                    View::Usage => Action::RefreshUsage,
-                    _ => Action::Refresh,
-                });
-            }
-            Shortcut::Enter | Shortcut::Menu if matches!(self.view, View::Usage) => {
-                self.usage_remaining = !self.usage_remaining;
-                return Some(Action::SaveUsageMode(!self.usage_remaining));
-            }
-            Shortcut::Number if matches!(self.view, View::Usage) => match key {
-                KeyCode::Char('3') => self.usage_reset_menu(Agent::Codex),
-                KeyCode::Char('2') => self.usage_reset_menu(Agent::Claude),
-                _ => {}
-            },
-            Shortcut::Enter | Shortcut::Menu if matches!(self.view, View::Schedules) => {
-                let row = self.schedules.get(self.view_selected)?;
-                self.menu = Some(Menu::Schedule(
-                    row.key.clone(),
-                    row.name.clone(),
-                    row.enabled,
-                ));
-            }
-            Shortcut::Enter | Shortcut::Menu if matches!(self.view, View::Keys) => {
-                self.open_key_menu();
-            }
-            Shortcut::Enter => match self.view {
-                View::HiddenFolders => {
-                    let folder = self.catalog.hidden_folders().nth(self.view_selected)?;
-                    return Some(Action::Folder(folder.to_path_buf(), FolderAction::Unhide));
-                }
-                View::Trash => {
-                    let row = self.catalog.trash().into_iter().nth(self.view_selected)?;
-                    let title = row.title.unwrap_or(&row.key.id).to_owned();
-                    self.menu = Some(Menu::Trashed(row.key, title, row.running));
-                }
-                View::Conversations | View::Schedules | View::Usage | View::Keys => {}
-            },
-            _ => {}
-        }
-        None
-    }
-
-    pub fn update_schedules(&mut self, schedules: Vec<Schedule>) {
-        let previous = self.schedules.get(self.view_selected).map(|row| &row.key);
-        self.view_selected = previous
-            .and_then(|key| schedules.iter().position(|row| &row.key == key))
-            .unwrap_or_else(|| self.view_selected.min(schedules.len().saturating_sub(1)));
-        self.schedules = schedules;
-    }
-
-    pub fn show_schedule_log(&mut self, key: ScheduleKey, lines: Vec<String>) {
-        self.schedule_log = Some((key, lines));
     }
 
     /// Reads the messages of the selected conversation if they are to be shown.
@@ -1285,19 +799,6 @@ impl App {
         if !known {
             self.preview = Some((row.key(), row.updated_at_ms, row.messages()));
         }
-    }
-
-    pub fn draw(&mut self, frame: &mut Frame<'_>) {
-        if matches!(self.view, View::Schedules) {
-            let mut list = std::mem::take(&mut self.schedule_list);
-            self.render_schedules(frame, &mut list);
-            self.schedule_list = list;
-            return;
-        }
-        self.load_preview();
-        let mut list = std::mem::take(&mut self.list);
-        self.render(frame, &mut list);
-        self.list = list;
     }
 }
 
@@ -1316,7 +817,7 @@ fn row_title<'a>(row: &ListedConversation<'a>) -> &'a str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Conversation, Paths, State};
+    use crate::{Agent, Conversation, Paths, State};
 
     #[test]
     fn catalog_update_keeps_the_selected_conversation_visible_at_its_screen_row() {

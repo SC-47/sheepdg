@@ -3,21 +3,21 @@ source: tests/tui.rs
 expression: "screen(&mut app, 100, 24)"
 ---
 sheepdg
-Search scope: Title / folder
+
 ┌ Keyboard shortcuts (* changed) ──────────────────────────────────────────────────────────────────┐
 │    ↑ / k           Move up in the list                                                           │
 │    ↓ / j           Move down in the list                                                         │
 │    gg              Jump to the first row                                                         │
 │    G               Jump to the last row                                                          │
 │    Ctrl+D          Move down half a page                                                         │
-┌ Shortcut conflict ─────────────────────┐                                                         │
-│"f" is already used by:                 │wn one line                                              │
-│Toggle full-text search                 │ one line                                                │
-│                                        │irm text                                                 │
-│1  Choose another key                   │expand or collapse more rows                             │
-│2  Move it here (unsets others)         │tion menu                                                │
-│0  Cancel                               │ders, or full text when enabled                          │
-└────────────────────────────────────────┘ch                                                       │
+│    Ctrl+U          Move u┌ Shortcut conflict ─────────────────────────┐                          │
+│    Ctrl+E / ]      Scroll│"f" is already used by:                     │                          │
+│    Ctrl+Y / [      Scroll│Toggle full-text search                     │                          │
+│    Enter           Open, │                                            │                          │
+│    Space           Open t│1  Choose another key                       │                          │
+│›   c               Open t│2  Move it here (unsets others)             │                          │
+│    /               Search│0  Cancel                                   │                          │
+│    f               Toggle└────────────────────────────────────────────┘                          │
 │    r               Reload the list                                                               │
 │    gs              Open the schedules from the main list                                         │
 │    gu              Open the subscription limits of Claude and Codex from the main list           │
@@ -25,4 +25,4 @@ Search scope: Title / folder
 │    m               Open Manage                                                                   │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 Number Select  0/Esc Cancel
-F12 Back to list  ? Shortcuts  < > Resize  m Manage  q Quit
+? Shortcuts  q Quit
