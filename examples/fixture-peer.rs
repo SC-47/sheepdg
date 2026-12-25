@@ -112,12 +112,7 @@ fn connect(path: Option<&Path>, links: bool) -> Result<()> {
     };
     send(&mut writer, TERMINAL, DATA, first_paint.as_bytes())?;
     if links {
-        send(
-            &mut writer,
-            TERMINAL,
-            DATA,
-            b"\r\n\x1b]8;;result.png\x07OPEN LINK\x1b]8;;\x07",
-        )?;
+        send(&mut writer, TERMINAL, DATA, b"\r\nresult.png")?;
     }
 
     loop {

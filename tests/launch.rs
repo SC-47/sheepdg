@@ -981,10 +981,11 @@ fn watch_focus_input_resize_and_switch_in_place() {
 
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn link_opens_in_the_current_directory() {
+fn a_clicked_path_opens_in_its_default_program() {
     let fixture = Fixture::new();
     let terminal = fixture.home.join("link-terminal.json");
-    let mut details = json!({
+    fs::write(fixture.work.join("result.png"), "").unwrap();
+    let details = json!({
         "address": "t1", "state": "live", "name": "live-chat",
         "cwd": fixture.work,
         "labels": {"sheepdg": "1", "agent": "claude", "session_id": "claude-live"},
@@ -1000,19 +1001,16 @@ fn link_opens_in_the_current_directory() {
 
     let mut tui = fixture.start();
     tui.send("j");
-    tui.expect_screen("OPEN LINK");
+    tui.expect_screen("result.png");
     tui.send("\x1b[<0;55;6M\x1b[<0;55;6m");
     tui.expect_screen("Input ·");
-    let cwd = fixture.work.join("current folder");
-    details["foreground"] = json!({"cwd": cwd});
-    fs::write(&terminal, details.to_string()).unwrap();
     let (row, col) = tui
         .parser
         .screen()
         .rows(0, 100)
         .enumerate()
         .find_map(|(row, text)| {
-            let index = text.find("OPEN LINK")?;
+            let index = text.find("result.png")?;
             Some((row + 1, text[..index].chars().count() + 1))
         })
         .unwrap();
@@ -1026,7 +1024,7 @@ fn link_opens_in_the_current_directory() {
     }
     assert_eq!(
         fs::read_to_string(opened).unwrap(),
-        cwd.join("result.png").to_str().unwrap()
+        fixture.work.join("result.png").to_str().unwrap()
     );
     tui.back_to_list();
     tui.quit();

@@ -32,7 +32,7 @@ use sheepdg::{
     reload::CatalogReloader,
     schedules::{self, ScheduleChange},
     trash::{move_to_trash, purge_trash, CodexCli},
-    tui::{launch, Action, App, FolderAction, LaunchTarget},
+    tui::{launch, links, Action, App, FolderAction, LaunchTarget},
     Config, HcClient, Herdr, Language, Paths, Store,
 };
 
@@ -244,7 +244,10 @@ fn perform(
             })
         }
         Action::SaveLanguage(language) => return Config::save_language(paths, language),
-        Action::OpenLink(target) => return app.open_link(herdr, &target),
+        Action::OpenLink(target) => {
+            links::open(&target);
+            return Ok(());
+        }
         Action::Index => {
             app.status(text::INDEXING.get(language).into());
             if let Err(error) = reload.request(app, AfterRefresh::Index) {

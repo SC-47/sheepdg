@@ -19,7 +19,7 @@ mod input;
 mod key_editor;
 mod keys;
 pub mod launch;
-mod links;
+pub mod links;
 mod live;
 mod screen;
 mod usage;

@@ -1,7 +1,4 @@
-use std::{
-    num::NonZeroU16,
-    path::{Path, PathBuf},
-};
+use std::{num::NonZeroU16, path::PathBuf};
 
 use crossterm::event::{KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
@@ -16,7 +13,7 @@ use crate::i18n::{text, Language};
 use crate::{
     error::Result,
     stream::{Grid, StreamSource, TerminalStream, Update},
-    Herdr, ListedConversation, OpenedTerminal, SessionKey,
+    ListedConversation, OpenedTerminal, SessionKey,
 };
 
 pub(super) struct LivePane {
@@ -173,20 +170,6 @@ impl App {
         self.live.as_ref().is_some_and(|live| live.stream.is_some())
     }
 
-    pub fn open_link(&self, herdr: &impl Herdr, target: &str) -> Result<()> {
-        let Some(live) = &self.live else {
-            return Ok(());
-        };
-        links::open(target, || {
-            herdr
-                .live_terminal(&live.address)
-                .ok()
-                .flatten()
-                .and_then(|terminal| terminal.current_dir().map(Path::to_owned))
-                .or_else(|| live.cwd.clone())
-        })
-    }
-
     /// Limit each batch so continuous terminal output cannot starve input.
     pub fn poll_stream(&mut self) -> (bool, Option<Action>) {
         let Some(live) = self.live.as_mut() else {
@@ -316,12 +299,7 @@ impl LivePane {
         }
         let screen = self.parser.screen();
         let position = (pos.y - inner.y, pos.x - inner.x);
-        let target = match screen.cell(position.0, position.1)?.hyperlink() {
-            Some(target) => target.to_owned(),
-            None => super::links::plain_url_at(screen, position.0, position.1).or_else(|| {
-                super::links::plain_path_at(screen, position.0, position.1, self.cwd.as_deref())
-            })?,
-        };
+        let target = links::target_at(screen, position.0, position.1, self.cwd.as_deref())?;
         Some((position, target))
     }
 
@@ -512,7 +490,7 @@ mod tests {
     fn dragging_from_a_link_replays_the_terminal_gesture() {
         let (mut app, area, inner) = live_app();
         let fixture = PaintFixture {
-            paint: b"\x1b[?1002h\x1b[?1006h\x1b]8;;relative\x07go\x1b]8;;\x07",
+            paint: b"\x1b[?1002h\x1b[?1006hhttps://a.io",
             inputs: Rc::default(),
         };
         app.sync_stream(&fixture, area);
@@ -545,7 +523,7 @@ mod tests {
     fn only_a_plain_click_on_a_linked_cell_opens_the_link() {
         let (mut app, area, inner) = live_app();
         let fixture = PaintFixture {
-            paint: b"\x1b[2;3H\x1b]8;;file://docs/a.png\x07link\x1b]8;;\x07",
+            paint: b"\x1b[2;3Hhttps://a.io",
             inputs: Rc::default(),
         };
         app.sync_stream(&fixture, area);
@@ -563,9 +541,9 @@ mod tests {
             }
             None
         };
-        let link = Some(Action::OpenLink("file://docs/a.png".into()));
+        let link = Some(Action::OpenLink("https://a.io".into()));
         assert_eq!(click(2, 1, KeyModifiers::NONE), link);
-        assert_eq!(click(5, 1, KeyModifiers::NONE), link);
+        assert_eq!(click(13, 1, KeyModifiers::NONE), link);
         assert_eq!(click(1, 1, KeyModifiers::NONE), None);
         assert_eq!(click(2, 0, KeyModifiers::NONE), None);
         assert_eq!(click(2, 1, KeyModifiers::SHIFT), None);
