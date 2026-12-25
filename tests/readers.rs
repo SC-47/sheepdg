@@ -13,8 +13,8 @@ fn write(root: &Path, name: &str, contents: &str) {
 /// Reads a folder that holds the files of both agents.
 fn read(root: &Path) -> Vec<Conversation> {
     let mut paths = Paths::new(root.to_owned(), root, root);
-    paths.claude_home = root.to_owned();
-    paths.codex_home = root.to_owned();
+    paths.set_agent_home(Agent::Claude, root.to_owned());
+    paths.set_agent_home(Agent::Codex, root.to_owned());
     let rows = read_conversations(&paths, &mut Default::default()).unwrap();
     rows.iter().map(|row| Conversation::clone(row)).collect()
 }

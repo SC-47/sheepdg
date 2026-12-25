@@ -1,5 +1,6 @@
 //! Conversation catalog and terminal interface for sheepdg.
 
+mod agent;
 mod claude;
 mod codex;
 mod model;
@@ -7,7 +8,8 @@ mod search;
 mod transcript;
 mod worker;
 
-pub use model::{Agent, Conversation, Message, Role, SessionKey};
+pub use agent::{read_conversations, Agent};
+pub use model::{Conversation, Message, Role, SessionKey};
 
 pub mod error;
 pub mod i18n;
@@ -24,7 +26,7 @@ pub mod reload;
 pub mod schedules;
 mod watch;
 
-pub use catalog::{read_conversations, Catalog, FolderGroup, ListedConversation};
+pub use catalog::{Catalog, FolderGroup, ListedConversation};
 pub use hc::{now_ms, HcClient, HcStatus, HcTerminal, Herdr, OpenedTerminal, StartTerminal};
 
 pub mod awake;

@@ -25,11 +25,11 @@ impl Fixture {
         let root = tempdir_in(".").unwrap();
         let home = root.path().canonicalize().unwrap();
         let mut paths = common::cli_paths(&home);
-        paths.claude_home = home.join("claude");
-        paths.codex_home = home.join("codex");
+        paths.set_agent_home(Agent::Claude, home.join("claude"));
+        paths.set_agent_home(Agent::Codex, home.join("codex"));
         let bin = home.join("bin");
-        let projects = paths.claude_home.join("projects/work");
-        for dir in [&projects, &paths.codex_home, &bin] {
+        let projects = paths.agent_home(Agent::Claude).join("projects/work");
+        for dir in [&projects, paths.agent_home(Agent::Codex), &bin] {
             fs::create_dir_all(dir).unwrap();
         }
         let now = now_ms();
@@ -55,9 +55,10 @@ impl Fixture {
                 Ok(())
             })
             .unwrap();
-        let db = rusqlite::Connection::open(paths.codex_home.join("state_5.sqlite")).unwrap();
+        let db = rusqlite::Connection::open(paths.agent_home(Agent::Codex).join("state_5.sqlite"))
+            .unwrap();
         db.execute_batch(
-            "CREATE TABLE threads(id TEXT, cwd TEXT, updated_at_ms INTEGER,
+            "CREATE TABLE threads(id TEXT, cwd TEXT, created_at_ms INTEGER, updated_at_ms INTEGER,
                 attached_thread_parent_id TEXT);",
         )
         .unwrap();
@@ -71,15 +72,17 @@ impl Fixture {
             // Codex would delete `recent` along with these.
             ("old-parent", Some(now - 40 * DAY)),
             ("old-grandparent", Some(now - 50 * DAY)),
+            ("pending", Some(now - 40 * DAY)),
         ] {
+            let folder = if id == "pending" { "/pending" } else { "/fake" };
             let parent = match id {
                 "recent" => Some("old-parent"),
                 "old-parent" => Some("old-grandparent"),
                 _ => None,
             };
             db.execute(
-                "INSERT INTO threads VALUES (?1, '/fake', ?2, ?3)",
-                rusqlite::params![id, time, parent],
+                "INSERT INTO threads VALUES (?1, ?2, ?3, ?3, ?4)",
+                rusqlite::params![id, folder, time, parent],
             )
             .unwrap();
         }
@@ -158,6 +161,18 @@ impl Fixture {
             .to_string(),
         )
         .unwrap();
+        // Its agent has written a conversation that no label names yet.
+        fs::write(
+            home.join("t9"),
+            json!({
+                "address": "t9", "state": "live", "cwd": "/pending",
+                "labels": {"sheepdg": "1", "agent": "codex",
+                    "launch_ms": (now - 41 * DAY).to_string()},
+                "status": {"state": "running"},
+            })
+            .to_string(),
+        )
+        .unwrap();
         executable(
             &bin.join("hc"),
             r#"#!/bin/sh
@@ -165,7 +180,7 @@ case "$1" in
   ls)
     printf '{"terminals":['
     added=
-    for f in "$HOME"/t[1-8]; do
+    for f in "$HOME"/t[1-9]; do
       [ -f "$f" ] || continue
       printf '%s{"address":"%s","state":"live"}' "$added" "${f##*/}"
       added=,
@@ -204,8 +219,8 @@ printf '%s\n' "$*" >> "$HOME/codex-delete.log"
         command
             .env("PATH", &self.bin)
             .env("HOME", &self.paths.home)
-            .env("CLAUDE_CONFIG_DIR", &self.paths.claude_home)
-            .env("CODEX_HOME", &self.paths.codex_home);
+            .env("CLAUDE_CONFIG_DIR", self.paths.agent_home(Agent::Claude))
+            .env("CODEX_HOME", self.paths.agent_home(Agent::Codex));
         for (key, folder) in [
             ("XDG_DATA_HOME", "data"),
             ("XDG_CONFIG_HOME", "config"),
@@ -248,7 +263,7 @@ fn cleanup_dry_run_and_apply_respect_default_retention() {
     let before = fs::read(&state_file).unwrap();
     let expired = fixture
         .paths
-        .claude_home
+        .agent_home(Agent::Claude)
         .join("projects/work/expired-trash.jsonl");
     let dry = fixture.run(true);
     let report = String::from_utf8(dry.stdout).unwrap();
@@ -261,7 +276,7 @@ fn cleanup_dry_run_and_apply_respect_default_retention() {
     ] {
         assert!(report.contains(action), "{report}");
     }
-    for kept in ["unknown-age", "t8"] {
+    for kept in ["unknown-age", "pending", "t8"] {
         assert!(!report.contains(kept), "{report}");
     }
     assert_eq!(fs::read(&state_file).unwrap(), before);

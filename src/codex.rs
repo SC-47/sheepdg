@@ -4,6 +4,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
+    process::Command,
     sync::Arc,
 };
 
@@ -11,25 +12,37 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
 use crate::{
+    agent::Spec,
+    ensure,
     error::Result,
-    hc::match_pending_threads,
-    i18n::{text::read_path, LocalizedContext},
+    i18n::{
+        text::{self as texts, read_path},
+        LocalizedContext,
+    },
     transcript::{
         content_text, entries, jsonl_files, newest, render_value, text, timestamp, values, Draft,
         Format, Transcripts,
     },
-    Agent, Conversation, HcTerminal, Message, Role, SessionKey,
+    Agent, Conversation, Message, Role, SessionKey,
 };
 
-pub(crate) const FORMAT: Format = Format {
-    fold,
-    message,
-    hidden_text,
+pub(crate) const SPEC: Spec = Spec {
+    id: "codex",
+    name: "Codex",
+    start: &["codex"],
+    id_option: None,
+    resume: &["codex", "resume"],
+    home: (".codex", "CODEX_HOME"),
+    folders: &["sessions", "archived_sessions"],
+    list,
+    format: Format {
+        fold,
+        message,
+        hidden_text,
+    },
+    delete,
+    usage: crate::usage::codex,
 };
-
-pub(crate) fn folders(home: &Path) -> Vec<PathBuf> {
-    vec![home.join("sessions"), home.join("archived_sessions")]
-}
 
 /// What Codex's database says about a conversation.
 #[derive(Default)]
@@ -46,7 +59,7 @@ struct Thread {
     internal: bool,
 }
 
-pub(crate) fn list(home: &Path, transcripts: &mut Transcripts) -> Result<Vec<Arc<Conversation>>> {
+fn list(home: &Path, transcripts: &mut Transcripts) -> Result<Vec<Arc<Conversation>>> {
     let mut threads = match newest_db(home)? {
         Some(path) => read_threads(&path).localized_context(|| read_path(path.display()))?,
         None => BTreeMap::new(),
@@ -63,15 +76,15 @@ pub(crate) fn list(home: &Path, transcripts: &mut Transcripts) -> Result<Vec<Arc
     .localized_context(|| read_path(index_path.display()))?;
 
     let mut files = BTreeSet::new();
-    for folder in folders(home) {
-        files.extend(jsonl_files(&folder)?);
+    for folder in SPEC.folders {
+        files.extend(jsonl_files(&home.join(folder))?);
     }
     files.extend(
         threads
             .values()
             .filter_map(|thread| Some(home.join(thread.rollout_path.as_ref()?))),
     );
-    let rollouts = transcripts.read(files.into_iter().collect(), &FORMAT, |_| {
+    let rollouts = transcripts.read(files.into_iter().collect(), &SPEC.format, |_| {
         Conversation::new(Agent::Codex, "")
     })?;
     let mut rows = newest(rollouts);
@@ -107,6 +120,7 @@ fn joined(thread: Thread, mut row: Conversation) -> Conversation {
     if let Some(id) = thread.parent.filter(|parent| *parent != row.id) {
         row.parent = Some(key(id));
     }
+    row.subagent = thread.internal && row.parent.is_none();
     row
 }
 
@@ -117,30 +131,21 @@ fn key(id: String) -> SessionKey {
     }
 }
 
-pub(crate) fn pending_thread_links(
-    home: &Path,
-    terminals: &[HcTerminal],
-) -> Result<Vec<(usize, String)>> {
-    if !terminals
-        .iter()
-        .any(|terminal| matches!(terminal.pending_launch(), Some((Agent::Codex, _))))
-    {
-        return Ok(Vec::new());
-    }
-    let Some(path) = newest_db(home)? else {
-        return Ok(Vec::new());
-    };
-    let threads = read_threads(&path).localized_context(|| read_path(path.display()))?;
-    Ok(match_pending_threads(
-        terminals,
-        Agent::Codex,
-        threads
-            .iter()
-            .filter(|(_, row)| row.parent.is_none() && !row.internal)
-            .filter_map(|(id, row)| {
-                Some((id.as_str(), row.folder.as_deref()?, row.created_at_ms?))
-            }),
-    ))
+fn delete(home: &Path, id: &str) -> Result<()> {
+    let output = Command::new("codex")
+        .env("CODEX_HOME", home)
+        .args(["delete", "--force", id])
+        .output()
+        .localized_context(|| texts::RUN_CODEX_DELETE)?;
+    ensure!(
+        output.status.success(),
+        texts::codex_delete_failed(
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        )
+        .diagnostic()
+    );
+    Ok(())
 }
 
 fn newest_db(home: &Path) -> Result<Option<PathBuf>> {

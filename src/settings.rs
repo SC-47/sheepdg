@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     env, fs,
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
@@ -11,13 +12,13 @@ use tempfile::NamedTempFile;
 use crate::{
     i18n::{text, Language, LocalizedContext},
     tui::KeyChanges,
+    Agent,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Paths {
     pub home: PathBuf,
-    pub claude_home: PathBuf,
-    pub codex_home: PathBuf,
+    agent_homes: BTreeMap<Agent, PathBuf>,
     pub data_dir: PathBuf,
     pub config_file: PathBuf,
 }
@@ -29,12 +30,10 @@ impl Paths {
             .localized_context(|| text::INVALID_HOME)?;
         let (config_dir, data_dir) = base_dirs(&home);
         let mut paths = Self::new(home, &config_dir, &data_dir);
-        for (name, path) in [
-            ("CLAUDE_CONFIG_DIR", &mut paths.claude_home),
-            ("CODEX_HOME", &mut paths.codex_home),
-        ] {
-            if let Some(value) = env::var_os(name).filter(|value| !value.is_empty()) {
-                *path = value.into();
+        for &agent in Agent::ALL {
+            let (_, variable) = agent.spec().home;
+            if let Some(value) = env::var_os(variable).filter(|value| !value.is_empty()) {
+                paths.set_agent_home(agent, value.into());
             }
         }
         Ok(paths)
@@ -43,12 +42,23 @@ impl Paths {
     /// Build sheepdg's paths from the user's home and platform base directories.
     pub fn new(home: PathBuf, config_dir: &Path, data_dir: &Path) -> Self {
         Self {
-            claude_home: home.join(".claude"),
-            codex_home: home.join(".codex"),
+            agent_homes: Agent::ALL
+                .iter()
+                .map(|&agent| (agent, home.join(agent.spec().home.0)))
+                .collect(),
             home,
             data_dir: data_dir.join("sheepdg"),
             config_file: config_dir.join("sheepdg").join("config.toml"),
         }
+    }
+
+    /// Where an agent keeps its files.
+    pub fn agent_home(&self, agent: Agent) -> &Path {
+        &self.agent_homes[&agent]
+    }
+
+    pub fn set_agent_home(&mut self, agent: Agent, home: PathBuf) {
+        self.agent_homes.insert(agent, home);
     }
 
     /// Incognito agents start here, and its conversations stay out of the list.

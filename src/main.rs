@@ -31,7 +31,7 @@ use sheepdg::{
     now_ms,
     reload::CatalogReloader,
     schedules::{self, ScheduleChange},
-    trash::{move_to_trash, purge_trash, CodexCli},
+    trash::{move_to_trash, purge_trash},
     tui::{launch, links, Action, App, FolderAction, LaunchTarget},
     Config, HcClient, Herdr, Language, Paths, Store,
 };
@@ -87,14 +87,7 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
                 // Ends a Stay Awake that a crash left on.
                 drop(Awake::new(&paths.data_dir));
             }
-            return cleanup::run(
-                paths,
-                herdr,
-                &CodexCli,
-                dry_run,
-                now_ms(),
-                &mut io::stdout().lock(),
-            );
+            return cleanup::run(paths, herdr, dry_run, now_ms(), &mut io::stdout().lock());
         }
         [flag] if flag == "--version" || flag == "-V" => {
             println!("sheepdg {}", env!("CARGO_PKG_VERSION"));
@@ -282,7 +275,7 @@ fn perform(
             return reload.request(AfterRefresh::Status(text::RESTORED.get(language).into()));
         }
         Action::Purge(key, close) => {
-            purge_trash(paths, herdr, &CodexCli, &key, close)?;
+            purge_trash(paths, herdr, &key, close)?;
             return reload.request(AfterRefresh::Status(text::PURGED.get(language).into()));
         }
         Action::SaveKeepAwake(on) => {

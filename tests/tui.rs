@@ -202,7 +202,7 @@ fn folder_browser_fixture(language: Language, selected: bool) -> (App, tempfile:
 fn chosen_folder(app: &mut App) -> PathBuf {
     press(app, [KeyCode::Char('1')]);
     match app.key(KeyCode::Char('1')) {
-        Some(Action::Launch(LaunchTarget::New(folder, Program::Claude))) => folder,
+        Some(Action::Launch(LaunchTarget::New(folder, Program::Agent(Agent::Claude)))) => folder,
         other => panic!("no folder chosen: {other:?}"),
     }
 }
@@ -743,8 +743,8 @@ fn live_incognito_terminals_are_focusable_without_listing_their_conversations() 
     let incognito = paths.incognito_folder();
     let work = home.join("work");
     let claude_work = home.join("wrapper-work");
-    let codex = paths.codex_home.join("sessions");
-    let claude = paths.claude_home.join("projects/incognito");
+    let codex = paths.agent_home(Agent::Codex).join("sessions");
+    let claude = paths.agent_home(Agent::Claude).join("projects/incognito");
     fs::create_dir_all(&codex).unwrap();
     fs::create_dir_all(&claude).unwrap();
     let meta = serde_json::json!({"type":"session_meta","payload":{
@@ -926,7 +926,7 @@ fn new_conversation_menu() {
         app.key(KeyCode::Char('4')),
         Some(Action::Launch(LaunchTarget::New(
             PathBuf::from("/fixture/farm"),
-            Program::IncognitoCodex
+            Program::Incognito(Agent::Codex)
         )))
     );
 }
@@ -1169,8 +1169,8 @@ fn full_text_groups_tool_and_thinking_matches_and_previews_the_hit() {
     let home = tempfile::tempdir_in(".").unwrap();
     let home = home.path().canonicalize().unwrap();
     let paths = Paths::new(home.clone(), &home, &home);
-    let project = paths.claude_home.join("projects/fixture");
-    let sessions = paths.codex_home.join("sessions");
+    let project = paths.agent_home(Agent::Claude).join("projects/fixture");
+    let sessions = paths.agent_home(Agent::Codex).join("sessions");
     fs::create_dir_all(&project).unwrap();
     fs::create_dir_all(&sessions).unwrap();
     fs::write(project.join("claude.jsonl"), r#"

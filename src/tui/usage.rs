@@ -10,7 +10,7 @@ use ratatui::{
     Frame,
 };
 
-use super::{agent_name, launch, screen, Action, App, LaunchTarget, Menu, Program, View};
+use super::{launch, screen, Action, App, LaunchTarget, Menu, Program, View};
 use crate::{
     i18n::text,
     usage::{self, Limit, Reset, ResetCredits, ResetOutcome, Usage, Window},
@@ -156,7 +156,7 @@ impl App {
                     .filter(|folder| folder.is_dir())
                     .unwrap_or_else(|| self.home.clone());
                 self.open_view(View::Conversations);
-                self.request_launch(LaunchTarget::New(folder, Program::ClaudeReset))
+                self.request_launch(LaunchTarget::New(folder, Program::LimitReset))
             }
         }
     }
@@ -216,7 +216,7 @@ impl App {
             if matches!(row.limits, Ok(None)) {
                 continue;
             }
-            lines.push(Line::from(agent_name(row.agent, language)).bold());
+            lines.push(Line::from(row.agent.name()).bold());
             let limits = match &row.limits {
                 Ok(limits) => limits.as_deref().unwrap_or_default(),
                 Err(error) => {

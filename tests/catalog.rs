@@ -148,11 +148,11 @@ case "$*" in
 esac
 "#).unwrap();
     fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
-    let project = paths.claude_home.join("projects/-work");
+    let project = paths.agent_home(Agent::Claude).join("projects/-work");
     fs::create_dir_all(&project).unwrap();
     fs::write(project.join("a.jsonl"),
         r#"{"type":"user","sessionId":"a","cwd":"/work","entrypoint":"orca","message":{"content":"hi"}}"#).unwrap();
-    let rollouts = paths.codex_home.join("sessions");
+    let rollouts = paths.agent_home(Agent::Codex).join("sessions");
     fs::create_dir_all(&rollouts).unwrap();
     fs::write(
         rollouts.join("rollout.jsonl"),

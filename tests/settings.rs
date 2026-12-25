@@ -2,7 +2,7 @@ mod common;
 
 use std::{env, fs, path::PathBuf, process::Command};
 
-use sheepdg::{Config, Language, Paths};
+use sheepdg::{Agent, Config, Language, Paths};
 
 fn cli(home: &std::path::Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_sheepdg"))
@@ -36,8 +36,9 @@ fn paths_resolve_without_home_and_preserve_overrides() {
         assert_eq!(paths.home, home);
         let mut expected = Paths::new(home, &config, &data);
         if mode == "xdg" {
-            expected.claude_home = expected.home.join("custom-claude");
-            expected.codex_home = PathBuf::from("custom-codex");
+            let custom = expected.home.join("custom-claude");
+            expected.set_agent_home(Agent::Claude, custom);
+            expected.set_agent_home(Agent::Codex, PathBuf::from("custom-codex"));
         }
         assert_eq!(paths, expected);
         return;

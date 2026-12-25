@@ -5,7 +5,7 @@ use crate::error::Result;
 use crate::i18n::{text, Language, LocalizedContext};
 use crate::{
     hc::{find_live, opened_live},
-    Agent, Herdr, ListedConversation, OpenedTerminal, Paths, StartTerminal,
+    Agent, Herdr, ListedConversation, OpenedTerminal, Paths, SessionKey, StartTerminal,
 };
 
 use super::{row_title, Program};
@@ -23,16 +23,13 @@ pub fn open(
         return Ok(opened);
     }
 
-    let (agent, argv) = match session.agent {
-        Agent::Claude => ("claude", ["claude", "--resume", session.id.as_str()]),
-        Agent::Codex => ("codex", ["codex", "resume", session.id.as_str()]),
-    };
+    let agent = session.agent.spec();
     herdr.start(StartTerminal {
         folder: &session.folder,
         name: row_title(entry, language),
-        agent,
+        agent: agent.id,
         session: Some(&key),
-        argv: &argv,
+        argv: &[agent.resume, &[&session.id]].concat(),
     })
 }
 
@@ -43,38 +40,41 @@ pub fn start(
     program: Program,
 ) -> Result<OpenedTerminal> {
     let incognito = paths.incognito_folder();
-    let folder = if program.incognito() {
+    let folder = if matches!(program, Program::Incognito(_)) {
         fs::create_dir_all(&incognito)
             .localized_context(|| text::create_path(incognito.display()))?;
         &incognito
     } else {
         selected_folder
     };
-    let command = match program {
-        Program::Claude | Program::ClaudeReset => "claude",
-        Program::Codex => "codex",
-        Program::IncognitoClaude => "claude-incognito",
-        Program::IncognitoCodex => "codex-incognito",
-        Program::Bash => "bash",
+    let agent = match program {
+        Program::Agent(agent) => Some(agent),
+        Program::LimitReset => Some(Agent::Claude),
+        Program::Incognito(_) | Program::Shell => None,
     };
-    let key =
-        matches!(program, Program::Claude | Program::ClaudeReset).then(|| crate::SessionKey {
-            agent: Agent::Claude,
-            id: new_session_id(),
-        });
-    let argv = match &key {
-        Some(key) if program == Program::ClaudeReset => {
-            &[command, "--session-id", &key.id, "/limit-reset"][..]
+    let label = match program {
+        Program::Incognito(agent) => agent.incognito_label(),
+        _ => agent.map_or("bash", |agent| agent.spec().id).to_owned(),
+    };
+    let mut argv = agent.map_or(vec![label.as_str()], |agent| agent.spec().start.to_vec());
+    let id = new_session_id();
+    let id_option = agent.and_then(|agent| Some((agent, agent.spec().id_option?)));
+    let key = id_option.map(|(agent, option)| {
+        argv.extend([option, &id]);
+        SessionKey {
+            agent,
+            id: id.clone(),
         }
-        Some(key) => &[command, "--session-id", &key.id][..],
-        None => &[command][..],
-    };
+    });
+    if program == Program::LimitReset {
+        argv.push("/limit-reset");
+    }
     herdr.start(StartTerminal {
         folder,
-        name: command,
-        agent: command,
+        name: &label,
+        agent: &label,
         session: key.as_ref(),
-        argv,
+        argv: &argv,
     })
 }
 

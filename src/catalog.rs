@@ -8,9 +8,8 @@ use std::{
 use crate::error::Result;
 
 use crate::{
-    hc::{link_live_threads, match_pending_threads},
-    transcript::Transcripts,
-    Agent, Conversation, HcTerminal, Herdr, Paths, SessionKey, State, Store,
+    agent::read_conversations, hc::link_pending, Conversation, HcTerminal, Herdr, Paths,
+    SessionKey, State, Store,
 };
 
 const FOLDER_LIMIT: usize = 5;
@@ -189,33 +188,11 @@ impl Catalog {
         hc: &impl Herdr,
         mut terminals: Vec<HcTerminal>,
     ) -> Result<Self> {
-        let links: Vec<_> = [Agent::Claude, Agent::Codex]
-            .into_iter()
-            .flat_map(|agent| {
-                match_pending_threads(
-                    &terminals,
-                    agent,
-                    self.conversations
-                        .iter()
-                        .filter(move |row| row.agent == agent && row.parent.is_none())
-                        .map(|row| (row.id.as_str(), row.folder.as_path(), row.created_at_ms)),
-                )
-            })
-            .collect();
-        let newly_linked_private = links.iter().filter_map(|(index, id)| {
-            let terminal = &terminals[*index];
-            terminal.live_incognito_agent()?;
-            let (agent, _) = terminal.pending_launch()?;
-            Some(SessionKey {
-                agent,
-                id: id.clone(),
-            })
-        });
+        let linked = link_pending(&mut terminals, &self.conversations);
         let private: Vec<_> = terminals
             .iter()
             .filter(|terminal| terminal.live_incognito_agent().is_some())
             .filter_map(HcTerminal::session_key)
-            .chain(newly_linked_private)
             .filter(|key| !self.state.incognito(key))
             .collect();
         if !private.is_empty() {
@@ -226,7 +203,9 @@ impl Catalog {
                 Ok(())
             })?;
         }
-        link_live_threads(hc, &mut terminals, links)?;
+        for terminal in linked.into_iter().map(|index| &terminals[index]) {
+            hc.label_session(&terminal.address, &terminal.labels["session_id"])?;
+        }
         self.set_terminals(terminals);
         Ok(self)
     }
@@ -555,22 +534,10 @@ impl Catalog {
     }
 }
 
-/// Reads the conversations of all agents, ordered by agent and ID.
-pub fn read_conversations(
-    paths: &Paths,
-    transcripts: &mut BTreeMap<Agent, Transcripts>,
-) -> Result<Vec<Arc<Conversation>>> {
-    let claude = transcripts.entry(Agent::Claude).or_default();
-    let mut rows = crate::claude::list(&paths.claude_home, claude)?;
-    let codex = transcripts.entry(Agent::Codex).or_default();
-    rows.extend(crate::codex::list(&paths.codex_home, codex)?);
-    release_scan_pages();
-    Ok(rows)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Agent;
 
     #[test]
     fn wrapper_cwd_links_private_codex_threads_without_hiding_the_folder() {
@@ -599,7 +566,7 @@ mod tests {
         let root = tempfile::tempdir_in(".").unwrap();
         let home = root.path().canonicalize().unwrap();
         let paths = Paths::new(home.clone(), &home, &home);
-        let rollouts = paths.codex_home.join("sessions");
+        let rollouts = paths.agent_home(Agent::Codex).join("sessions");
         fs::create_dir_all(&rollouts).unwrap();
         let work = home.join("wrapper-work");
         for (id, started, prompt) in [

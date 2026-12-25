@@ -322,11 +322,7 @@ pub mod text {
         RENAME_HINT => "Clear to restore original title", "清空可恢復原本的標題";
         NEW_CONVERSATION => " New conversation ", " 開新對話 ";
         CANCEL_OPTION => "0  Cancel", "0  取消";
-        CLAUDE => "Claude", "Claude";
-        CODEX => "Codex", "Codex";
         BASH => "bash", "bash";
-        INCOGNITO_CLAUDE => "Incognito Claude", "無痕 Claude";
-        INCOGNITO_CODEX => "Incognito Codex", "無痕 Codex";
         UNTITLED => "Untitled conversation", "未命名對話";
         WATCH => "Watching", "監看";
         INPUT => "Input", "輸入";
@@ -369,9 +365,6 @@ pub mod text {
         NO_LONGER_TRASHED => "Conversation is no longer in Trash", "對話已不在垃圾桶";
         CONVERSATION_RUNNING => "Conversation is running. Refresh the list and confirm closing the terminal.", "對話正在執行，請更新清單後確認關閉終端機";
         HISTORY_CHANGED => "history.jsonl changed during cleanup. Try again.", "history.jsonl 已在清理期間變更，請重試";
-        TRASHED_CLAUDE => "Claude conversation in Trash", "垃圾桶中的 Claude 對話";
-        TRASHED_CODEX => "Codex conversation in Trash", "垃圾桶中的 Codex 對話";
-        EXPIRED_CODEX => "expired Codex conversation", "過期的 Codex 對話";
         NO_CLEANUP => "Nothing to clean up", "沒有需要清理的項目";
     }
 
@@ -413,6 +406,9 @@ pub mod text {
         remove_path(path) => "Could not remove {path}", "無法移除 {path}";
         open_path(path) => "Could not open {path}", "無法開啟 {path}";
         invalid_session_id(id) => "Invalid conversation ID: {id}", "無效的對話 ID：{id}";
+        incognito(agent) => "Incognito {agent}", "無痕 {agent}";
+        trashed(agent) => "{agent} conversation in Trash", "垃圾桶中的 {agent} 對話";
+        expired(agent) => "expired {agent} conversation", "過期的 {agent} 對話";
         codex_delete_failed(status, stderr) => "codex delete failed ({status}) {stderr}", "codex delete 執行失敗（{status}）{stderr}";
         close_idle_failed(address, error) => "Could not close idle terminal {address}: {error}", "關閉閒置終端機 {address} 失敗：{error}";
         purge_failed(target, id, error) => "Could not permanently delete {target} {id}: {error}", "永久刪除{target} {id} 失敗：{error}";

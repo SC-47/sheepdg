@@ -68,7 +68,7 @@ impl Search {
         worker::spawn(512 * 1024, move || {
             for row in rows {
                 let hit = row.transcript.as_ref().and_then(|path| {
-                    let format = row.agent.format();
+                    let format = &row.agent.spec().format;
                     crate::transcript::find(path, format, &row, &matcher)
                         .ok()
                         .flatten()

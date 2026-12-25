@@ -8,8 +8,7 @@ use crate::{ensure, error::Result};
 
 use crate::i18n::text;
 use crate::{
-    codex::pending_thread_links,
-    trash::{delete_records, CodexDelete},
+    trash::{live_terminals, purge},
     Agent, Config, HcTerminal, Herdr, Paths, Store,
 };
 
@@ -19,7 +18,6 @@ const DAY_MS: i64 = 24 * HOUR_MS;
 pub fn run(
     paths: &Paths,
     hc: &impl Herdr,
-    codex: &impl CodexDelete,
     dry_run: bool,
     now: i64,
     out: &mut impl Write,
@@ -29,7 +27,7 @@ pub fn run(
     let config = config.cleanup;
     let store = Store::new(paths);
     let state = store.load()?;
-    let mut terminals = resolved_terminals(paths, hc)?;
+    let mut terminals = live_terminals(paths, hc)?;
     let mut failures = 0;
     let mut reported = 0;
 
@@ -76,7 +74,7 @@ pub fn run(
         if dry_run {
             terminals.retain(|terminal| !closed.contains(&terminal.address));
         } else {
-            terminals = resolved_terminals(paths, hc)?;
+            terminals = live_terminals(paths, hc)?;
         }
     }
     let running: BTreeSet<_> = terminals
@@ -90,7 +88,7 @@ pub fn run(
         .trashed_sessions()
         .filter(|(_, deleted_at)| *deleted_at < trash_before)
         .map(|(key, deleted_at)| (key, Some(deleted_at)));
-    let codex_rows = crate::codex::list(&paths.codex_home, &mut Default::default())?;
+    let codex_rows = Agent::Codex.conversations(paths, &mut Default::default())?;
     // Codex deletes a conversation together with all those below it.
     let parents: BTreeMap<_, _> = codex_rows
         .iter()
@@ -120,23 +118,22 @@ pub fn run(
         if running.contains(&key) || kept.contains(&key) {
             continue;
         }
-        let target = match (key.agent, deleted_at) {
-            (Agent::Claude, _) => text::TRASHED_CLAUDE.get(language),
-            (Agent::Codex, Some(_)) => text::TRASHED_CODEX.get(language),
-            (Agent::Codex, None) => text::EXPIRED_CODEX.get(language),
-        };
+        let name = key.agent.name();
+        let target = match deleted_at {
+            Some(_) => text::trashed(name),
+            None => text::expired(name),
+        }
+        .get(language);
         if !dry_run {
             let result = store.update(|state| {
                 if state.deleted_at(&key) != deleted_at
-                    || resolved_terminals(paths, hc)?
+                    || live_terminals(paths, hc)?
                         .iter()
                         .any(|terminal| terminal.session_key().as_ref() == Some(&key))
                 {
                     return Ok(false);
                 }
-                delete_records(paths, codex, &key)?;
-                state.restore(&key);
-                state.rename(&key, None);
+                purge(paths, state, &key)?;
                 Ok(true)
             });
             match result {
@@ -147,7 +144,7 @@ pub fn run(
                     writeln!(
                         out,
                         "{}",
-                        text::purge_failed(target, &key.id, language.error(error.as_ref()))
+                        text::purge_failed(&target, &key.id, language.error(error.as_ref()))
                             .get(language)
                     )?;
                     continue;
@@ -156,9 +153,9 @@ pub fn run(
         }
         reported += 1;
         let message = if dry_run {
-            text::purge(target, &key.id)
+            text::purge(&target, &key.id)
         } else {
-            text::purge_done(target, &key.id)
+            text::purge_done(&target, &key.id)
         };
         writeln!(out, "{}", message.get(language))?;
     }
@@ -187,14 +184,6 @@ pub fn close_idle(hc: &(impl Herdr + Sync), addresses: &[String]) -> Result<usiz
     let closed = results.len();
     results.into_iter().collect::<Result<()>>()?;
     Ok(closed)
-}
-
-fn resolved_terminals(paths: &Paths, hc: &impl Herdr) -> Result<Vec<HcTerminal>> {
-    let mut terminals = hc.live_terminals()?;
-    for (index, id) in pending_thread_links(&paths.codex_home, &terminals)? {
-        terminals[index].labels.insert("session_id".into(), id);
-    }
-    Ok(terminals)
 }
 
 fn idle_since(terminal: &HcTerminal, cutoff: i64) -> bool {

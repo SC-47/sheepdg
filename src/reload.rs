@@ -12,7 +12,7 @@ use std::{
 };
 
 use crate::{
-    catalog::read_conversations, error::Result, hc::TerminalSummary, watch::Wake, Catalog,
+    agent::read_conversations, error::Result, hc::TerminalSummary, watch::Wake, Catalog,
     Conversation, HcClient, Paths, State, Store,
 };
 

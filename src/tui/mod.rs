@@ -26,35 +26,29 @@ mod usage;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Program {
-    Claude,
-    ClaudeReset,
-    Codex,
-    IncognitoClaude,
-    IncognitoCodex,
-    Bash,
+    Agent(Agent),
+    Incognito(Agent),
+    /// Claude Code, asked to reset its limits.
+    LimitReset,
+    Shell,
 }
 
 impl Program {
-    const ALL: [Self; 5] = [
-        Self::Claude,
-        Self::Codex,
-        Self::IncognitoClaude,
-        Self::IncognitoCodex,
-        Self::Bash,
-    ];
-
-    pub fn incognito(self) -> bool {
-        matches!(self, Self::IncognitoClaude | Self::IncognitoCodex)
+    /// What the menu for new conversations offers.
+    fn all() -> Vec<Self> {
+        let agents = || Agent::ALL.iter().copied();
+        let mut all: Vec<_> = agents().map(Self::Agent).collect();
+        all.extend(agents().map(Self::Incognito));
+        all.push(Self::Shell);
+        all
     }
 
-    fn label(self, language: Language) -> &'static str {
+    fn label(self, language: Language) -> String {
         match self {
-            Self::Claude => text::CLAUDE.get(language),
-            Self::ClaudeReset => text::CLAUDE_RESET_TITLE.get(language).trim(),
-            Self::Codex => text::CODEX.get(language),
-            Self::IncognitoClaude => text::INCOGNITO_CLAUDE.get(language),
-            Self::IncognitoCodex => text::INCOGNITO_CODEX.get(language),
-            Self::Bash => text::BASH.get(language),
+            Self::Agent(agent) => agent.name().into(),
+            Self::Incognito(agent) => text::incognito(agent.name()).get(language),
+            Self::LimitReset => text::CLAUDE_RESET_TITLE.get(language).trim().into(),
+            Self::Shell => text::BASH.get(language).into(),
         }
     }
 }
@@ -1178,11 +1172,8 @@ impl App {
             (Menu::Folder(folder), KeyCode::Char('1')) => {
                 self.menu = Some(Menu::New(folder.clone()));
             }
-            (Menu::New(folder), KeyCode::Char('1'..='5')) => {
-                let KeyCode::Char(digit) = key else {
-                    unreachable!()
-                };
-                let program = Program::ALL[usize::from(digit as u8 - b'1')];
+            (Menu::New(folder), KeyCode::Char(digit @ '1'..='9')) => {
+                let program = *Program::all().get(digit as usize - '1' as usize)?;
                 return self.request_launch(LaunchTarget::New(folder.clone(), program));
             }
             _ => {}
@@ -1321,13 +1312,6 @@ fn shell_target(terminal: &HcTerminal) -> OpenedTerminal {
 
 fn row_title<'a>(row: &ListedConversation<'a>, language: Language) -> &'a str {
     row.title.unwrap_or(text::UNTITLED.get(language))
-}
-
-fn agent_name(agent: Agent, language: Language) -> &'static str {
-    match agent {
-        Agent::Claude => text::CLAUDE.get(language),
-        Agent::Codex => text::CODEX.get(language),
-    }
 }
 
 #[cfg(test)]

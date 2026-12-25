@@ -2,21 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Agent {
-    Claude,
-    Codex,
-}
-
-impl Agent {
-    pub(crate) fn format(self) -> &'static crate::transcript::Format {
-        match self {
-            Self::Claude => &crate::claude::FORMAT,
-            Self::Codex => &crate::codex::FORMAT,
-        }
-    }
-}
+use crate::Agent;
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct SessionKey {
@@ -52,7 +38,7 @@ pub struct Conversation {
     pub transcript: Option<PathBuf>,
     /// The conversation this one was forked from or started by.
     pub parent: Option<SessionKey>,
-    /// Whether this is a Claude Code subagent, which cannot be resumed on its own.
+    /// Whether an agent runs it for its parent. It cannot be resumed on its own.
     pub subagent: bool,
 }
 
@@ -82,7 +68,7 @@ impl Conversation {
 
     /// The most recent messages, oldest first.
     pub fn messages(&self) -> Vec<Message> {
-        let read = |path| crate::transcript::preview(path, self.agent.format(), self).ok();
+        let read = |path| crate::transcript::preview(path, &self.agent.spec().format, self).ok();
         self.transcript
             .as_deref()
             .and_then(read)

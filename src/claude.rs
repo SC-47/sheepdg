@@ -2,36 +2,50 @@
 //! `projects/<folder>/<id>/subagents/**/agent-*.jsonl` for its subagents.
 
 use std::{
-    path::{Path, PathBuf},
+    fs::{self, File},
+    io::{self, BufRead, BufReader, Write},
+    path::Path,
     sync::Arc,
 };
 
 use serde_json::Value;
+use tempfile::NamedTempFile;
 
 use crate::{
+    agent::Spec,
+    ensure,
     error::Result,
+    i18n::{text as texts, LocalizedContext},
     transcript::{
-        content_text, jsonl_files, newest, render_value, text, timestamp, Draft, Format,
+        content_text, entries, jsonl_files, newest, render_value, text, timestamp, Draft, Format,
         Transcripts,
     },
     Agent, Conversation, Message, Role, SessionKey,
 };
 
-pub(crate) const FORMAT: Format = Format {
-    fold,
-    message,
-    hidden_text,
+pub(crate) const SPEC: Spec = Spec {
+    id: "claude",
+    name: "Claude",
+    start: &["claude"],
+    id_option: Some("--session-id"),
+    resume: &["claude", "--resume"],
+    home: (".claude", "CLAUDE_CONFIG_DIR"),
+    folders: &["projects"],
+    list,
+    format: Format {
+        fold,
+        message,
+        hidden_text,
+    },
+    delete,
+    usage: crate::usage::claude,
 };
 
-pub(crate) fn folders(home: &Path) -> Vec<PathBuf> {
-    vec![home.join("projects")]
-}
-
-pub(crate) fn list(home: &Path, transcripts: &mut Transcripts) -> Result<Vec<Arc<Conversation>>> {
+fn list(home: &Path, transcripts: &mut Transcripts) -> Result<Vec<Arc<Conversation>>> {
     let root = home.join("projects");
     let mut files = jsonl_files(&root)?;
     files.retain(|path| owner(&root, path).is_some());
-    let mut conversations = transcripts.read(files, &FORMAT, |path| {
+    let mut conversations = transcripts.read(files, &SPEC.format, |path| {
         let id = path.file_stem().unwrap_or_default().to_string_lossy();
         let mut row = Conversation::new(Agent::Claude, &id);
         if let Some(Some(parent)) = owner(&root, path) {
@@ -62,7 +76,7 @@ fn owner(root: &Path, path: &Path) -> Option<Option<String>> {
 }
 
 fn description(transcript: &Path) -> Option<String> {
-    let meta = std::fs::read(transcript.with_extension("meta.json")).ok()?;
+    let meta = fs::read(transcript.with_extension("meta.json")).ok()?;
     let meta: Value = serde_json::from_slice(&meta).ok()?;
     text(&meta["description"]).map(str::to_owned)
 }
@@ -200,4 +214,64 @@ fn user_text(mut content: &str) -> Option<&str> {
     ];
     (!content.is_empty() && !local_output.iter().any(|tag| content.starts_with(tag)))
         .then_some(content)
+}
+
+fn delete(home: &Path, id: &str) -> Result<()> {
+    for project in entries(&home.join("projects"))? {
+        if project.file_type()?.is_dir() {
+            let transcript = project.path().join(format!("{id}.jsonl"));
+            let children = project.path().join(id);
+            remove_if_present(&transcript, |path| fs::remove_file(path))?;
+            remove_if_present(&children, |path| {
+                if fs::symlink_metadata(path)?.is_dir() {
+                    fs::remove_dir_all(path)?;
+                }
+                Ok(())
+            })?;
+        }
+    }
+    filter_history(home, id)
+}
+
+fn remove_if_present(path: &Path, remove: impl FnOnce(&Path) -> io::Result<()>) -> Result<()> {
+    match remove(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result.localized_context(|| texts::remove_path(path.display())),
+    }
+}
+
+fn filter_history(home: &Path, id: &str) -> Result<()> {
+    let path = home.join("history.jsonl");
+    let file = match File::open(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        result => result.localized_context(|| texts::open_path(path.display()))?,
+    };
+    let before = file.metadata()?;
+    let mut reader = BufReader::new(file);
+    let mut output = NamedTempFile::new_in(home)?;
+    let mut line = Vec::new();
+    let mut changed = false;
+    while reader.read_until(b'\n', &mut line)? != 0 {
+        if serde_json::from_slice::<Value>(&line)
+            .ok()
+            .is_some_and(|row| row["sessionId"].as_str() == Some(id))
+        {
+            changed = true;
+        } else {
+            output.write_all(&line)?;
+        }
+        line.clear();
+    }
+    if changed {
+        output.as_file().set_permissions(before.permissions())?;
+        output.as_file().sync_all()?;
+        let current = fs::metadata(&path)?;
+        ensure!(
+            before.len() == current.len() && before.modified()? == current.modified()?,
+            texts::HISTORY_CHANGED.diagnostic()
+        );
+        output.persist(&path)?;
+        File::open(home)?.sync_all()?;
+    }
+    Ok(())
 }

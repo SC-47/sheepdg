@@ -441,7 +441,7 @@ mod tests {
 
     fn read(transcripts: &mut Transcripts, path: &Path) -> Arc<Conversation> {
         transcripts
-            .read(vec![path.to_owned()], &claude::FORMAT, |_| {
+            .read(vec![path.to_owned()], &claude::SPEC.format, |_| {
                 Conversation::new(Agent::Claude, "id")
             })
             .unwrap()
@@ -526,7 +526,7 @@ mod tests {
             ("two words", None),
             ("needle", None),
         ] {
-            let found = find(&path, &claude::FORMAT, &row, &Matcher::new(query)).unwrap();
+            let found = find(&path, &claude::SPEC.format, &row, &Matcher::new(query)).unwrap();
             assert_eq!(found, expected, "{query:?}");
         }
     }

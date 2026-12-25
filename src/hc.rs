@@ -3,6 +3,7 @@ use std::{
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     process::Command,
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -11,7 +12,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::i18n::{text, Language, LocalizedContext};
-use crate::{Agent, SessionKey};
+use crate::{Agent, Conversation, SessionKey};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 pub struct HcStatus {
@@ -102,15 +103,16 @@ impl HcTerminal {
         format!("{label} · {}", self.address)
     }
 
-    pub fn session_key(&self) -> Option<SessionKey> {
-        if self.state != "live" || self.labels.get("sheepdg")?.as_str() != "1" {
+    /// The agent that sheepdg started here, and whether it is incognito.
+    fn agent(&self) -> Option<(Agent, bool)> {
+        if self.state != "live" || self.labels.get("sheepdg")? != "1" {
             return None;
         }
-        let agent = match self.labels.get("agent")?.as_str() {
-            "claude" | "claude-incognito" => Agent::Claude,
-            "codex" | "codex-incognito" => Agent::Codex,
-            _ => return None,
-        };
+        Agent::from_label(self.labels.get("agent")?)
+    }
+
+    pub fn session_key(&self) -> Option<SessionKey> {
+        let (agent, _) = self.agent()?;
         let id = self.labels.get("session_id")?;
         (!id.trim().is_empty()).then(|| SessionKey {
             agent,
@@ -119,35 +121,19 @@ impl HcTerminal {
     }
 
     pub(crate) fn live_incognito_agent(&self) -> Option<&str> {
-        if self.state != "live" || self.labels.get("sheepdg")?.as_str() != "1" {
-            return None;
-        }
-        let agent = self.labels.get("agent")?.as_str();
-        matches!(agent, "claude-incognito" | "codex-incognito").then_some(agent)
+        let (_, incognito) = self.agent()?;
+        self.labels
+            .get("agent")
+            .filter(|_| incognito)
+            .map(String::as_str)
     }
 
+    /// The agent and its start if its conversation is not known yet.
     pub(crate) fn pending_launch(&self) -> Option<(Agent, i64)> {
-        if self.state != "live"
-            || self.labels.get("sheepdg")?.as_str() != "1"
-            || self.session_key().is_some()
-        {
-            return None;
-        }
-        let agent = discoverable_agent(self.labels.get("agent")?)?;
-        let launched = self
-            .labels
-            .get("launch_ms")
-            .and_then(|time| time.parse().ok())
-            .or(self.created_ms)?;
-        Some((agent, launched))
-    }
-}
-
-fn discoverable_agent(label: &str) -> Option<Agent> {
-    match label {
-        "codex" | "codex-incognito" => Some(Agent::Codex),
-        "claude-incognito" => Some(Agent::Claude),
-        _ => None,
+        let (agent, _) = self.agent().filter(|_| self.session_key().is_none())?;
+        let launched = self.labels.get("launch_ms");
+        let launched = launched.and_then(|time| time.parse().ok());
+        Some((agent, launched.or(self.created_ms)?))
     }
 }
 
@@ -339,7 +325,7 @@ impl Herdr for HcClient {
         let base = terminal_name(terminal.name, terminal.agent);
         let agent = format!("agent={}", terminal.agent);
         let session_label = terminal.session.map(|key| format!("session_id={}", key.id));
-        let launch_label = (discoverable_agent(terminal.agent).is_some()
+        let launch_label = (Agent::from_label(terminal.agent).is_some()
             && terminal.session.is_none())
         .then(|| format!("launch_ms={}", now_ms()));
         for attempt in 1..=100 {
@@ -423,57 +409,50 @@ impl Herdr for HcClient {
     }
 }
 
-pub(crate) fn link_live_threads(
-    hc: &impl Herdr,
+/// Finds the conversations that agents have started since their launch in
+/// terminals without one, and returns the indexes of these terminals.
+pub(crate) fn link_pending(
     terminals: &mut [HcTerminal],
-    links: Vec<(usize, String)>,
-) -> Result<()> {
-    for (index, id) in links {
-        let terminal = &mut terminals[index];
-        hc.label_session(&terminal.address, &id)?;
-        terminal.labels.insert("session_id".into(), id);
-    }
-    Ok(())
-}
-
-pub(crate) fn match_pending_threads<'a>(
-    terminals: &[HcTerminal],
-    agent: Agent,
-    threads: impl Iterator<Item = (&'a str, &'a Path, i64)> + Clone,
-) -> Vec<(usize, String)> {
+    conversations: &[Arc<Conversation>],
+) -> Vec<usize> {
     let mut claimed: BTreeSet<_> = terminals
         .iter()
         .filter(|terminal| terminal.state == "live")
-        .filter_map(|terminal| terminal.labels.get("session_id").map(String::as_str))
+        .filter_map(|terminal| terminal.labels.get("session_id").cloned())
         .collect();
     let mut pending: Vec<_> = terminals
         .iter()
         .enumerate()
         .filter_map(|(index, terminal)| {
-            let (pending_agent, launched) = terminal.pending_launch()?;
-            if pending_agent != agent {
-                return None;
-            }
-            Some((launched, &terminal.address, index, terminal.current_dir()?))
+            let (agent, launched) = terminal.pending_launch()?;
+            Some((launched, terminal.address.clone(), index, agent))
         })
         .collect();
-    // Assign the newest launch first so it cannot lose its thread to an older launch.
+    // Assign the newest launch first so it cannot lose its conversation to an
+    // older launch.
     pending.sort_unstable_by(|a, b| b.cmp(a));
-    let mut links = Vec::new();
-    for (launched, _, index, cwd) in pending {
-        let candidate = threads
-            .clone()
-            .filter(|(id, folder, created)| {
-                *folder == cwd && *created >= launched && !claimed.contains(id)
+    let mut linked = Vec::new();
+    for (launched, _, index, agent) in pending {
+        let folder = terminals[index].current_dir();
+        let newest = conversations
+            .iter()
+            .filter(|row| {
+                row.agent == agent
+                    && row.parent.is_none()
+                    && !row.subagent
+                    && Some(row.folder.as_path()) == folder
+                    && row.created_at_ms >= launched
+                    && !claimed.contains(&row.id)
             })
-            .map(|(id, _, created)| (created, id))
-            .max();
-        if let Some((_, id)) = candidate {
-            links.push((index, id.to_owned()));
-            claimed.insert(id);
+            .max_by_key(|row| (row.created_at_ms, &row.id));
+        if let Some(row) = newest {
+            claimed.insert(row.id.clone());
+            let labels = &mut terminals[index].labels;
+            labels.insert("session_id".into(), row.id.clone());
+            linked.push(index);
         }
     }
-    links
+    linked
 }
 
 pub(crate) fn find_live(terminals: Vec<HcTerminal>, key: &SessionKey) -> Option<HcTerminal> {

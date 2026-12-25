@@ -8,8 +8,8 @@ use ratatui::{
     Frame,
 };
 
-use super::{agent_name, row_title, App, DeleteKind, Focus, InputKind, Menu, Program, Row, View};
 use super::{browser::FolderBrowser, keys::Keymap};
+use super::{row_title, App, DeleteKind, Focus, InputKind, Menu, Program, Row, View};
 use crate::i18n::text;
 use crate::{schedules::Schedule, Role};
 
@@ -245,7 +245,7 @@ impl App {
                             );
                         ListItem::new(format!(
                             "{date} [{}] {}",
-                            agent_name(row.key.agent, self.language),
+                            row.key.agent.name(),
                             row.title
                                 .unwrap_or(&row.key.id)
                                 .lines()
@@ -450,7 +450,7 @@ impl App {
                 for message in messages {
                     let role = match message.role {
                         Role::User => text::YOU.get(self.language),
-                        Role::Assistant => agent_name(entry.conversation.agent, self.language),
+                        Role::Assistant => entry.conversation.agent.name(),
                     };
                     lines.push(Line::from(role).bold());
                     lines.extend(message.text.lines().map(Line::from));
@@ -508,7 +508,7 @@ impl App {
                 if entry.conversation.subagent {
                     text::SUBAGENT.get(self.language)
                 } else {
-                    agent_name(entry.conversation.agent, self.language)
+                    entry.conversation.agent.name()
                 },
                 row_title(entry, self.language)
                     .lines()
@@ -772,7 +772,7 @@ impl App {
             Menu::New(folder) => (
                 text::NEW_CONVERSATION.get(self.language),
                 Self::folder_name(folder, &self.home),
-                Program::ALL
+                Program::all()
                     .iter()
                     .enumerate()
                     .map(|(i, program)| {

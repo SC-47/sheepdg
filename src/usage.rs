@@ -67,18 +67,10 @@ pub(crate) enum ResetOutcome {
 /// Reads every agent at once. The channel closes after the last one.
 pub(crate) fn start(paths: &Paths) -> Receiver<Usage> {
     let (results, receiver) = mpsc::channel();
-    for agent in [Agent::Claude, Agent::Codex] {
+    for &agent in Agent::ALL {
         let (results, paths) = (results.clone(), paths.clone());
         worker::spawn(256 * 1024, move || {
-            let row = match agent {
-                Agent::Claude => Usage {
-                    agent,
-                    limits: claude(&paths.claude_home),
-                    reset_credits: None,
-                },
-                Agent::Codex => codex(&paths.codex_home),
-            };
-            let _ = results.send(row);
+            let _ = results.send((agent.spec().usage)(paths.agent_home(agent)));
         });
     }
     receiver
@@ -110,7 +102,15 @@ fn output<T: Send + 'static>(
 }
 
 /// `/usage` is answered by Claude Code itself, without a model request.
-fn claude(home: &Path) -> Result<Option<Vec<Limit>>> {
+pub(crate) fn claude(home: &Path) -> Usage {
+    Usage {
+        agent: Agent::Claude,
+        limits: read_claude(home),
+        reset_credits: None,
+    }
+}
+
+fn read_claude(home: &Path) -> Result<Option<Vec<Limit>>> {
     let cwd = tempfile::tempdir()?;
     let mut command = Command::new("claude");
     command
@@ -131,14 +131,14 @@ fn claude(home: &Path) -> Result<Option<Vec<Limit>>> {
     let answer: Value = output(child, |stdout| {
         serde_json::from_reader(stdout.take(256 * 1024)).ok()
     })?;
-    let limits = claude_limits(answer["result"].as_str().unwrap_or_default());
+    let limits = parse_claude(answer["result"].as_str().unwrap_or_default());
     Some(limits)
         .filter(|limits| !limits.is_empty())
         .map(Some)
         .localized_context(|| text::NO_USAGE)
 }
 
-fn claude_limits(report: &str) -> Vec<Limit> {
+fn parse_claude(report: &str) -> Vec<Limit> {
     let line = Regex::new(
         r"(?m)^Current (session|week)(?: \(([^)]+)\))?: (\d+)% used(?:.*?\bresets ([^(\n]+))?",
     )
@@ -165,7 +165,7 @@ fn claude_limits(report: &str) -> Vec<Limit> {
         .collect()
 }
 
-fn codex(home: &Path) -> Usage {
+pub(crate) fn codex(home: &Path) -> Usage {
     let (limits, reset_credits) =
         match codex_request(home, json!({"id": 2, "method": "account/rateLimits/read"})) {
             Ok(Some(answer)) => {
@@ -191,7 +191,7 @@ fn codex(home: &Path) -> Usage {
 
 pub(crate) fn start_reset(paths: &Paths, key: String) -> Receiver<ResetOutcome> {
     let (sender, receiver) = mpsc::channel();
-    let home = paths.codex_home.clone();
+    let home = paths.agent_home(Agent::Codex).to_owned();
     worker::spawn(256 * 1024, move || {
         let outcome = codex_request(
             &home,
@@ -351,7 +351,7 @@ mod tests {
 
     #[test]
     fn claude_report_separates_the_model_with_its_own_limit() {
-        let limits = claude_limits(
+        let limits = parse_claude(
             "You are using your subscription\n\n\
              Current session: 11% used · 1h 45m of 5h · resets Jan 2, 4:40am (Asia/Taipei)\n\
              Current week (all models): 65% used · day 6 of 7 · resets Jan 3, 9pm (Asia/Taipei)\n\
@@ -372,7 +372,7 @@ mod tests {
                 row(Window::Week, Some("Fable"), 100, None),
             ]
         );
-        assert!(claude_limits("Not signed in").is_empty());
+        assert!(parse_claude("Not signed in").is_empty());
     }
 
     #[test]
