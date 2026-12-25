@@ -22,6 +22,7 @@ pub struct Catalog {
     conversations: Arc<[Arc<Conversation>]>,
     live: BTreeMap<SessionKey, HcTerminal>,
     shells: Vec<HcTerminal>,
+    idle: Vec<String>,
     working: bool,
     search_text: Option<crate::search::Index>,
 }
@@ -199,7 +200,7 @@ impl Catalog {
                     agent,
                     self.conversations
                         .iter()
-                        .filter(move |row| row.agent == agent && !row.subagent)
+                        .filter(move |row| row.agent == agent && row.parent.is_none())
                         .map(|row| (row.id.as_str(), row.folder.as_path(), row.created_at_ms)),
                 )
             })
@@ -336,6 +337,7 @@ impl Catalog {
             conversations,
             live: BTreeMap::new(),
             shells: Vec::new(),
+            idle: Vec::new(),
             working: false,
             search_text: None,
         };
@@ -350,6 +352,14 @@ impl Catalog {
                 .as_ref()
                 .is_some_and(|status| status.state == "working")
         });
+        self.idle = terminals
+            .iter()
+            .filter(|terminal| {
+                // Closing an incognito conversation deletes its records.
+                terminal.idle(&terminals) && terminal.live_incognito_agent().is_none()
+            })
+            .map(|terminal| terminal.address.clone())
+            .collect();
         self.live.clear();
         self.shells.clear();
         for terminal in terminals {
@@ -448,20 +458,9 @@ impl Catalog {
         self.working
     }
 
-    /// Terminals of conversations that finished their turn and wait for input.
-    /// An incognito one is left out, because closing it deletes its records.
+    /// Terminals of conversations that can be closed and resumed later.
     pub(crate) fn idle_terminals(&self) -> impl Iterator<Item = &str> {
-        self.live
-            .values()
-            .filter(|terminal| {
-                terminal.labels.contains_key("sheepdg")
-                    && terminal.live_incognito_agent().is_none()
-                    && terminal
-                        .status
-                        .as_ref()
-                        .is_some_and(crate::HcStatus::finished)
-            })
-            .map(|terminal| terminal.address.as_str())
+        self.idle.iter().map(String::as_str)
     }
 
     pub(crate) fn usage_shows_used(&self) -> bool {
@@ -648,7 +647,7 @@ impl HistoryCache {
     pub(crate) fn for_startup(paths: &Paths) -> Self {
         Self {
             claude: crate::claude::ClaudeCache::with_startup_index(
-                paths.data_dir.join("cache/claude-rows-v2.json"),
+                paths.data_dir.join("cache/claude-rows-v3.json"),
             ),
             codex: None,
         }
@@ -811,10 +810,10 @@ mod tests {
     }
 
     #[test]
-    fn closing_idle_conversations_leaves_incognito_ones_open() {
+    fn closing_idle_conversations_leaves_incognito_ones_and_those_with_a_helper_open() {
         let home = PathBuf::from("/fixture");
         let paths = Paths::new(home.clone(), &home, &home);
-        let terminals = ["claude", "claude-incognito"]
+        let mut terminals: Vec<HcTerminal> = ["claude", "helped", "claude-incognito"]
             .map(|agent| {
                 serde_json::from_value(serde_json::json!({
                     "address": agent, "state": "live", "status": {"state": "done"},
@@ -823,6 +822,9 @@ mod tests {
                 .unwrap()
             })
             .into();
+        let helper =
+            r#"{"address":"t9","state":"live","parent":"helped","status":{"state":"working"}}"#;
+        terminals.push(serde_json::from_str(helper).unwrap());
         let catalog = Catalog::new(&paths, State::default(), vec![], terminals);
         assert_eq!(catalog.idle_terminals().collect::<Vec<_>>(), ["claude"]);
     }

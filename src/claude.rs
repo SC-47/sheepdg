@@ -357,6 +357,13 @@ impl SessionScan {
             self.forked_from = row
                 .forked_from
                 .and_then(|fork| fork.session_id)
+                .or_else(|| {
+                    // Moved to the background, or started by an agent's command.
+                    let mut origins = row.sessions.into_iter().flatten();
+                    origins
+                        .find(|origin| matches!(origin.via.as_deref(), Some("fork" | "subprocess")))
+                        .and_then(|origin| origin.id)
+                })
                 .filter(|id| !id.trim().is_empty() && id != stem);
             if self.forked_from.is_some() {
                 self.rows.forked = Some(offset);

@@ -260,6 +260,22 @@ fn claude_links_forks_and_subagents_to_their_conversation() {
 {"type":"user","sessionId":"fork","cwd":"/repo","forkedFrom":{"sessionId":"main","messageUuid":"m"},"timestamp":"2025-01-01T00:00:00Z","message":{"content":"start"}}
 "#,
     );
+    write(
+        root.path(),
+        "projects/demo/moved.jsonl",
+        r#"
+{"type":"derived-from","sessionId":"moved","sessions":[{"type":"unknown","id":null,"via":"launch"},{"type":"claude_code_session","id":"main","via":"fork"}]}
+{"type":"user","sessionId":"moved","cwd":"/repo","timestamp":"2025-01-01T00:00:00Z","message":{"content":"start"}}
+"#,
+    );
+    write(
+        root.path(),
+        "projects/demo/resumed.jsonl",
+        r#"
+{"type":"derived-from","sessionId":"resumed","sessions":[{"type":"claude_code_session","id":"main","via":"resume"}]}
+{"type":"user","sessionId":"resumed","cwd":"/repo","timestamp":"2025-01-01T00:00:00Z","message":{"content":"start"}}
+"#,
+    );
     let agent = r#"
 {"type":"user","sessionId":"main","agentId":"a1","isSidechain":true,"cwd":"/repo/tree","timestamp":"2025-01-02T00:00:00Z","message":{"content":"look around"}}
 {"type":"assistant","sessionId":"main","agentId":"a1","isSidechain":true,"message":{"content":[{"type":"text","text":"done"}]}}
@@ -287,7 +303,10 @@ fn claude_links_forks_and_subagents_to_their_conversation() {
 
     let rows = read_claude(root.path()).unwrap();
     let ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
-    assert_eq!(ids, ["agent-a1", "agent-a2", "fork", "main"]);
+    assert_eq!(
+        ids,
+        ["agent-a1", "agent-a2", "fork", "main", "moved", "resumed"]
+    );
     assert_eq!(rows[0].title(None), Some("Survey the code"));
     assert_eq!(rows[0].preview.len(), 2);
     assert_eq!(rows[1].title(None), Some("look around"));
@@ -296,6 +315,8 @@ fn claude_links_forks_and_subagents_to_their_conversation() {
         (&rows[1], Some("main"), true),
         (&rows[2], Some("main"), false),
         (&rows[3], None, false),
+        (&rows[4], Some("main"), false),
+        (&rows[5], None, false),
     ] {
         assert_eq!((parent(row), row.subagent), (expected, subagent), "{row:?}");
     }

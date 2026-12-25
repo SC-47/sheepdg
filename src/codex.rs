@@ -27,6 +27,8 @@ struct Thread {
     updated_at_ms: Option<i64>,
     rollout_path: Option<PathBuf>,
     parent: Option<String>,
+    /// Started by Codex itself, such as its guardian.
+    internal: bool,
 }
 
 #[derive(Clone, Default)]
@@ -181,9 +183,12 @@ pub(crate) fn pending_thread_links(
     Ok(match_pending_threads(
         terminals,
         Agent::Codex,
-        threads.iter().filter_map(|(id, row)| {
-            Some((id.as_str(), row.folder.as_deref()?, row.created_at_ms?))
-        }),
+        threads
+            .iter()
+            .filter(|(_, row)| row.parent.is_none() && !row.internal)
+            .filter_map(|(id, row)| {
+                Some((id.as_str(), row.folder.as_deref()?, row.created_at_ms?))
+            }),
     ))
 }
 
@@ -219,7 +224,7 @@ fn read_threads(path: &Path) -> Result<BTreeMap<String, Thread>> {
         .collect::<rusqlite::Result<_>>()?;
     let column = |name: &'static str| if columns.contains(name) { name } else { "NULL" };
     let mut query = database.prepare(&format!(
-        "SELECT id, cwd, {}, {}, {}, {}, {}, {}, {}, {}, {} FROM threads",
+        "SELECT id, cwd, {}, {}, {}, {}, {}, {}, {}, {}, {}, {} FROM threads",
         column("title"),
         column("name"),
         column("first_user_message"),
@@ -229,6 +234,7 @@ fn read_threads(path: &Path) -> Result<BTreeMap<String, Thread>> {
         column("updated_at"),
         column("rollout_path"),
         column("attached_thread_parent_id"),
+        column("source"),
     ))?;
     let rows = query.query_map([], |row| {
         let nonempty = |index| -> rusqlite::Result<Option<String>> {
@@ -252,6 +258,7 @@ fn read_threads(path: &Path) -> Result<BTreeMap<String, Thread>> {
                 updated_at_ms: millis(7, 8)?,
                 rollout_path: nonempty(9)?.map(PathBuf::from),
                 parent: nonempty(10)?,
+                internal: nonempty(11)?.is_some_and(|source| source.starts_with("{\"subagent")),
             },
         ))
     })?;

@@ -52,7 +52,9 @@ fn main() -> ExitCode {
     let mut language = Language::default();
     let result = (|| {
         let paths = Paths::from_env()?;
-        language = Config::load(&paths)?.language;
+        if let Ok(config) = Config::load(&paths) {
+            language = config.language;
+        }
         run(&paths, &HcClient::default(), &mut language)
     })();
     match result {
@@ -82,6 +84,10 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
                 }
                 _ => sheepdg::bail!(text::CLEANUP_USAGE.diagnostic()),
             };
+            if !dry_run {
+                // Ends a Stay Awake that a crash left on.
+                drop(Awake::new(&paths.data_dir));
+            }
             return cleanup::run(
                 paths,
                 herdr,
@@ -112,6 +118,7 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
     let mut reload = RefreshQueue {
         worker,
         pending: VecDeque::new(),
+        indexing: false,
     };
     let mut app = App::new(catalog, paths.home.clone()).with_language(*language);
     app = match Config::load_keys(paths) {
@@ -121,7 +128,10 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
             app
         }
     };
-    app = app.with_keep_awake(Config::load(paths)?.keep_awake);
+    match Config::load(paths) {
+        Ok(config) => app = app.with_keep_awake(config.keep_awake),
+        Err(error) => app.status(language.error(error.as_ref())),
+    }
     let mut awake = Awake::new(&paths.data_dir);
     let mut screen = Screen::new()?;
     let mut events = EventStream::new();
@@ -133,6 +143,9 @@ fn run(paths: &Paths, herdr: &HcClient, language: &mut Language) -> Result<()> {
             let catalog_changed = reload.poll(&mut app);
             if catalog_changed && reload.pending.is_empty() && app.needs_index() {
                 break Some(Action::Index);
+            }
+            if reload.indexing && !app.full_text() && reload.pending.is_empty() {
+                reload.request(&app, AfterRefresh::None)?;
             }
             if let Err(error) = awake.set(app.wants_awake()) {
                 app.status(app.language().error(error.as_ref()));
@@ -200,7 +213,7 @@ fn perform(
     app: &mut App,
     reload: &mut RefreshQueue,
     paths: &Paths,
-    herdr: &impl Herdr,
+    herdr: &(impl Herdr + Sync),
 ) -> Result<()> {
     let language = app.language();
     let new_session = matches!(action, Action::Launch(LaunchTarget::New(..)));
@@ -424,11 +437,14 @@ enum AfterRefresh {
 struct RefreshQueue {
     worker: CatalogReloader,
     pending: VecDeque<AfterRefresh>,
+    /// Whether the worker still indexes the full text.
+    indexing: bool,
 }
 
 impl RefreshQueue {
     fn request(&mut self, app: &App, after: AfterRefresh) -> Result<()> {
-        self.worker.request(app.full_text())?;
+        self.indexing = app.full_text();
+        self.worker.request(self.indexing)?;
         self.pending.push_back(after);
         Ok(())
     }

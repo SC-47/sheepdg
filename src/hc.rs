@@ -21,7 +21,7 @@ pub struct HcStatus {
 
 impl HcStatus {
     /// Whether the agent ended its turn: `done` is `idle` with unread output.
-    pub fn finished(&self) -> bool {
+    fn finished(&self) -> bool {
         matches!(self.state.as_str(), "idle" | "done")
     }
 }
@@ -41,6 +41,8 @@ pub struct HcTerminal {
     /// Time of the reported status change, which can be absent.
     pub status_ms: Option<i64>,
     pub status: Option<HcStatus>,
+    /// The terminal whose agent started this one, which ends with it.
+    pub parent: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -49,6 +51,24 @@ struct Foreground {
 }
 
 impl HcTerminal {
+    /// Whether the agent ended its turn.
+    fn finished(&self) -> bool {
+        self.status.as_ref().is_some_and(HcStatus::finished)
+    }
+
+    /// Whether this is a conversation that waits for its user, and not for a
+    /// helper that its agent started in another of these terminals.
+    pub(crate) fn idle(&self, terminals: &[Self]) -> bool {
+        self.state == "live"
+            && self.labels.contains_key("sheepdg")
+            && self.finished()
+            && !terminals.iter().any(|helper| {
+                helper.parent.as_ref() == Some(&self.address)
+                    && helper.state == "live"
+                    && !helper.finished()
+            })
+    }
+
     pub(crate) fn current_dir(&self) -> Option<&Path> {
         self.foreground
             .as_ref()

@@ -182,9 +182,9 @@ esac
 #[test]
 fn closing_idle_terminals_rechecks_each_one() {
     use sheepdg::{cleanup::close_idle, error::Result, Herdr, OpenedTerminal, StartTerminal};
-    use std::cell::RefCell;
+    use std::sync::Mutex;
 
-    struct Fake(Vec<HcTerminal>, RefCell<Vec<String>>);
+    struct Fake(Vec<HcTerminal>, Mutex<Vec<String>>);
     impl Herdr for Fake {
         fn live_terminals(&self) -> Result<Vec<HcTerminal>> {
             Ok(self.0.clone())
@@ -196,7 +196,7 @@ fn closing_idle_terminals_rechecks_each_one() {
             panic!("unexpected launch")
         }
         fn kill(&self, address: &str) -> Result<()> {
-            self.1.borrow_mut().push(address.into());
+            self.1.lock().unwrap().push(address.into());
             Ok(())
         }
     }
@@ -211,9 +211,9 @@ fn closing_idle_terminals_rechecks_each_one() {
             row("working", r#"{"sheepdg":"1"}"#, "working"),
             row("foreign", "{}", "idle"),
         ],
-        RefCell::default(),
+        Mutex::default(),
     );
     let all = ["idle", "working", "foreign", "gone"].map(String::from);
     assert_eq!(close_idle(&hc, &all).unwrap(), 1);
-    assert_eq!(*hc.1.borrow(), ["idle"]);
+    assert_eq!(*hc.1.lock().unwrap(), ["idle"]);
 }

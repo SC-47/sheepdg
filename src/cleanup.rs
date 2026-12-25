@@ -1,4 +1,8 @@
-use std::{collections::BTreeSet, io::Write};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::Write,
+    thread,
+};
 
 use crate::{ensure, error::Result};
 
@@ -34,11 +38,11 @@ pub fn run(
     let mut closed = BTreeSet::new();
     for terminal in terminals
         .iter()
-        .filter(|terminal| expired_idle(terminal, idle_before))
+        .filter(|terminal| terminal.idle(&terminals) && idle_since(terminal, idle_before))
     {
         if !dry_run {
             let result = hc.live_terminal(&terminal.address).and_then(|live| {
-                if live.is_some_and(|live| expired_idle(&live, idle_before)) {
+                if live.is_some_and(|live| live.idle(&[]) && idle_since(&live, idle_before)) {
                     hc.kill(&terminal.address)?;
                     Ok(true)
                 } else {
@@ -87,14 +91,34 @@ pub fn run(
         .trashed_sessions()
         .filter(|(_, deleted_at)| *deleted_at < trash_before)
         .map(|(key, deleted_at)| (key, Some(deleted_at)));
-    let retention = read_codex(&paths.codex_home)?
+    let codex_rows = read_codex(&paths.codex_home)?;
+    // Codex deletes a conversation together with all those below it.
+    let parents: BTreeMap<_, _> = codex_rows
+        .iter()
+        .filter_map(|row| Some((row.key(), row.parent.clone()?)))
+        .collect();
+    let mut kept = BTreeSet::new();
+    for row in &codex_rows {
+        let key = row.key();
+        let expired = match state.deleted_at(&key) {
+            Some(deleted_at) => deleted_at < trash_before,
+            None => row.updated_at_ms > 0 && row.updated_at_ms < codex_before,
+        };
+        if !expired || running.contains(&key) {
+            let mut at = Some(&key);
+            while let Some(parent) = at.and_then(|key| parents.get(key)) {
+                at = kept.insert(parent.clone()).then_some(parent);
+            }
+        }
+    }
+    let retention = codex_rows
         .into_iter()
         .filter(|row| row.updated_at_ms > 0 && row.updated_at_ms < codex_before)
         .map(|row| row.key())
         .filter(|key| state.deleted_at(key).is_none())
         .map(|key| (key, None));
     for (key, deleted_at) in trash.chain(retention) {
-        if running.contains(&key) {
+        if running.contains(&key) || kept.contains(&key) {
             continue;
         }
         let target = match (key.agent, deleted_at) {
@@ -147,19 +171,22 @@ pub fn run(
     Ok(())
 }
 
-/// Closes terminals that are still idle. Returns how many were closed.
-pub fn close_idle(hc: &impl Herdr, addresses: &[String]) -> Result<usize> {
-    let mut closed = 0;
-    for address in addresses {
-        // A conversation may have started working since the list was made.
-        if hc
-            .live_terminal(address)?
-            .is_some_and(|live| expired_idle(&live, i64::MAX))
-        {
-            hc.kill(address)?;
-            closed += 1;
-        }
-    }
+/// Closes terminals that are still idle, and all it can even if one fails.
+pub fn close_idle(hc: &(impl Herdr + Sync), addresses: &[String]) -> Result<usize> {
+    // A conversation may have started working since the list was made.
+    let terminals = hc.live_terminals()?;
+    let results = thread::scope(|scope| {
+        // Each program gets about a second to end, so end them together.
+        let closing: Vec<_> = terminals
+            .iter()
+            .filter(|terminal| addresses.contains(&terminal.address) && terminal.idle(&terminals))
+            .map(|terminal| scope.spawn(|| hc.kill(&terminal.address)))
+            .collect();
+        let results = closing.into_iter().map(|closing| closing.join().unwrap());
+        results.collect::<Vec<_>>()
+    });
+    let closed = results.len();
+    results.into_iter().collect::<Result<()>>()?;
     Ok(closed)
 }
 
@@ -171,12 +198,6 @@ fn resolved_terminals(paths: &Paths, hc: &impl Herdr) -> Result<Vec<HcTerminal>>
     Ok(terminals)
 }
 
-fn expired_idle(terminal: &HcTerminal, cutoff: i64) -> bool {
-    terminal.state == "live"
-        && terminal.labels.contains_key("sheepdg")
-        && terminal
-            .status
-            .as_ref()
-            .is_some_and(crate::HcStatus::finished)
-        && terminal.status_ms.is_some_and(|since| since < cutoff)
+fn idle_since(terminal: &HcTerminal, cutoff: i64) -> bool {
+    terminal.status_ms.is_some_and(|since| since < cutoff)
 }

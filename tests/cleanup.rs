@@ -56,8 +56,11 @@ impl Fixture {
             })
             .unwrap();
         let db = rusqlite::Connection::open(paths.codex_home.join("state_5.sqlite")).unwrap();
-        db.execute_batch("CREATE TABLE threads(id TEXT, cwd TEXT, updated_at_ms INTEGER);")
-            .unwrap();
+        db.execute_batch(
+            "CREATE TABLE threads(id TEXT, cwd TEXT, updated_at_ms INTEGER,
+                attached_thread_parent_id TEXT);",
+        )
+        .unwrap();
         for (id, time) in [
             ("old", Some(now - 31 * DAY)),
             ("recent", Some(now - DAY)),
@@ -65,10 +68,18 @@ impl Fixture {
             ("codex-trash", Some(now - 40 * DAY)),
             ("idle-codex", Some(now - 35 * DAY)),
             ("unknown-age", None),
+            // Codex would delete `recent` along with these.
+            ("old-parent", Some(now - 40 * DAY)),
+            ("old-grandparent", Some(now - 50 * DAY)),
         ] {
+            let parent = match id {
+                "recent" => Some("old-parent"),
+                "old-parent" => Some("old-grandparent"),
+                _ => None,
+            };
             db.execute(
-                "INSERT INTO threads VALUES (?1, '/fake', ?2)",
-                rusqlite::params![id, time],
+                "INSERT INTO threads VALUES (?1, '/fake', ?2, ?3)",
+                rusqlite::params![id, time, parent],
             )
             .unwrap();
         }

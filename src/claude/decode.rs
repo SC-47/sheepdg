@@ -16,6 +16,8 @@ pub(super) struct Row {
     pub prompt_source: Option<String>,
     #[serde(default, deserialize_with = "optional_object")]
     pub forked_from: Option<ForkedFrom>,
+    /// Where a `derived-from` row says the conversation comes from.
+    pub sessions: Option<Vec<Origin>>,
     pub is_sidechain: Option<bool>,
     pub is_meta: Option<bool>,
     pub is_compact_summary: Option<bool>,
@@ -53,6 +55,16 @@ impl Row {
             forked_from: value["forkedFrom"].is_object().then(|| ForkedFrom {
                 session_id: value["forkedFrom"]["sessionId"].as_str().map(str::to_owned),
             }),
+            sessions: value["sessions"].as_array().map(|origins| {
+                let string = |value: &serde_json::Value| value.as_str().map(str::to_owned);
+                origins
+                    .iter()
+                    .map(|origin| Origin {
+                        id: string(&origin["id"]),
+                        via: string(&origin["via"]),
+                    })
+                    .collect()
+            }),
             is_sidechain: boolean("isSidechain"),
             is_meta: boolean("isMeta"),
             is_compact_summary: boolean("isCompactSummary"),
@@ -64,6 +76,12 @@ impl Row {
             }),
         }
     }
+}
+
+#[derive(Deserialize)]
+pub(super) struct Origin {
+    pub id: Option<String>,
+    pub via: Option<String>,
 }
 
 #[derive(Deserialize)]

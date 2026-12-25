@@ -27,7 +27,7 @@ sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code 和 Codex 對話�
 - 已關掉的對話也列出，選了就 resume。
 - 列出全部對話，不分是否在終端機互動過。
 - 由其他對話衍生的對話縮排在上層對話底下，預設收合並標示數量，用 →／← 展開、收合。每個資料夾的 5 筆只計算最上層；排序依整棵樹的最新活動。
-- 上層對話的來源：Claude 分支的 `forkedFrom`、Claude 子代理的路徑 `<上層 id>/subagents/**/agent-*.jsonl`、Codex 的 `thread_spawn_edges`、`attached_thread_parent_id` 和 rollout 的 `session_meta`。沒有記錄就留在最上層，不推測。
+- 上層對話的來源：Claude 分支的 `forkedFrom`、背景對話與子程序的 `derived-from`、Claude 子代理的路徑 `<上層 id>/subagents/**/agent-*.jsonl`、Codex 的 `thread_spawn_edges`、`attached_thread_parent_id` 和 rollout 的 `session_meta`。沒有記錄就留在最上層，不推測。
 - Claude 子代理只能預覽，不能開啟、改名或刪除；上層對話不在清單時也不列出。
 - 標題來源依序：使用者改的名字 → agent 產生的標題 → 第一句使用者訊息。
 - 旁邊預覽最後幾則訊息。
