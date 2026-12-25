@@ -30,12 +30,13 @@ sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code 和 Codex 對話�
 - 上層對話的來源：Claude 分支的 `forkedFrom`、背景對話與子程序的 `derived-from`、Claude 子代理的路徑 `<上層 id>/subagents/**/agent-*.jsonl`、Codex 的 `thread_spawn_edges`、`attached_thread_parent_id` 和 rollout 的 `session_meta`。沒有記錄就留在最上層，不推測。
 - Claude 子代理只能預覽，不能開啟、改名或刪除；上層對話不在清單時也不列出。
 - 標題來源依序：使用者改的名字 → agent 產生的標題 → 第一句使用者訊息。
-- 旁邊預覽最後幾則訊息。
+- 旁邊預覽最後幾則訊息；執行中的對話直接顯示即時終端機畫面。
+- 點一下畫面上看得到的網址或存在的檔案路徑，會用預設程式開啟。
 - 搜尋預設只搜標題和資料夾，一個按鍵切換成全文搜尋。
 
 ## 資料夾
 
-- 釘選 + 自動記住最近用過的。預設不釘選任何資料夾。釘選的資料夾依釘選順序排在清單最前面，開啟清單時選取第一列。
+- 列出有對話的資料夾和釘選的資料夾。預設不釘選任何資料夾。釘選的資料夾依釘選順序排在清單最前面，開啟清單時選取第一列。
 - 資料夾可以從清單隱藏（取消隱藏要有辦法做）。
 - 在資料夾開新對話可選：Claude、Codex、無痕 Claude（`claude-incognito`）、無痕 Codex（`codex-incognito`）、bash。
   無痕兩個不管選哪個資料夾，腳本都固定在 sheepdg 狀態資料夾內的 `incognito` 跑，資料夾不存在時自動建立。
@@ -49,15 +50,12 @@ sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code 和 Codex 對話�
 
 ## 排程
 
-- 在對話清單按 `gs` 開啟排程，合併顯示 Claude 與 Codex 的規則、狀態、執行時間和工作資料夾。`gg` 跳到首列，其他按鍵會取消等待中的 `g` 並照常處理。
-- 在排程清單按 Enter 或空白鍵開啟所選排程的選單，按 `dd` 直接開啟刪除確認，按 `r` 更新，按 Esc 返回對話清單。
-- 刪除前在終端機內確認，保留 Claude 提示詞檔案與 Codex 執行紀錄。變更可能需要重新啟動對應的應用程式。
-
-- systemd 使用者計時器也列入排程，只讀 `~/.config/systemd/user`，透過 `systemctl --user` 操作。改時間寫入 drop-in。`disable` 會移除連結型單元檔，所以暫停後要重新 `link`。結果取自 journal，因為 systemd 重開機後不保留。
+- 在對話清單按 `gs` 開啟。只管理 systemd 使用者計時器。Claude 與 Codex 桌面版的排程由它們自己的程式管理。
+- 只讀 `~/.config/systemd/user`，透過 `systemctl --user` 操作。改時間寫入 drop-in。`disable` 會移除連結型單元檔，所以暫停後要重新 `link`。結果取自 journal，因為 systemd 重開機後不保留。
 
 ## 快捷鍵
 
-- 預設採 Vim 風格。使用者的修改存在 `config.toml` 的 `[keys]`，畫面提示會跟著改變。
+- 預設採 Vim 風格。`?` 開啟的快捷鍵頁列出全部按鍵，同時是說明和設定。使用者的修改存在 `config.toml` 的 `[keys]`，畫面提示會跟著改變。
 - 任兩個功能不可共用按鍵，單鍵也不可與連續鍵的第一鍵相同。設定時遇到衝突必須由使用者決定。手動改壞設定檔時，全部改用預設並提出警告。
 - Enter、Esc、數字鍵和文字編輯鍵不可修改，`q` 不可失去按鍵，確保一定能操作選單和離開。
 
@@ -83,7 +81,7 @@ sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code 和 Codex 對話�
 
 ## 存放位置
 
-- 資料（改名、釘選、隱藏、最近資料夾、垃圾桶）：`~/.local/share/sheepdg/`（遵守 `XDG_DATA_HOME`）。
+- 資料（改名、釘選、隱藏、垃圾桶）：`~/.local/share/sheepdg/`（遵守 `XDG_DATA_HOME`）。
 - 設定：`~/.config/sheepdg/config.toml`（遵守 `XDG_CONFIG_HOME`）。
 - 語言使用設定檔最外層的 `language` 欄位，僅接受 `"en"`（預設的英文）和 `"zh-TW"`（繁體中文）。sheepdg 啟動時讀取設定，終端機介面、命令列說明、清理輸出和程式本身的錯誤訊息共用 `src/i18n.rs` 的翻譯表。對話內容和外部工具的輸出保留原文。
 
