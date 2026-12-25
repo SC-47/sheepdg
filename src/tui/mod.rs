@@ -733,14 +733,6 @@ impl App {
             self.menu = Some(Menu::ResetKeys);
             return None;
         }
-        if shortcut == Some(Shortcut::Language) && self.language_shortcut_available() {
-            self.language = match self.language {
-                Language::English => Language::TraditionalChinese,
-                Language::TraditionalChinese => Language::English,
-            };
-            self.status(text::LANGUAGE_SWITCHED.get(self.language).into());
-            return Some(Action::SaveLanguage(self.language));
-        }
         if self.focus == Focus::List
             && self.menu.is_none()
             && matches!(self.view, View::Conversations)
@@ -780,6 +772,14 @@ impl App {
             return None;
         }
         let shortcut = sequence.or(shortcut)?;
+        if shortcut == Shortcut::Language && self.language_shortcut_available() {
+            self.language = match self.language {
+                Language::English => Language::TraditionalChinese,
+                Language::TraditionalChinese => Language::English,
+            };
+            self.status(text::LANGUAGE_SWITCHED.get(self.language).into());
+            return Some(Action::SaveLanguage(self.language));
+        }
         if shortcut == Shortcut::Help {
             self.help_scroll = Some(0);
             return None;
@@ -1339,7 +1339,7 @@ impl App {
                 return self.key_menu(*shortcut, choice);
             }
             (Menu::KeyConflict(conflict), KeyCode::Char(choice)) => {
-                return self.conflict_menu(*conflict, choice);
+                return self.conflict_menu(conflict.clone(), choice);
             }
             (Menu::ResetKeys, KeyCode::Char('1')) => return self.reset_keys(),
             (Menu::Folder(folder), KeyCode::Char('2' | '3')) => {
@@ -1414,7 +1414,7 @@ impl App {
                 return Some(Action::SaveUsageMode(!self.usage_remaining));
             }
             Shortcut::Number if matches!(self.view, View::Usage) => match key {
-                KeyCode::Char('1') => self.usage_reset_menu(Agent::Codex),
+                KeyCode::Char('3') => self.usage_reset_menu(Agent::Codex),
                 KeyCode::Char('2') => self.usage_reset_menu(Agent::Claude),
                 _ => {}
             },
@@ -1429,7 +1429,7 @@ impl App {
             Shortcut::Enter | Shortcut::Menu if matches!(self.view, View::Keys) => {
                 self.open_key_menu();
             }
-            Shortcut::DeleteSchedule => {
+            Shortcut::DeleteSchedule if matches!(self.view, View::Schedules) => {
                 let row = self.schedules.get(self.view_selected)?;
                 if row.key.agent().is_none() {
                     self.status(text::SYSTEM_SCHEDULE_DELETE.get(self.language).into());

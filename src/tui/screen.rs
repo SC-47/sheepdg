@@ -795,7 +795,7 @@ impl App {
                         text::PURGE_WARNING.get(self.language),
                     ),
                 };
-                let mut lines = vec![Line::from(warning)];
+                let mut lines: Vec<_> = warning.lines().map(Line::from).collect();
                 if *running {
                     lines
                         .push(Line::from(text::CLOSE_WARNING.get(self.language)).fg(Color::Yellow));

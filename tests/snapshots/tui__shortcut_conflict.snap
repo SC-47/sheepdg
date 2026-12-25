@@ -15,7 +15,7 @@ Search scope: Title / folder
 │Toggle full-text search                 │ help up one line                                        │
 │                                        │ch match, wrapping at the end                            │
 │1  Choose another key                   │search match, wrapping at the start                      │
-│2  Move it here (unsets the other)      │expand or collapse more rows                             │
+│2  Move it here (unsets others)         │expand or collapse more rows                             │
 │0  Cancel                               │versation or focus the selected shell                    │
 └────────────────────────────────────────┘tion menu                                                │
 │    p               Toggle the full-width preview                                                 │

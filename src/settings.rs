@@ -124,17 +124,27 @@ impl Config {
         Self::save(paths, "keep_awake", Some(on.into()))
     }
 
-    /// The changed shortcuts under `[keys]`.
+    /// The changed shortcuts under `[keys]`. One that is not a list of keys
+    /// stays as an unusable key, so that only it is rejected.
     pub fn load_keys(paths: &Paths) -> Result<KeyChanges> {
         #[derive(Default, Deserialize)]
         #[serde(default)]
         struct Saved {
-            keys: KeyChanges,
+            keys: toml::Table,
         }
         let path = &paths.config_file;
         match fs::read_to_string(path) {
             Ok(contents) => toml::from_str::<Saved>(&contents)
-                .map(|saved| saved.keys)
+                .map(|saved| {
+                    let keys = saved.keys.into_iter();
+                    keys.map(|(name, keys)| {
+                        (
+                            name,
+                            keys.try_into().unwrap_or_else(|_| vec![String::new()]),
+                        )
+                    })
+                    .collect()
+                })
                 .localized_context(|| text::parse_path(path.display())),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(KeyChanges::new()),
             Err(error) => Err(error).localized_context(|| text::read_path(path.display())),

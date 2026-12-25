@@ -43,6 +43,7 @@ impl Binding {
             Plain(Left) => "←".into(),
             Plain(Right) => "→".into(),
             Plain(code) => code.to_string(),
+            Ctrl(' ') => format!("Ctrl+{}", text::SPACE_KEY.get(language)),
             Ctrl(key) => format!("Ctrl+{}", key.to_ascii_uppercase()),
             Sequence(first, second) => format!("{first}{second}"),
             Number => "1–6".into(),
@@ -124,13 +125,14 @@ const FIXED: &[Shortcut] = &[
 /// Shortcuts that also work while text is typed, so a letter cannot be used.
 const WHILE_TYPING: &[Shortcut] = &[Shortcut::Focus, Shortcut::Regex];
 
+/// Without a key for these, the user could not leave a terminal or sheepdg.
+const REQUIRED: &[Shortcut] = &[Shortcut::Focus, Shortcut::Quit];
+
 /// The shortcuts a user changed, by name, as stored under `[keys]`.
 pub type KeyChanges = BTreeMap<String, Vec<String>>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Problem {
-    /// The key already belongs to this shortcut.
-    Taken(Shortcut),
     /// The terminal reports this key as another one.
     Ambiguous,
     NeedsModifier,
@@ -152,37 +154,37 @@ impl Default for Keymap {
 }
 
 impl Keymap {
-    /// Applies saved changes. Returns the names that could not be used; if
-    /// there are any, every key keeps its default so none is unreachable.
+    /// Applies saved changes. Those that cannot be used keep their default, and
+    /// their names are returned.
     pub(super) fn load(changes: &KeyChanges) -> (Self, Vec<String>) {
         let mut map = Self::default();
         let mut rejected = Vec::new();
+        let mut used = Vec::new();
         for (name, keys) in changes {
             let shortcut = Shortcut::editable().find(|shortcut| shortcut.name() == *name);
             let keys: Option<Vec<_>> = keys.iter().map(|key| Binding::parse(key)).collect();
             match (shortcut, keys) {
-                (Some(shortcut), Some(keys)) => map.set(shortcut, keys),
+                (Some(shortcut), Some(keys)) => {
+                    map.set(shortcut, keys);
+                    used.push(shortcut);
+                }
                 _ => rejected.push(name.clone()),
             }
         }
-        for name in changes.keys() {
-            let shortcut = Shortcut::editable().find(|shortcut| shortcut.name() == *name);
-            if let Some(shortcut) = shortcut {
-                if map
-                    .keys(shortcut)
-                    .iter()
-                    .any(|key| map.problem(shortcut, *key).is_some())
-                    || (shortcut == Shortcut::Quit && map.keys(shortcut).is_empty())
-                {
-                    rejected.push(name.clone());
-                }
-            }
+        // A default that comes back can clash with another change, so repeat.
+        while let Some(at) = used.iter().position(|shortcut| !map.usable(*shortcut)) {
+            let shortcut = used.remove(at);
+            map.set(shortcut, shortcut.default_keys());
+            rejected.push(shortcut.name());
         }
-        if rejected.is_empty() {
-            (map, rejected)
-        } else {
-            (Self::default(), rejected)
-        }
+        (map, rejected)
+    }
+
+    fn usable(&self, shortcut: Shortcut) -> bool {
+        let keys = self.keys(shortcut);
+        keys.iter().all(|key| shortcut.problem(*key).is_none())
+            && self.users(shortcut, keys).is_empty()
+            && !(keys.is_empty() && REQUIRED.contains(&shortcut))
     }
 
     pub(super) fn changes(&self) -> KeyChanges {
@@ -216,42 +218,32 @@ impl Keymap {
         }
     }
 
-    pub(super) fn problem(&self, shortcut: Shortcut, key: Binding) -> Option<Problem> {
-        if matches!(key, Ctrl('h' | 'i' | 'j' | 'm' | '[')) {
-            return Some(Problem::Ambiguous);
-        }
-        if WHILE_TYPING.contains(&shortcut) && !matches!(key, Ctrl(_) | Plain(F(_))) {
-            return Some(Problem::NeedsModifier);
-        }
+    /// The other shortcuts that have any of these keys.
+    pub(super) fn users(&self, shortcut: Shortcut, keys: &[Binding]) -> Vec<Shortcut> {
         self.0
             .iter()
-            .filter(|(other, _)| *other != shortcut)
-            .find(|(_, keys)| keys.iter().any(|other| other.overlaps(key)))
-            .map(|(other, _)| Problem::Taken(*other))
+            .filter(|(other, used)| *other != shortcut && used.iter().any(|key| key.in_use(keys)))
+            .map(|(other, _)| *other)
+            .collect()
     }
 
-    /// Gives a key to `shortcut`, taking it from any other that has it.
-    pub(super) fn assign(&mut self, shortcut: Shortcut, key: Binding, add: bool) {
-        for (other, keys) in &mut self.0 {
-            if *other != shortcut {
-                keys.retain(|other| !other.overlaps(key));
-            }
+    /// Gives `shortcut` these keys, taking them from any other that has them.
+    pub(super) fn assign(&mut self, shortcut: Shortcut, keys: Vec<Binding>) {
+        for (_, used) in &mut self.0 {
+            used.retain(|key| !key.in_use(&keys));
         }
-        let mut keys = if add {
-            self.keys(shortcut).to_vec()
-        } else {
-            Vec::new()
-        };
-        keys.retain(|other| !other.overlaps(key));
-        keys.push(key);
         self.set(shortcut, keys);
     }
 
-    /// Whether `shortcut` can lose this key to another one.
-    pub(super) fn can_release(&self, shortcut: Shortcut, key: Binding) -> bool {
+    /// Whether `shortcut` keeps a key after losing these.
+    pub(super) fn keeps_a_key(&self, shortcut: Shortcut, keys: &[Binding]) -> bool {
+        self.keys(shortcut).iter().any(|key| !key.in_use(keys))
+    }
+
+    /// Whether `shortcut` can lose these keys to another one.
+    pub(super) fn can_release(&self, shortcut: Shortcut, keys: &[Binding]) -> bool {
         !FIXED.contains(&shortcut)
-            && (shortcut != Shortcut::Quit
-                || self.keys(shortcut).iter().any(|other| !other.overlaps(key)))
+            && (!REQUIRED.contains(&shortcut) || self.keeps_a_key(shortcut, keys))
     }
 
     pub(super) fn for_event(&self, event: KeyEvent) -> Option<Shortcut> {
@@ -384,6 +376,15 @@ impl Shortcut {
         self.defaults().to_vec()
     }
 
+    /// Why this key can never be used for the shortcut.
+    pub(super) fn problem(self, key: Binding) -> Option<Problem> {
+        if matches!(key, Ctrl('h' | 'i' | 'j' | 'm' | '[')) {
+            return Some(Problem::Ambiguous);
+        }
+        (WHILE_TYPING.contains(&self) && !matches!(key, Ctrl(_) | Plain(F(_))))
+            .then_some(Problem::NeedsModifier)
+    }
+
     /// The name in `config.toml`, such as `full_text`.
     pub(super) fn name(self) -> String {
         let mut name = String::new();
@@ -432,7 +433,10 @@ impl Binding {
             return None;
         }
         let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
-        match event.code {
+        if ctrl && event.modifiers.contains(KeyModifiers::SHIFT) {
+            return None;
+        }
+        let key = match event.code {
             Char(key) if ctrl => Some(Ctrl(key.to_ascii_lowercase())),
             _ if ctrl => None,
             code @ (Char(_) | F(_)) => Some(Plain(code)),
@@ -440,7 +444,13 @@ impl Binding {
                 .iter()
                 .any(|(_, named)| *named == code)
                 .then_some(Plain(code)),
-        }
+        };
+        key.filter(|key| key.can_be_saved())
+    }
+
+    /// The letters `u` and `p` in a row would be read back as the arrow key.
+    pub(super) fn can_be_saved(self) -> bool {
+        Self::parse(&self.to_config()) == Some(self)
     }
 
     /// Reads `/`, `space`, `f5`, `ctrl+r`, or a sequence such as `gs`.
@@ -457,7 +467,7 @@ impl Binding {
                 .map(Ctrl);
         }
         if let Some(number) = lower.strip_prefix('f').and_then(|n| n.parse().ok()) {
-            return (1..=12).contains(&number).then_some(Plain(F(number)));
+            return Some(Plain(F(number)));
         }
         let mut letters = text.chars();
         match (letters.next()?, letters.next(), letters.next()) {
@@ -479,9 +489,13 @@ impl Binding {
         }
     }
 
+    fn in_use(&self, keys: &[Self]) -> bool {
+        keys.iter().any(|key| key.overlaps(*self))
+    }
+
     /// Whether both keys cannot be told apart. A letter that starts a sequence
     /// waits for the second one, so it cannot also work alone.
-    pub(super) fn overlaps(self, other: Self) -> bool {
+    fn overlaps(self, other: Self) -> bool {
         match (self, other) {
             (Plain(Char(key)), Sequence(first, _)) | (Sequence(first, _), Plain(Char(key))) => {
                 key == first
@@ -502,15 +516,15 @@ mod tests {
         let map = Keymap::default();
         for shortcut in Shortcut::editable() {
             for key in map.keys(shortcut) {
-                assert_eq!(map.problem(shortcut, *key), None, "{shortcut:?} {key:?}");
-                assert_eq!(Binding::parse(&key.to_config()), Some(*key));
+                assert!(key.can_be_saved(), "{key:?}");
             }
+            assert!(map.usable(shortcut), "{shortcut:?}");
         }
         assert!(map.changes().is_empty());
     }
 
     #[test]
-    fn conflicting_or_unknown_saved_keys_fall_back_to_the_defaults() {
+    fn only_conflicting_or_unknown_saved_keys_fall_back_to_the_defaults() {
         let changes = |rows: &[(&str, &str)]| -> KeyChanges {
             rows.iter()
                 .map(|(name, key)| ((*name).into(), vec![(*key).into()]))
@@ -530,6 +544,14 @@ mod tests {
             assert_eq!(rejected, [bad.0], "{bad:?}");
             assert!(map.changes().is_empty());
         }
+        // One bad entry does not cost the others.
+        let (map, rejected) = Keymap::load(&changes(&[("search", "f"), ("new", "x")]));
+        assert_eq!(rejected, ["search"]);
+        assert_eq!(map.changes(), changes(&[("new", "x")]));
+        // There must be a way out of a terminal.
+        let (map, rejected) = Keymap::load(&[("focus".into(), vec![])].into());
+        assert_eq!(rejected, ["focus"]);
+        assert!(map.changes().is_empty());
         // Swapping two keys is not a conflict.
         let swap = changes(&[("search", "f"), ("full_text", "/")]);
         let (map, rejected) = Keymap::load(&swap);

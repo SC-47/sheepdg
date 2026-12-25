@@ -1625,7 +1625,7 @@ fn usage_reset_options_require_confirmation_and_a_visible_line() {
         reset_credits: None,
     });
     screen(&mut app, 80, 16);
-    press(&mut app, [KeyCode::Char('1')]);
+    press(&mut app, [KeyCode::Char('3')]);
     let menu = screen(&mut app, 80, 16);
     assert!(
         menu.contains("cannot be undone") && menu.contains("40% used"),
@@ -1635,7 +1635,7 @@ fn usage_reset_options_require_confirmation_and_a_visible_line() {
     let page = screen(&mut app, 36, 18);
     let row = page
         .lines()
-        .position(|line| line.contains("1  Use a reset"))
+        .position(|line| line.contains("3  Use a reset"))
         .unwrap();
     assert_eq!(
         app.mouse(
@@ -1655,12 +1655,12 @@ fn usage_reset_options_require_confirmation_and_a_visible_line() {
     press(&mut app, [KeyCode::Char('0')]);
 
     screen(&mut app, 36, 7);
-    press(&mut app, [KeyCode::Char('1')]);
+    press(&mut app, [KeyCode::Char('3')]);
     assert!(!screen(&mut app, 80, 16).contains("cannot be undone"));
     app.show_usage(codex(0));
     assert!(screen(&mut app, 80, 16).contains("Resets left: 0"));
-    press(&mut app, [KeyCode::Char('1')]);
-    assert!(!screen(&mut app, 80, 16).contains("1  Use a reset"));
+    press(&mut app, [KeyCode::Char('3')]);
+    assert!(!screen(&mut app, 80, 16).contains("3  Use a reset"));
     assert!(!app.usage_working());
 }
 
@@ -1754,6 +1754,50 @@ fn a_conflicting_shortcut_is_refused_until_the_user_decides() {
         press(&mut app, [KeyCode::Esc]);
     }
 
+    // Every shortcut that would lose a key is named.
+    press(
+        &mut app,
+        [
+            KeyCode::Enter,
+            KeyCode::Char('1'),
+            KeyCode::Char('g'),
+            KeyCode::Enter,
+        ],
+    );
+    let conflict = screen(&mut app, 100, 40);
+    for lost in [
+        "│Jump to the first row",
+        "│Open Claude and Codex schedules",
+        "│Open the subscription limits",
+        "│Open the shortcut settings",
+    ] {
+        assert!(conflict.contains(lost), "{conflict}");
+    }
+    press(&mut app, [KeyCode::Esc]);
+    // Nor can the only way out of a terminal, or a key saved as another one.
+    press(
+        &mut app,
+        [
+            KeyCode::Enter,
+            KeyCode::Char('1'),
+            KeyCode::F(12),
+            KeyCode::Char('2'),
+        ],
+    );
+    assert!(screen(&mut app, 100, 24).contains("Shortcut conflict"));
+    press(
+        &mut app,
+        [
+            KeyCode::Esc,
+            KeyCode::Enter,
+            KeyCode::Char('1'),
+            KeyCode::Char('u'),
+            KeyCode::Char('p'),
+        ],
+    );
+    assert!(screen(&mut app, 100, 24).contains("cannot be a shortcut"));
+    press(&mut app, [KeyCode::Esc]);
+
     press(&mut app, [KeyCode::Char('R')]);
     assert_eq!(
         app.key(KeyCode::Char('1')),
@@ -1762,11 +1806,22 @@ fn a_conflicting_shortcut_is_refused_until_the_user_decides() {
 }
 
 #[test]
+fn the_language_shortcut_can_be_two_keys_in_a_row() {
+    let keys = [("language".into(), vec!["gl".into()])].into();
+    let mut app = app(1, false, false).with_keys(&keys);
+    press(&mut app, [KeyCode::Char('g')]);
+    assert!(matches!(
+        app.key(KeyCode::Char('l')),
+        Some(Action::SaveLanguage(_))
+    ));
+}
+
+#[test]
 fn invalid_saved_shortcuts_warn_and_use_the_defaults() {
     let keys = [("search".to_owned(), vec!["f".to_owned()])].into();
     let mut app = app(1, false, false).with_keys(&keys);
     let list = screen(&mut app, 120, 20);
-    assert!(list.contains("Fix these in config.toml: search"), "{list}");
+    assert!(list.contains("use their defaults: search"), "{list}");
     press(&mut app, [KeyCode::Char('/'), KeyCode::Char('z')]);
     assert!(screen(&mut app, 120, 20).contains("z▏"));
 }

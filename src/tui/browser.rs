@@ -184,14 +184,12 @@ impl App {
             (Some(Shortcut::Next | Shortcut::Previous), _, _) => {
                 browser.jump_to_match(shortcut == Some(Shortcut::Previous));
             }
-            (Some(Shortcut::Enter | Shortcut::CursorRight), _, _)
-            | (_, KeyCode::Char('l'), true) => {
+            (Some(Shortcut::Enter | Shortcut::CursorRight | Shortcut::Expand), _, _) => {
                 if let Some(path) = browser.selected_path() {
                     browser.open(&path);
                 }
             }
-            (Some(Shortcut::CursorLeft | Shortcut::DeleteBefore), _, _)
-            | (_, KeyCode::Char('h'), true) => {
+            (Some(Shortcut::CursorLeft | Shortcut::DeleteBefore | Shortcut::Collapse), _, _) => {
                 if let Some(parent) = browser.directory.parent().map(Path::to_path_buf) {
                     browser.open(&parent);
                 }

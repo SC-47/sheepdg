@@ -21,18 +21,18 @@ pub(super) struct Capture {
     first: Option<char>,
 }
 
-/// A key that another shortcut already has.
-#[derive(Clone, Copy)]
+/// New keys that other shortcuts already have.
+#[derive(Clone)]
 pub(super) struct Conflict {
     shortcut: Shortcut,
-    key: Binding,
-    other: Shortcut,
+    keys: Vec<Binding>,
+    others: Vec<Shortcut>,
     add: bool,
 }
 
 impl App {
-    /// Uses the saved shortcuts, or the defaults with a warning if any of the
-    /// saved ones is invalid or conflicts with another.
+    /// Uses the saved shortcuts, with a warning for those that are invalid or
+    /// conflict with another.
     pub fn with_keys(mut self, changes: &KeyChanges) -> Self {
         let (keys, rejected) = Keymap::load(changes);
         self.keys = keys;
@@ -75,39 +75,50 @@ impl App {
                 return None;
             }
             (None, _, Some(key)) => key,
-            _ => {
-                self.status(text::KEY_UNSUPPORTED.get(self.language).into());
-                self.capture = Some(capture);
-                return None;
-            }
+            _ => Binding::Number,
         };
-        let Capture { shortcut, add, .. } = capture;
-        match self.keys.problem(shortcut, key) {
-            None => return self.assign_key(shortcut, key, add),
-            Some(Problem::Taken(other)) => {
-                self.menu = Some(Menu::KeyConflict(Conflict {
-                    shortcut,
-                    key,
-                    other,
-                    add,
-                }));
-            }
-            Some(problem) => {
-                let message = if problem == Problem::Ambiguous {
-                    text::KEY_AMBIGUOUS
-                } else {
-                    text::KEY_NEEDS_MODIFIER
-                };
-                self.capture_key(shortcut, add);
-                self.status(message.get(self.language).into());
-            }
+        // Such as Ctrl with an arrow, or `F` and `1`, which would be saved as F1.
+        if !key.can_be_saved() {
+            capture.first = None;
+            self.status(text::KEY_UNSUPPORTED.get(self.language).into());
+            self.capture = Some(capture);
+            return None;
         }
-        None
+        let Capture { shortcut, add, .. } = capture;
+        if let Some(problem) = shortcut.problem(key) {
+            let message = match problem {
+                Problem::Ambiguous => text::KEY_AMBIGUOUS,
+                Problem::NeedsModifier => text::KEY_NEEDS_MODIFIER,
+            };
+            self.capture_key(shortcut, add);
+            self.status(message.get(self.language).into());
+            return None;
+        }
+        let mut keys = if add {
+            self.keys.keys(shortcut).to_vec()
+        } else {
+            Vec::new()
+        };
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+        self.use_keys(shortcut, keys, add)
     }
 
-    fn assign_key(&mut self, shortcut: Shortcut, key: Binding, add: bool) -> Option<Action> {
-        self.keys.assign(shortcut, key, add);
-        self.save_keys()
+    /// Saves the keys, or asks first if other shortcuts would lose theirs.
+    fn use_keys(&mut self, shortcut: Shortcut, keys: Vec<Binding>, add: bool) -> Option<Action> {
+        let others = self.keys.users(shortcut, &keys);
+        if others.is_empty() {
+            self.keys.assign(shortcut, keys);
+            return self.save_keys();
+        }
+        self.menu = Some(Menu::KeyConflict(Conflict {
+            shortcut,
+            keys,
+            others,
+            add,
+        }));
+        None
     }
 
     fn save_keys(&mut self) -> Option<Action> {
@@ -120,39 +131,24 @@ impl App {
         match choice {
             '1' => self.capture_key(shortcut, false),
             '2' => self.capture_key(shortcut, true),
-            '3' => {
-                // Another shortcut may use one of the default keys by now.
-                let mut keys = self.keys.clone();
-                keys.set(shortcut, Vec::new());
-                let taken = shortcut.default_keys().into_iter().find_map(|key| {
-                    match keys.problem(shortcut, key) {
-                        Some(Problem::Taken(other)) => Some((key, other)),
-                        _ => None,
-                    }
-                });
-                if let Some((key, other)) = taken {
-                    self.menu = Some(Menu::KeyConflict(Conflict {
-                        shortcut,
-                        key,
-                        other,
-                        add: false,
-                    }));
-                    return None;
-                }
-                self.keys.set(shortcut, shortcut.default_keys());
-                return self.save_keys();
-            }
+            '3' => return self.use_keys(shortcut, shortcut.default_keys(), false),
             '4' => self.menu = Some(Menu::ResetKeys),
             _ => {}
         }
         None
     }
 
+    fn can_take_over(&self, conflict: &Conflict) -> bool {
+        let mut others = conflict.others.iter();
+        others.all(|other| self.keys.can_release(*other, &conflict.keys))
+    }
+
     pub(super) fn conflict_menu(&mut self, conflict: Conflict, choice: char) -> Option<Action> {
         match choice {
             '1' => self.capture_key(conflict.shortcut, conflict.add),
-            '2' if self.keys.can_release(conflict.other, conflict.key) => {
-                return self.assign_key(conflict.shortcut, conflict.key, conflict.add);
+            '2' if self.can_take_over(&conflict) => {
+                self.keys.assign(conflict.shortcut, conflict.keys);
+                return self.save_keys();
             }
             _ => {}
         }
@@ -166,19 +162,18 @@ impl App {
 
     pub(super) fn conflict_lines(&self, conflict: &Conflict) -> (String, Vec<Line<'static>>) {
         let language = self.language;
-        let mut lines = vec![
-            Line::from(conflict.other.description(language)).yellow(),
-            Line::default(),
-            Line::from(text::KEY_CHOOSE_ANOTHER.get(language)),
-        ];
-        if self.keys.can_release(conflict.other, conflict.key) {
-            let left = self
-                .keys
-                .keys(conflict.other)
-                .iter()
-                .any(|key| !key.overlaps(conflict.key));
+        let mut lines: Vec<_> = conflict
+            .others
+            .iter()
+            .map(|other| Line::from(other.description(language)).yellow())
+            .collect();
+        lines.push(Line::default());
+        lines.push(Line::from(text::KEY_CHOOSE_ANOTHER.get(language)));
+        if self.can_take_over(conflict) {
+            let mut others = conflict.others.iter();
+            let keep = others.all(|other| self.keys.keeps_a_key(*other, &conflict.keys));
             lines.push(Line::from(
-                if left {
+                if keep {
                     text::KEY_TAKE_OVER
                 } else {
                     text::KEY_TAKE_LAST
@@ -186,8 +181,12 @@ impl App {
                 .get(language),
             ));
         }
-        let key = conflict.key.label(language);
-        (text::key_taken(key).get(language), lines)
+        let keys: Vec<_> = conflict
+            .keys
+            .iter()
+            .map(|key| key.label(language))
+            .collect();
+        (text::key_taken(keys.join(" / ")).get(language), lines)
     }
 
     pub(super) fn key_items(&self, state: &mut ListState) -> Vec<ListItem<'static>> {

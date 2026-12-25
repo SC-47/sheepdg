@@ -215,7 +215,7 @@ pub mod text {
         KEY_CONFLICT => " Shortcut conflict ", " 快捷鍵衝突 ";
         KEY_CHOOSE_ANOTHER => "1  Choose another key", "1  換一個按鍵";
         KEY_TAKE_OVER => "2  Move the key here", "2  把按鍵移到這裡";
-        KEY_TAKE_LAST => "2  Move it here (unsets the other)", "2  移到這裡（原功能將沒有按鍵）";
+        KEY_TAKE_LAST => "2  Move it here (unsets others)", "2  移到這裡（原功能可能沒有按鍵）";
         KEY_AMBIGUOUS => "Terminals cannot tell this key from Enter, Tab, Esc or Backspace. Press another.", "終端機無法分辨此鍵與 Enter、Tab、Esc 或 Backspace，請換一個。";
         KEY_NEEDS_MODIFIER => "This shortcut also works while typing. Use Ctrl or a function key.", "這個功能在輸入文字時也有效，請使用 Ctrl 組合鍵或 F 鍵。";
         KEY_UNSUPPORTED => "This key cannot be a shortcut. Press another.", "此鍵無法設為快捷鍵，請換一個。";
@@ -335,7 +335,7 @@ pub mod text {
         CONFIRM_TRASH => " Confirm move to Trash ", " 確認移至垃圾桶 ";
         TRASH_WARNING => "You can restore it from Trash", "可從垃圾桶還原對話";
         CONFIRM_PURGE => " Confirm permanent deletion ", " 確認永久刪除 ";
-        PURGE_WARNING => "History will be lost forever", "將刪除對話紀錄，無法還原";
+        PURGE_WARNING => "History will be lost forever.\nCodex also deletes its child conversations.", "將刪除對話紀錄，無法還原。\nCodex 也會一併刪除其子對話。";
         CLOSE_WARNING => "The terminal will close first", "確認後會先關閉終端機";
         CONFIRM_OPTION => "1  Confirm", "1  確認";
         MANAGE_MENU => " Manage ", " 管理 ";
@@ -410,7 +410,7 @@ pub mod text {
     messages! {
         no_active_search(key) => "No active search. Press {key} to search.", "目前沒有搜尋。按 {key} 開始搜尋。";
         key_taken(key) => "\"{key}\" is already used by:", "「{key}」已用於：";
-        keys_rejected(names) => "Using default shortcuts. Fix these in config.toml: {names}", "已改用預設快捷鍵，請修正 config.toml：{names}";
+        keys_rejected(names) => "These shortcuts are invalid and use their defaults: {names}", "以下快捷鍵設定無效，已改用預設：{names}";
         close_idle_count(count) => "{count} idle conversations", "{count} 個閒置對話";
         closed_idle(count) => "Closed {count} idle conversations", "已關閉 {count} 個閒置對話";
         systemd_failed(detail) => "systemd reported: {detail}", "systemd 回報：{detail}";
@@ -420,8 +420,8 @@ pub mod text {
         usage_hours(hours) => "{hours} hours", "{hours} 小時";
         usage_resets(at) => "resets {at}", "{at} 重置";
         resets_left(count) => "Resets left: {count}", "重置次數：{count}";
-        use_reset(count) => "1  Use a reset ({count} left)", "1  使用一次重置（剩 {count} 次）";
-        use_reset_expiry(count, at) => "1  Use a reset ({count} left, first expires {at})", "1  使用一次重置（剩 {count} 次，最早 {at} 到期）";
+        use_reset(count) => "3  Use a reset ({count} left)", "3  使用一次重置（剩 {count} 次）";
+        use_reset_expiry(count, at) => "3  Use a reset ({count} left, first expires {at})", "3  使用一次重置（剩 {count} 次，最早 {at} 到期）";
         search(scope, query, cursor) => "Search ({scope}) › {query}{cursor}", "搜尋（{scope}） › {query}{cursor}";
         search_scope(scope) => "Search scope: {scope}", "搜尋範圍　{scope}";
         more(count) => "  More… ({count})", "  更多…（{count}）";

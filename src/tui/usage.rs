@@ -99,6 +99,7 @@ impl App {
         if let (Some((_, before)), Some(left)) = (&self.usage.reset_key, self.resets_left()) {
             if left < *before {
                 self.usage.reset_key = None;
+                self.usage.reset_status = Some(ResetOutcome::Reset);
             }
         }
     }
@@ -150,7 +151,10 @@ impl App {
         match agent {
             Agent::Codex => Some(Action::ResetUsage),
             Agent::Claude => {
-                let folder = self.new_folder().unwrap_or_else(|| self.home.clone());
+                let folder = self
+                    .new_folder()
+                    .filter(|folder| folder.is_dir())
+                    .unwrap_or_else(|| self.home.clone());
                 self.open_view(View::Conversations);
                 self.request_launch(LaunchTarget::New(folder, Program::ClaudeReset))
             }
@@ -387,5 +391,6 @@ mod tests {
         }
         app.show_usage(codex(Some(1)));
         assert!(app.usage.reset_key.is_none());
+        assert_eq!(app.usage.reset_status, Some(ResetOutcome::Reset));
     }
 }

@@ -585,21 +585,21 @@ esac
     .unwrap();
     let mut tui = fixture.start();
     tui.send("gu");
-    tui.expect_screen("1  Use a reset (2 left)");
-    tui.send("10");
+    tui.expect_screen("3  Use a reset (2 left)");
+    tui.send("30");
     tui.expect_screen("Enter/Space Switch left/used");
     let log = fixture.home.join("reset-keys");
     assert!(!log.exists());
-    tui.send("11");
+    tui.send("31");
     tui.expect_screen("Resetting…");
-    tui.send("11\r");
+    tui.send("31\r");
     tui.expect_screen("40% used");
     fs::write(fixture.home.join("release-reset"), "").unwrap();
     tui.expect_screen("Could not confirm");
     assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
     for status in ["Limits reset", "Nothing to reset. No reset used."] {
-        tui.expect_screen("1  Use a reset (2 left)");
-        tui.send("11");
+        tui.expect_screen("3  Use a reset (2 left)");
+        tui.send("31");
         tui.expect_screen(status);
     }
     tui.quit();
