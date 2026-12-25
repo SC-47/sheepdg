@@ -35,7 +35,6 @@ fn claude_reads_messages_titles_and_relocated_folder() {
     assert_eq!(row.folder, Path::new("/new folder"));
     assert_eq!(row.created_at_ms, 1_735_689_600_000);
     assert_eq!(row.updated_at_ms, 1_735_689_602_250);
-    assert!(row.interactive);
     assert_eq!(row.agent_title.as_deref(), Some("Generated"));
     assert_eq!(row.native_title.as_deref(), Some("Native rename"));
     assert_eq!(row.first_message.as_deref(), Some("first question"));
@@ -45,7 +44,7 @@ fn claude_reads_messages_titles_and_relocated_folder() {
 }
 
 #[test]
-fn claude_uses_history_for_legacy_rows_without_overriding_explicit_headless() {
+fn claude_uses_history_for_legacy_rows_and_reads_every_entrypoint() {
     let root = tempdir_in(".").unwrap();
     write(
         root.path(),
@@ -73,27 +72,15 @@ fn claude_uses_history_for_legacy_rows_without_overriding_explicit_headless() {
     );
     let rows = read_claude(root.path()).unwrap();
     let old = rows.iter().find(|row| row.id == "old").unwrap();
-    assert!(old.interactive);
     assert_eq!(old.folder, Path::new("/a-b/c"));
     assert_eq!(old.first_message.as_deref(), Some("older prompt"));
     assert_eq!(old.updated_at_ms, 1_735_689_601_000);
-    assert!(
-        rows.iter()
-            .find(|row| row.id == "desktop")
-            .unwrap()
-            .interactive
-    );
-    assert!(
-        !rows
-            .iter()
-            .find(|row| row.id == "script")
-            .unwrap()
-            .interactive
-    );
+    assert!(rows.iter().any(|row| row.id == "desktop"));
+    assert!(rows.iter().any(|row| row.id == "script"));
 }
 
 #[test]
-fn codex_joins_sqlite_index_and_rollouts_and_keeps_exec_distinct() {
+fn codex_joins_sqlite_index_and_rollouts_from_every_source() {
     let root = tempdir_in(".").unwrap();
     let sql = Connection::open(root.path().join("state_5.sqlite")).unwrap();
     sql.execute_batch(
@@ -136,7 +123,6 @@ INSERT INTO threads VALUES
     assert_eq!(rows.len(), 3);
     let cli = rows.iter().find(|row| row.id == "cli").unwrap();
     assert_eq!(cli.agent, Agent::Codex);
-    assert!(cli.interactive);
     assert_eq!(cli.created_at_ms, 1_735_689_600_002);
     assert_eq!(cli.updated_at_ms, 1_735_689_604_000);
     assert_eq!(cli.agent_title.as_deref(), Some("Index title"));
@@ -149,11 +135,9 @@ INSERT INTO threads VALUES
         ["first question", "answer"]
     );
     let exec = rows.iter().find(|row| row.id == "exec").unwrap();
-    assert!(!exec.interactive);
     assert_eq!(exec.agent_title.as_deref(), Some("Batch title"));
     assert_eq!(exec.updated_at_ms, 1_735_689_601_000);
     let desktop = rows.iter().find(|row| row.id == "desktop").unwrap();
-    assert!(!desktop.interactive);
     assert_eq!(desktop.agent_title.as_deref(), Some("Desktop title"));
 }
 
@@ -251,4 +235,129 @@ fn codex_uses_the_newest_state_file_and_sees_committed_wal_rows() {
     let rows = read_codex(root.path()).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, "fresh");
+}
+
+fn parent(row: &sheepdg::Conversation) -> Option<&str> {
+    row.parent.as_ref().map(|parent| parent.id.as_str())
+}
+
+#[test]
+fn claude_links_forks_and_subagents_to_their_conversation() {
+    let root = tempdir_in(".").unwrap();
+    write(
+        root.path(),
+        "projects/demo/main.jsonl",
+        r#"
+{"type":"user","sessionId":"main","cwd":"/repo","timestamp":"2025-01-01T00:00:00Z","message":{"content":"start"}}
+{"type":"user","sessionId":"main","isSidechain":true,"message":{"content":"old inline sidechain"}}
+"#,
+    );
+    write(
+        root.path(),
+        "projects/demo/fork.jsonl",
+        r#"
+{"type":"custom-title","sessionId":"fork","customTitle":"Forked"}
+{"type":"user","sessionId":"fork","cwd":"/repo","forkedFrom":{"sessionId":"main","messageUuid":"m"},"timestamp":"2025-01-01T00:00:00Z","message":{"content":"start"}}
+"#,
+    );
+    let agent = r#"
+{"type":"user","sessionId":"main","agentId":"a1","isSidechain":true,"cwd":"/repo/tree","timestamp":"2025-01-02T00:00:00Z","message":{"content":"look around"}}
+{"type":"assistant","sessionId":"main","agentId":"a1","isSidechain":true,"message":{"content":[{"type":"text","text":"done"}]}}
+"#;
+    write(
+        root.path(),
+        "projects/demo/main/subagents/agent-a1.jsonl",
+        agent,
+    );
+    write(
+        root.path(),
+        "projects/demo/main/subagents/agent-a1.meta.json",
+        r#"{"description":"Survey the code","agentType":"Explore"}"#,
+    );
+    write(
+        root.path(),
+        "projects/demo/main/subagents/workflows/run/agent-a2.jsonl",
+        agent,
+    );
+    write(
+        root.path(),
+        "projects/demo/main/subagents/model-calls/log.jsonl",
+        agent,
+    );
+
+    let rows = read_claude(root.path()).unwrap();
+    let ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(ids, ["agent-a1", "agent-a2", "fork", "main"]);
+    assert_eq!(rows[0].title(None), Some("Survey the code"));
+    assert_eq!(rows[0].preview.len(), 2);
+    assert_eq!(rows[1].title(None), Some("look around"));
+    for (row, expected, subagent) in [
+        (&rows[0], Some("main"), true),
+        (&rows[1], Some("main"), true),
+        (&rows[2], Some("main"), false),
+        (&rows[3], None, false),
+    ] {
+        assert_eq!((parent(row), row.subagent), (expected, subagent), "{row:?}");
+    }
+    assert_eq!(rows[3].preview.len(), 1);
+}
+
+#[test]
+fn codex_links_threads_from_rollouts_and_the_database() {
+    let root = tempdir_in(".").unwrap();
+    for (id, fields) in [
+        ("top", r#""source":"cli""#),
+        (
+            "guardian",
+            r#""parent_thread_id":"top","source":{"subagent":{"other":"guardian"}}"#,
+        ),
+        (
+            "spawned",
+            r#""source":{"subagent":{"thread_spawn":{"parent_thread_id":"top"}}}"#,
+        ),
+        ("own", r#""parent_thread_id":"own""#),
+    ] {
+        write(
+            root.path(),
+            &format!("sessions/{id}.jsonl"),
+            &format!(
+                r#"{{"type":"session_meta","payload":{{"id":"{id}","cwd":"/repo",{fields}}}}}"#
+            ),
+        );
+    }
+    write(
+        root.path(),
+        "sessions/fork.jsonl",
+        r#"
+{"type":"session_meta","payload":{"id":"fork","cwd":"/fork","forked_from_id":"top"}}
+{"type":"session_meta","payload":{"id":"top","cwd":"/repo","source":"cli"}}
+"#,
+    );
+    let sql = Connection::open(root.path().join("state_5.sqlite")).unwrap();
+    sql.execute_batch(
+        "CREATE TABLE threads(id TEXT, cwd TEXT, attached_thread_parent_id TEXT);
+         CREATE TABLE thread_spawn_edges(parent_thread_id TEXT, child_thread_id TEXT, status TEXT);
+         INSERT INTO threads VALUES ('edge','/repo',NULL), ('attached','/repo','top');
+         INSERT INTO thread_spawn_edges VALUES ('top','edge','open'), ('top','missing','open');",
+    )
+    .unwrap();
+
+    let rows = read_codex(root.path()).unwrap();
+    let links: Vec<_> = rows
+        .iter()
+        .map(|row| (row.id.as_str(), parent(row)))
+        .collect();
+    assert_eq!(
+        links,
+        [
+            ("attached", Some("top")),
+            ("edge", Some("top")),
+            ("fork", Some("top")),
+            ("guardian", Some("top")),
+            ("own", None),
+            ("spawned", Some("top")),
+            ("top", None),
+        ]
+    );
+    assert!(rows.iter().all(|row| !row.subagent));
 }

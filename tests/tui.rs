@@ -5,8 +5,8 @@ use ratatui::{backend::TestBackend, layout::Rect, widgets::Block, Terminal};
 use sheepdg::{
     stream::{Grid, StreamSource, TerminalStream, Update},
     tui::{Action, App, LaunchTarget, Program, Row},
-    Agent, Catalog, Config, Conversation, HcTerminal, Herdr, Language, Message, OpenedTerminal,
-    Paths, Role, StartTerminal, State,
+    Agent, Catalog, Conversation, HcTerminal, Herdr, Language, Message, OpenedTerminal, Paths,
+    Role, StartTerminal, State,
 };
 
 fn app(sessions: usize, running: bool, second_folder: bool) -> App {
@@ -60,7 +60,6 @@ fn app_with_state(
             first_message: Some(request.into()),
             created_at_ms: i as i64,
             updated_at_ms: i as i64,
-            interactive: i != 8,
             preview: vec![
                 Message {
                     role: Role::User,
@@ -71,6 +70,8 @@ fn app_with_state(
                     text: reply.into(),
                 },
             ],
+            parent: None,
+            subagent: false,
         })
         .collect();
     if second_folder {
@@ -86,11 +87,7 @@ fn app_with_state(
         ).unwrap())
         .into_iter()
         .collect();
-    App::new(
-        Catalog::new(&paths, Config::default(), state, rows, terminals),
-        home,
-    )
-    .with_language(language)
+    App::new(Catalog::new(&paths, state, rows, terminals), home).with_language(language)
 }
 
 fn press(app: &mut App, keys: impl IntoIterator<Item = KeyCode>) {
@@ -149,7 +146,7 @@ fn folder_browser_fixture(language: Language, selected: bool) -> (App, tempfile:
     if selected {
         state.remember_folder(home.join("project"));
     }
-    let catalog = Catalog::new(&paths, Config::default(), state, vec![], vec![]);
+    let catalog = Catalog::new(&paths, state, vec![], vec![]);
     let mut app = App::new(catalog, home).with_language(language);
     press(&mut app, "m1".chars().map(KeyCode::Char));
     (app, fixture)
@@ -316,13 +313,7 @@ fn added_folder_can_be_selected_after_catalog_refresh() {
     let mut state = State::default();
     state.toggle_pin(project.clone());
     state.remember_folder(added.clone());
-    app.replace_catalog(Catalog::new(
-        &paths,
-        Config::default(),
-        state,
-        vec![],
-        vec![],
-    ));
+    app.replace_catalog(Catalog::new(&paths, state, vec![], vec![]));
     assert!(matches!(app.selected(), Some(Row::Folder(folder)) if folder == project));
     app.select_folder(&added);
     assert!(matches!(app.selected(), Some(Row::Folder(folder)) if folder == added));
@@ -401,13 +392,7 @@ fn vim_preview_navigation_scrolls_by_lines_and_half_pages() {
     let home = PathBuf::from("/fixture");
     let paths = Paths::new(home.clone(), &home, &home);
     let mut app = App::new(
-        Catalog::new(
-            &paths,
-            Config::default(),
-            State::default(),
-            vec![conversation],
-            vec![],
-        ),
+        Catalog::new(&paths, State::default(), vec![conversation], vec![]),
         home,
     );
 
@@ -770,21 +755,13 @@ fn live_shells_share_folder_order_and_title_search() {
     .map(|json| serde_json::from_str(json).unwrap())
     .to_vec();
     let mut app = App::new(
-        Catalog::new(
-            &paths,
-            Config::default(),
-            state,
-            vec![entry.conversation.clone()],
-            terminals,
-        ),
+        Catalog::new(&paths, state, vec![entry.conversation.clone()], terminals),
         home,
     );
     let list = screen(&mut app, 100, 14);
     assert!(list.contains("● [Shell] Build logs · t27"));
     assert_eq!(app.rows().len(), 7);
     insta::assert_snapshot!(list);
-    press(&mut app, [KeyCode::Char('a')]);
-    assert_eq!(app.rows().len(), 7);
     for (query, count) in [
         ("build logs", 2),
         ("phone", 2),
@@ -1054,16 +1031,12 @@ fn traditional_chinese_search_and_menu() {
 }
 
 #[test]
-fn keymap_filters_cancels_and_keeps_selection() {
+fn keymap_moves_cancels_and_searches() {
     let mut app = app(8, true, false);
     press(
         &mut app,
         [KeyCode::Char('k'), KeyCode::Up, KeyCode::Char('j')],
     );
-    assert!(
-        matches!(app.selected(), Some(Row::Conversation { entry }) if entry.conversation.id == "1")
-    );
-    press(&mut app, [KeyCode::Char('a')]);
     assert!(
         matches!(app.selected(), Some(Row::Conversation { entry }) if entry.conversation.id == "1")
     );
@@ -1466,4 +1439,177 @@ fn schedules_view_localizes_details_and_requires_delete_confirmation() {
         press(&mut app, [KeyCode::Esc]);
         assert_eq!(app.key(KeyCode::Char('r')), Some(Action::Refresh));
     }
+}
+
+/// main (1) has a fork (2) in another folder and a subagent (3); the
+/// fork has a fork of its own (4). 5 is unrelated and newer than main.
+fn family(state: State, change: impl FnOnce(&mut Vec<Conversation>)) -> App {
+    let home = PathBuf::from("/fixture");
+    let paths = Paths::new(home.clone(), &home, &home);
+    let row = |id: &str, folder: &str, title: &str, at, parent: Option<&str>| Conversation {
+        agent: Agent::Claude,
+        id: id.into(),
+        folder: home.join(folder),
+        native_title: None,
+        agent_title: Some(title.into()),
+        first_message: None,
+        created_at_ms: at,
+        updated_at_ms: at,
+        preview: Vec::new(),
+        parent: parent.map(|id| sheepdg::SessionKey {
+            agent: Agent::Claude,
+            id: id.into(),
+        }),
+        subagent: false,
+    };
+    let mut rows = vec![
+        row("1", "farm", "Main", 1, None),
+        row("2", "barn", "Fork", 9, Some("1")),
+        row("3", "farm", "Survey", 3, Some("1")),
+        row("4", "farm", "Grandchild", 4, Some("2")),
+        row("5", "farm", "Other", 5, None),
+    ];
+    rows[2].subagent = true;
+    change(&mut rows);
+    App::new(Catalog::new(&paths, state, rows, vec![]), home)
+}
+
+fn tree(app: &App) -> Vec<(String, usize)> {
+    app.rows()
+        .iter()
+        .filter_map(|row| match row {
+            Row::Conversation { entry } => Some((entry.conversation.id.clone(), entry.depth)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ids(app: &App) -> String {
+    let mut ids: Vec<_> = tree(app).into_iter().map(|(id, _)| id).collect();
+    ids.sort();
+    ids.concat()
+}
+
+fn select(app: &mut App, id: &str) {
+    press(app, [KeyCode::Char('g'), KeyCode::Char('g')]);
+    for _ in 0..app.rows().len() {
+        if matches!(app.selected(), Some(Row::Conversation { entry }) if entry.conversation.id == id)
+        {
+            return;
+        }
+        press(app, [KeyCode::Down]);
+    }
+    panic!("{id} is not listed");
+}
+
+#[test]
+fn children_nest_under_their_parent_and_expand_with_arrows() {
+    let mut app = family(State::default(), |_| {});
+    let row = |id: &str, depth| (id.to_owned(), depth);
+    // The latest activity of the whole tree places it above the newer sibling.
+    assert_eq!(tree(&app), [row("1", 0), row("5", 0)]);
+    assert!(!app
+        .rows()
+        .iter()
+        .any(|row| matches!(row, Row::Folder(path) if path.ends_with("barn"))));
+
+    select(&mut app, "1");
+    press(&mut app, [KeyCode::Right, KeyCode::Right, KeyCode::Right]);
+    assert_eq!(
+        tree(&app),
+        [
+            row("1", 0),
+            row("2", 1),
+            row("4", 2),
+            row("3", 1),
+            row("5", 0)
+        ]
+    );
+    insta::assert_snapshot!("expanded_tree", screen(&mut app, 100, 14));
+
+    select(&mut app, "4");
+    press(&mut app, [KeyCode::Left]);
+    assert!(
+        matches!(app.selected(), Some(Row::Conversation { entry }) if entry.conversation.id == "2")
+    );
+    press(&mut app, [KeyCode::Left, KeyCode::Left, KeyCode::Left]);
+    assert_eq!(tree(&app), [row("1", 0), row("5", 0)]);
+    assert!(
+        matches!(app.selected(), Some(Row::Conversation { entry }) if entry.conversation.id == "1")
+    );
+}
+
+#[test]
+fn a_child_match_shows_its_parents_and_stays_selected_after_the_search() {
+    let mut app = family(State::default(), |_| {});
+    press(&mut app, "/Grandchild".chars().map(KeyCode::Char));
+    press(&mut app, [KeyCode::Enter]);
+    assert_eq!(ids(&app), "124");
+    // Parents shown for context are not matches.
+    press(
+        &mut app,
+        [KeyCode::Char('g'), KeyCode::Char('g'), KeyCode::Char('n')],
+    );
+    assert!(
+        matches!(app.selected(), Some(Row::Conversation { entry }) if entry.conversation.id == "4")
+    );
+    press(&mut app, [KeyCode::Esc]);
+    assert!(
+        matches!(app.selected(), Some(Row::Conversation { entry }) if entry.conversation.id == "4")
+    );
+}
+
+#[test]
+fn a_folder_match_leaves_trees_collapsed() {
+    let mut app = family(State::default(), |_| {});
+    press(&mut app, "/farm".chars().map(KeyCode::Char));
+    assert_eq!(ids(&app), "15");
+}
+
+#[test]
+fn conversations_without_a_listed_parent_are_roots_but_subagents_are_not() {
+    let mut state = State::default();
+    state.trash(
+        &sheepdg::SessionKey {
+            agent: Agent::Claude,
+            id: "1".into(),
+        },
+        1,
+    );
+    assert_eq!(ids(&family(state, |_| {})), "25");
+    assert_eq!(
+        ids(&family(State::default(), |rows| drop(rows.remove(0)))),
+        "25"
+    );
+}
+
+#[test]
+fn a_parent_cycle_keeps_every_conversation_reachable() {
+    let mut app = family(State::default(), |rows| {
+        rows[0].parent = Some(rows[3].key());
+        rows[4].parent = Some(rows[4].key());
+    });
+    for _ in 0..4 {
+        for id in ids(&app).chars() {
+            select(&mut app, &id.to_string());
+            press(&mut app, [KeyCode::Right]);
+        }
+    }
+    assert_eq!(ids(&app), "12345");
+}
+
+#[test]
+fn subagents_are_preview_only() {
+    let mut app = family(State::default(), |_| {});
+    select(&mut app, "1");
+    press(&mut app, [KeyCode::Right]);
+    for key in [KeyCode::Enter, KeyCode::Char('o'), KeyCode::Char(' ')] {
+        select(&mut app, "3");
+        assert_eq!(app.key(key), None);
+        assert!(screen(&mut app, 100, 14).contains("Subagents are preview only"));
+        // No menu is open, so its numbers do nothing.
+        press(&mut app, [KeyCode::Char('3'), KeyCode::Char('1')]);
+    }
+    press(&mut app, [KeyCode::Char('p')]);
+    assert!(screen(&mut app, 100, 14).contains("Esc"));
 }

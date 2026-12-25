@@ -59,22 +59,11 @@ impl Paths {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(default)]
 pub struct Config {
     pub language: Language,
-    pub interactive_only: bool,
     pub cleanup: CleanupConfig,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            language: Language::default(),
-            interactive_only: true,
-            cleanup: CleanupConfig::default(),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]

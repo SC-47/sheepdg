@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use sheepdg::{Agent, Catalog, Config, Conversation, HcTerminal, Paths, State, Store};
+use sheepdg::{Agent, Catalog, Conversation, HcTerminal, Paths, State, Store};
 use tempfile::{tempdir_in, TempDir};
 
 fn sandbox() -> (TempDir, Paths) {
@@ -10,7 +10,7 @@ fn sandbox() -> (TempDir, Paths) {
     (dir, paths)
 }
 
-fn session(agent: Agent, id: &str, folder: &Path, at: i64, interactive: bool) -> Conversation {
+fn session(agent: Agent, id: &str, folder: &Path, at: i64) -> Conversation {
     Conversation {
         agent,
         id: id.into(),
@@ -20,8 +20,9 @@ fn session(agent: Agent, id: &str, folder: &Path, at: i64, interactive: bool) ->
         first_message: Some("first prompt".into()),
         native_title: None,
         agent_title: None,
-        interactive,
         preview: Vec::new(),
+        parent: None,
+        subagent: false,
     }
 }
 
@@ -31,7 +32,7 @@ fn terminal(json: &str) -> HcTerminal {
 
 #[test]
 fn title_priority_is_rename_then_agent_then_first_message() {
-    let mut row = session(Agent::Claude, "a", Path::new("/work"), 1, true);
+    let mut row = session(Agent::Claude, "a", Path::new("/work"), 1);
     assert_eq!(row.title(None), Some("first prompt"));
     row.agent_title = Some("Generated title".into());
     assert_eq!(row.title(None), Some("Generated title"));
@@ -46,14 +47,14 @@ fn catalog_places_live_sessions_first_and_keeps_overflow_accessible() {
     let (_dir, paths) = sandbox();
     let work = paths.home.join("work");
     let newer = paths.home.join("newer");
-    let mut sessions = vec![session(Agent::Codex, "newer", &newer, 100, true)];
+    let mut sessions = vec![session(Agent::Codex, "newer", &newer, 100)];
     sessions.extend((0..7).map(|i| {
         let agent = if i % 2 == 0 {
             Agent::Claude
         } else {
             Agent::Codex
         };
-        session(agent, &i.to_string(), &work, i, true)
+        session(agent, &i.to_string(), &work, i)
     }));
     let mut state = State::default();
     state.rename(&sessions[1].key(), Some("My title"));
@@ -69,7 +70,7 @@ fn catalog_places_live_sessions_first_and_keeps_overflow_accessible() {
             r#"{"address":"t4","state":"live","labels":{"sheepdg":"1","agent":"codex","session_id":"6"}}"#,
         ),
     ];
-    let catalog = Catalog::new(&paths, Config::default(), state, sessions, terminals);
+    let catalog = Catalog::new(&paths, state, sessions, terminals);
     let groups = catalog.groups();
     assert_eq!(groups[0].folder, work);
     let visible = groups[0].visible();
@@ -90,25 +91,19 @@ fn catalog_places_live_sessions_first_and_keeps_overflow_accessible() {
 }
 
 #[test]
-fn catalog_toggle_keeps_private_hidden_and_trashed_sessions_out() {
+fn catalog_keeps_private_hidden_and_trashed_sessions_out() {
     let (_dir, paths) = sandbox();
     let work = paths.home.join("work");
     let incognito = paths.incognito_folder();
     let hidden = paths.home.join("hidden");
     let recent = paths.home.join("recent");
     let sessions = vec![
-        session(Agent::Claude, "interactive", &work, 1, true),
-        session(Agent::Codex, "script", &work, 2, false),
-        session(Agent::Claude, "private", &incognito, 3, true),
-        session(
-            Agent::Codex,
-            "private-child",
-            &incognito.join("nested"),
-            4,
-            false,
-        ),
-        session(Agent::Claude, "hidden", &hidden, 5, true),
-        session(Agent::Claude, "trashed", &work, 6, true),
+        session(Agent::Claude, "interactive", &work, 1),
+        session(Agent::Codex, "script", &work, 2),
+        session(Agent::Claude, "private", &incognito, 3),
+        session(Agent::Codex, "private-child", &incognito.join("nested"), 4),
+        session(Agent::Claude, "hidden", &hidden, 5),
+        session(Agent::Claude, "trashed", &work, 6),
     ];
     let mut state = Store::new(&paths).load().unwrap();
     assert!(state.pinned_folders.is_empty());
@@ -117,21 +112,13 @@ fn catalog_toggle_keeps_private_hidden_and_trashed_sessions_out() {
     state.hidden_folders.insert(hidden);
     state.remember_folder(recent.clone());
     state.trash(&sessions[5].key(), 42);
-    let mut catalog = Catalog::new(&paths, Config::default(), state, sessions, vec![]);
+    let catalog = Catalog::new(&paths, state, sessions, vec![]);
     let groups = catalog.groups();
-    assert!(catalog.interactive_only());
     assert_eq!(groups[0].folder, work);
-    assert_eq!(groups[0].visible().len(), 1);
-    assert_eq!(groups[0].visible()[0].conversation.id, "interactive");
     assert_eq!(groups.len(), 2);
     assert!(groups
         .iter()
         .any(|group| group.folder == recent && group.recent_rank == Some(0)));
-
-    catalog.toggle_interactive_only();
-    let groups = catalog.groups();
-    assert!(!catalog.interactive_only());
-    assert_eq!(groups.len(), 2);
     assert_eq!(
         groups[0]
             .visible()
@@ -168,18 +155,18 @@ esac
     let project = paths.claude_home.join("projects/-work");
     fs::create_dir_all(&project).unwrap();
     fs::write(project.join("a.jsonl"),
-        r#"{"type":"user","sessionId":"a","cwd":"/work","entrypoint":"cli","message":{"content":"hi"}}"#).unwrap();
+        r#"{"type":"user","sessionId":"a","cwd":"/work","entrypoint":"orca","message":{"content":"hi"}}"#).unwrap();
     let rollouts = paths.codex_home.join("sessions");
     fs::create_dir_all(&rollouts).unwrap();
     fs::write(
         rollouts.join("rollout.jsonl"),
-        r#"{"type":"session_meta","payload":{"id":"b","cwd":"/work","source":"exec"}}"#,
+        r#"{"type":"session_meta","payload":{"id":"b","cwd":"/work","source":"vscode"}}"#,
     )
     .unwrap();
     fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
-    fs::write(&paths.config_file, "interactive_only = false").unwrap();
+    // Older versions wrote this filter setting. It no longer has any effect.
+    fs::write(&paths.config_file, "interactive_only = true").unwrap();
     let catalog = Catalog::load(&paths, &HcClient::new(fake)).unwrap();
-    assert!(!catalog.interactive_only());
     let groups = catalog.groups();
     assert_eq!(groups[0].folder, PathBuf::from("/work"));
     assert_eq!(groups[0].visible().len(), 2);

@@ -569,7 +569,7 @@ fn color(c: vt100::Color) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Catalog, Config, Paths, State};
+    use crate::{Catalog, Paths, State};
     use crossterm::event::KeyModifiers;
     use std::{cell::RefCell, rc::Rc};
 
@@ -606,10 +606,7 @@ mod tests {
     fn live_app() -> (App, Rect, Rect) {
         let home = PathBuf::from("/fixture");
         let paths = Paths::new(home.clone(), &home, &home);
-        let mut app = App::new(
-            Catalog::new(&paths, Config::default(), State::default(), vec![], vec![]),
-            home,
-        );
+        let mut app = App::new(Catalog::new(&paths, State::default(), vec![], vec![]), home);
         app.open_terminal(
             OpenedTerminal {
                 address: "t1".into(),

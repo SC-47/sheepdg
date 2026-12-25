@@ -152,17 +152,14 @@ mod tests {
             first_message: None,
             created_at_ms: 0,
             updated_at_ms: 0,
-            interactive: true,
             preview: Vec::new(),
+            parent: None,
+            subagent: false,
         };
         let live = serde_json::from_str::<HcTerminal>(
             r#"{"address":"t-live","name":"already-open","state":"live","labels":{"sheepdg":"1","agent":"codex","session_id":"old"}}"#,
         ).unwrap();
-        let mut entry = ListedConversation {
-            conversation: &session,
-            title: Some("舊對話"),
-            terminal: None,
-        };
+        let mut entry = ListedConversation::new(&session, Some("舊對話"), None);
         assert_eq!(
             open(
                 &FakeHerdr {
@@ -209,14 +206,11 @@ mod tests {
             first_message: None,
             created_at_ms: 0,
             updated_at_ms: 0,
-            interactive: true,
             preview: Vec::new(),
+            parent: None,
+            subagent: false,
         };
-        let entry = ListedConversation {
-            conversation: &session,
-            title: None,
-            terminal: None,
-        };
+        let entry = ListedConversation::new(&session, None, None);
         for labels in [
             serde_json::json!({"sheepdg":"1", "agent":"claude-incognito", "session_id":"old"}),
             serde_json::json!({"session_id":"old"}),

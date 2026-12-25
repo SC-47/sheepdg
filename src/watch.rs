@@ -170,7 +170,7 @@ mod files {
             Self {
                 flat,
                 nested: vec![
-                    (paths.claude_home.join("projects"), 2),
+                    (paths.claude_home.join("projects"), crate::claude::DEPTH),
                     (paths.codex_home.join("sessions"), usize::MAX),
                     (paths.codex_home.join("archived_sessions"), usize::MAX),
                 ],

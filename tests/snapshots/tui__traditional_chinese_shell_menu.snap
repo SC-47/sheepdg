@@ -2,7 +2,7 @@
 source: tests/tui.rs
 expression: menu
 ---
-sheepdg  ·  全部
+sheepdg
 搜尋範圍　標題／資料夾
 ┌ 資料夾與對話 ──────────────────────────────┐┌─ 監看 · Build logs · t27 ────────────────────────────────────┐
 │  ~/shells ◆                                ││❯                                                             │

@@ -20,11 +20,11 @@ fn key(agent: Agent) -> SessionKey {
 #[test]
 fn missing_config_uses_defaults_and_toml_can_override_them() {
     let (_dir, paths) = sandbox();
-    assert!(Config::load(&paths).unwrap().interactive_only);
+    assert_eq!(Config::load(&paths).unwrap().cleanup.trash_days, 30);
     fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
-    fs::write(&paths.config_file, "interactive_only = false\n").unwrap();
-    assert!(!Config::load(&paths).unwrap().interactive_only);
-    fs::write(&paths.config_file, "interactive_only = 'wrong'\n").unwrap();
+    fs::write(&paths.config_file, "[cleanup]\ntrash_days = 9\n").unwrap();
+    assert_eq!(Config::load(&paths).unwrap().cleanup.trash_days, 9);
+    fs::write(&paths.config_file, "[cleanup]\ntrash_days = 'wrong'\n").unwrap();
     assert!(Config::load(&paths).is_err());
 }
 

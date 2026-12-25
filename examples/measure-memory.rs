@@ -504,13 +504,13 @@ esac
     };
     header();
     sample(pid, "startup")?;
-    // Visit help, scroll, toggle the interactive filter, reload, then observe
+    // Visit help, scroll, reload, then observe
     // the fake shell. Each marker comes from a completed draw.
     for cycle in 1..=options.cycles {
         write_all(master, b"?")?;
         expect(master, b"Keyboard shortcuts")?;
         set_name("MMMMM")?;
-        write_all(master, b"j?aaGrgg")?;
+        write_all(master, b"j?Grgg")?;
         expect(master, b"MMMMM")?;
         write_all(master, b"j")?;
         expect(master, b"VIEW")?;

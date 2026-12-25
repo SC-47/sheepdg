@@ -252,6 +252,7 @@ pub struct App {
     home: PathBuf,
     language: Language,
     expanded: BTreeSet<PathBuf>,
+    opened_trees: BTreeSet<SessionKey>,
     query: String,
     editing: bool,
     full_text: bool,
@@ -289,6 +290,7 @@ impl App {
             home,
             language: Language::default(),
             expanded: BTreeSet::new(),
+            opened_trees: BTreeSet::new(),
             query: String::new(),
             editing: false,
             full_text: false,
@@ -338,10 +340,7 @@ impl App {
                 query_empty
                     || self.matcher.as_ref().is_some_and(|matcher| {
                         matcher.is_match(&folder.to_string_lossy())
-                            || entry.is_some_and(|row| {
-                                row.title.is_some_and(|title| matcher.is_match(title))
-                                    || (self.full_text && self.contains_text(row, matcher))
-                            })
+                            || entry.is_some_and(|row| self.matches_content(row, matcher))
                     })
             },
             |folder, terminal| {
@@ -369,13 +368,9 @@ impl App {
                 folder: group.folder,
                 terminal,
             }));
-            rows.extend(
-                group
-                    .visible()
-                    .iter()
-                    .cloned()
-                    .map(|entry| Row::Conversation { entry }),
-            );
+            for entry in group.visible() {
+                self.push_tree(&mut rows, entry.clone(), 0);
+            }
             if group.more_count() > 0 {
                 let expanded = self.expanded.contains(group.folder);
                 rows.push(Row::More {
@@ -384,17 +379,99 @@ impl App {
                     expanded,
                 });
                 if expanded {
-                    rows.extend(
-                        group
-                            .more()
-                            .iter()
-                            .cloned()
-                            .map(|entry| Row::Conversation { entry }),
-                    );
+                    for entry in group.more() {
+                        self.push_tree(&mut rows, entry.clone(), 0);
+                    }
                 }
             }
         }
         rows
+    }
+
+    fn push_tree<'a>(
+        &self,
+        rows: &mut Vec<Row<'a>>,
+        mut entry: ListedConversation<'a>,
+        depth: usize,
+    ) {
+        entry.depth = depth;
+        entry.expanded = !entry.children.is_empty()
+            && (self.opened_trees.contains(&entry.conversation.key())
+                || self.matcher.as_ref().is_some_and(|matcher| {
+                    entry
+                        .children
+                        .iter()
+                        .any(|child| self.tree_matches(child, matcher))
+                }));
+        // A collapsed row keeps its children to show whether one is running.
+        let children = if entry.expanded {
+            std::mem::take(&mut entry.children)
+        } else {
+            Vec::new()
+        };
+        rows.push(Row::Conversation { entry });
+        for child in children {
+            self.push_tree(rows, child, depth + 1);
+        }
+    }
+
+    fn matches_content(&self, row: &ListedConversation<'_>, matcher: &Matcher) -> bool {
+        row.title.is_some_and(|title| matcher.is_match(title))
+            || (self.full_text && self.contains_text(row, matcher))
+    }
+
+    fn tree_matches(&self, row: &ListedConversation<'_>, matcher: &Matcher) -> bool {
+        self.matches_content(row, matcher)
+            || row
+                .children
+                .iter()
+                .any(|child| self.tree_matches(child, matcher))
+    }
+
+    fn collapse_tree(&mut self) {
+        let Some(Row::Conversation { entry }) = self.selected() else {
+            return;
+        };
+        let (key, depth) = (entry.conversation.key(), entry.depth);
+        if self.opened_trees.remove(&key) || depth == 0 {
+            return;
+        }
+        let parent = self.rows()[..self.selected].iter().rposition(
+            |row| matches!(row, Row::Conversation { entry } if entry.depth + 1 == depth),
+        );
+        if let Some(parent) = parent {
+            self.selected = parent;
+            self.preview_back = 0;
+        }
+    }
+
+    fn expand_tree(&mut self) {
+        let Some(Row::Conversation { entry }) = self.selected() else {
+            return;
+        };
+        if entry.expanded {
+            self.selected += 1;
+            self.preview_back = 0;
+        } else if entry.child_count > 0 {
+            let key = entry.conversation.key();
+            self.opened_trees.insert(key);
+        }
+    }
+
+    /// Opens whatever hides a conversation, or nothing if it is not in the list.
+    fn reveal(&mut self, key: &SessionKey, folder: &Path) -> Option<usize> {
+        let (expanded, opened) = (self.expanded.clone(), self.opened_trees.clone());
+        let ancestors = self.catalog.ancestors(key);
+        let folder = ancestors.last().map_or(folder, |root| &root.folder);
+        self.expanded.insert(folder.to_owned());
+        self.opened_trees
+            .extend(ancestors.into_iter().map(|row| row.key()));
+        let id = RowId::Conversation(key.clone());
+        let position = self.rows().iter().position(|row| id.matches(row));
+        if position.is_none() {
+            (self.expanded, self.opened_trees) = (expanded, opened);
+        }
+        position
     }
 
     fn contains_text(&self, row: &ListedConversation<'_>, matcher: &Matcher) -> bool {
@@ -471,9 +548,21 @@ impl App {
     }
 
     fn preserve_selection(&mut self, update: impl FnOnce(&mut Self)) {
-        let previous = self.selected().map(|row| row.id());
+        let previous = self
+            .selected()
+            .map(|row| (row.id(), row.folder().to_owned()));
         update(self);
-        let position = previous.and_then(|id| self.rows().iter().position(|row| id.matches(row)));
+        let position = previous.and_then(|(id, folder)| {
+            let position = self.rows().iter().position(|row| id.matches(row));
+            match &id {
+                RowId::Conversation(key)
+                    if position.is_none() && !self.catalog.ancestors(key).is_empty() =>
+                {
+                    self.reveal(key, &folder)
+                }
+                _ => position,
+            }
+        });
         self.selected = position.unwrap_or(0);
         if position.is_none() {
             self.preview_back = 0;
@@ -494,7 +583,7 @@ impl App {
         self.update_catalog(catalog);
     }
 
-    pub fn update_catalog(&mut self, mut catalog: Catalog) {
+    pub fn update_catalog(&mut self, catalog: Catalog) {
         let active = (self.focus == Focus::Terminal)
             .then(|| self.selected_terminal())
             .flatten();
@@ -503,24 +592,16 @@ impl App {
             .map(|row| (row.id(), row.folder().to_owned()));
         let old_index = self.selected;
         let offset = self.list.offset();
-        if self.catalog.interactive_only() != catalog.interactive_only() {
-            catalog.toggle_interactive_only();
-        }
         self.catalog = catalog;
         self.update_matches();
         let position = previous.and_then(|(id, folder)| {
-            let find = |app: &Self| app.rows().iter().position(|row| id.matches(row));
-            find(self).or_else(|| {
-                // A new conversation can push the selected one under "More".
-                if !matches!(id, RowId::Conversation(_)) || !self.expanded.insert(folder.clone()) {
-                    return None;
-                }
-                let position = find(self);
-                if position.is_none() {
-                    self.expanded.remove(&folder);
-                }
-                position
-            })
+            let position = self.rows().iter().position(|row| id.matches(row));
+            match &id {
+                // A new conversation can push the selected one under "More",
+                // or a newly read parent can take it in.
+                RowId::Conversation(key) if position.is_none() => self.reveal(key, &folder),
+                _ => position,
+            }
         });
         self.selected = position.unwrap_or(0);
         if position.is_none() {
@@ -752,18 +833,17 @@ impl App {
                     self.update_search(|app| app.query.clear());
                 }
             }
-            Shortcut::Filter => {
-                self.preserve_selection(|app| app.catalog.toggle_interactive_only())
-            }
             Shortcut::FullText => {
                 self.update_search(|app| app.full_text = !app.full_text);
                 if self.needs_index() {
                     return Some(Action::Index);
                 }
             }
+            Shortcut::CursorLeft | Shortcut::Collapse => self.collapse_tree(),
+            Shortcut::CursorRight | Shortcut::Expand => self.expand_tree(),
             Shortcut::Menu => self.activate(),
             Shortcut::Enter | Shortcut::Open => match self.selected() {
-                Some(Row::Conversation { entry }) => {
+                Some(Row::Conversation { entry }) if !entry.conversation.subagent => {
                     return self.request_launch(LaunchTarget::Open(entry.conversation.key()));
                 }
                 Some(Row::Shell { terminal, .. })
@@ -771,6 +851,7 @@ impl App {
                 {
                     self.focus_terminal(shell_target(terminal));
                 }
+                Some(Row::Conversation { .. }) => self.activate(),
                 _ if shortcut == Shortcut::Enter => self.activate(),
                 _ => {}
             },
@@ -872,7 +953,15 @@ impl App {
             return;
         }
         let matches = |index: usize| match &rows[index] {
-            Row::Conversation { .. } | Row::Shell { .. } => true,
+            // A parent can be listed only to show where a match belongs.
+            Row::Conversation { entry } => {
+                entry.child_count == 0
+                    || self.matcher.as_ref().is_some_and(|matcher| {
+                        matcher.is_match(&entry.conversation.folder.to_string_lossy())
+                            || self.matches_content(entry, matcher)
+                    })
+            }
+            Row::Shell { .. } => true,
             Row::Folder(path) => self
                 .matcher
                 .as_ref()
@@ -1048,6 +1137,10 @@ impl App {
     fn activate(&mut self) {
         match self.selected() {
             Some(Row::Folder(folder)) => self.menu = Some(Menu::Folder(folder.to_path_buf())),
+            // Claude Code cannot resume a subagent, and its file belongs to its parent.
+            Some(Row::Conversation { entry }) if entry.conversation.subagent => {
+                self.status(text::SUBAGENT_READ_ONLY.get(self.language).into());
+            }
             Some(Row::Conversation { entry }) => {
                 self.menu = Some(Menu::Conversation(
                     entry.conversation.key(),
@@ -1286,7 +1379,7 @@ fn agent_name(agent: Agent, language: Language) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Config, Conversation, Paths, State};
+    use crate::{Conversation, Paths, State};
 
     #[test]
     fn catalog_update_keeps_the_selected_conversation_visible_at_its_screen_row() {
@@ -1303,17 +1396,12 @@ mod tests {
                     first_message: None,
                     created_at_ms: n,
                     updated_at_ms: n,
-                    interactive: true,
                     preview: Vec::new(),
+                    parent: None,
+                    subagent: false,
                 })
                 .collect();
-            Catalog::new(
-                &paths,
-                Config::default(),
-                State::default(),
-                conversations,
-                vec![],
-            )
+            Catalog::new(&paths, State::default(), conversations, vec![])
         };
         let mut app = App::new(catalog(5), home.clone());
         app.selected = 5;
@@ -1333,7 +1421,7 @@ mod tests {
         let paths = Paths::new(home.clone(), &home, &home);
         let mut state = State::default();
         state.toggle_pin(home.join("work"));
-        let catalog = Catalog::new(&paths, Config::default(), state, vec![], vec![]);
+        let catalog = Catalog::new(&paths, state, vec![], vec![]);
         let mut app = App::new(catalog, home.clone());
 
         assert_eq!(app.key(KeyCode::Enter), None);
@@ -1352,7 +1440,6 @@ mod tests {
             assert_eq!(app.key(KeyCode::Char(letter)), None);
         }
         assert_eq!(app.query, "qoa");
-        assert!(app.catalog.interactive_only());
         app.key(KeyCode::Esc);
         app.key(KeyCode::Enter);
         assert_eq!(app.key(KeyCode::Char('q')), Some(Action::Quit));

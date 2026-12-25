@@ -13,8 +13,9 @@ pub(super) struct Row {
     pub relocated_cwd: Option<String>,
     pub custom_title: Option<String>,
     pub ai_title: Option<String>,
-    pub entrypoint: Option<String>,
     pub prompt_source: Option<String>,
+    #[serde(default, deserialize_with = "optional_object")]
+    pub forked_from: Option<ForkedFrom>,
     pub is_sidechain: Option<bool>,
     pub is_meta: Option<bool>,
     pub is_compact_summary: Option<bool>,
@@ -48,8 +49,10 @@ impl Row {
             relocated_cwd: string("relocatedCwd"),
             custom_title: string("customTitle"),
             ai_title: string("aiTitle"),
-            entrypoint: string("entrypoint"),
             prompt_source: string("promptSource"),
+            forked_from: value["forkedFrom"].is_object().then(|| ForkedFrom {
+                session_id: value["forkedFrom"]["sessionId"].as_str().map(str::to_owned),
+            }),
             is_sidechain: boolean("isSidechain"),
             is_meta: boolean("isMeta"),
             is_compact_summary: boolean("isCompactSummary"),
@@ -61,6 +64,12 @@ impl Row {
             }),
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ForkedFrom {
+    pub session_id: Option<String>,
 }
 
 #[derive(Deserialize)]

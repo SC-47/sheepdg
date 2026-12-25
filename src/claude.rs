@@ -7,7 +7,7 @@ use index::{ListRows, StartupIndex};
 use std::{
     borrow::Borrow,
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
-    fs::File,
+    fs::{DirEntry, File},
     io::{self, BufRead, BufReader, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
@@ -17,8 +17,12 @@ use crate::error::Result;
 use crate::{
     i18n::{text::read_path, LocalizedContext},
     source::{add_search_text, entries, jsonl, push_recent, render_value, text, Times},
-    Agent, Conversation, Message, Role,
+    Agent, Conversation, Message, Role, SessionKey,
 };
+
+/// Directory levels below `projects` that can hold transcripts, including
+/// `<project>/<id>/subagents/workflows/<run>`.
+pub(crate) const DEPTH: usize = 8;
 
 #[derive(Clone, Default, PartialEq)]
 struct History {
@@ -71,11 +75,8 @@ pub(crate) fn read_claude_with_text<T: Borrow<Conversation>>(
         if !project.file_type()?.is_dir() {
             continue;
         }
-        for file in entries(&project.path())? {
+        for (file, parent) in transcripts(&project.path())? {
             let path = file.path();
-            if path.extension().is_none_or(|ext| ext != "jsonl") || !file.file_type()?.is_file() {
-                continue;
-            }
             let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
                 continue;
             };
@@ -107,13 +108,26 @@ pub(crate) fn read_claude_with_text<T: Borrow<Conversation>>(
                     let (scan, checked) = read_transcript(
                         &path,
                         stem,
+                        parent.as_deref(),
                         index.is_some().then_some(&mut search_text),
                         startup.as_mut(),
                         stamp,
                     )
                     .localized_context(|| read_path(path.display()))?;
                     stamp = checked;
-                    scan.finish(stem, history.get(stem)).map(&retain)
+                    scan.finish(stem, history.get(stem))
+                        .map(|mut row| {
+                            if let Some(id) = &parent {
+                                row.agent_title = subagent_description(&path).or(row.agent_title);
+                                row.parent = Some(SessionKey {
+                                    agent: Agent::Claude,
+                                    id: id.clone(),
+                                });
+                                row.subagent = true;
+                            }
+                            row
+                        })
+                        .map(&retain)
                 }
             };
             if let Some((cache, _)) = &mut cache {
@@ -135,6 +149,11 @@ pub(crate) fn read_claude_with_text<T: Borrow<Conversation>>(
             if let Some(builder) = &mut index {
                 builder.record(
                     session.borrow().key(),
+                    session
+                        .borrow()
+                        .parent
+                        .as_ref()
+                        .filter(|_| session.borrow().subagent),
                     Some(&session.borrow().folder),
                     &[&search_text],
                 )?;
@@ -156,6 +175,47 @@ pub(crate) fn read_claude_with_text<T: Borrow<Conversation>>(
         let _ = index.save();
     }
     Ok(sessions.into_values().collect())
+}
+
+/// The transcripts of one project. A subagent's file comes with the ID of the
+/// conversation that started it: `<id>/subagents/**/agent-*.jsonl`.
+fn transcripts(project: &Path) -> io::Result<Vec<(DirEntry, Option<String>)>> {
+    let mut files = Vec::new();
+    for entry in entries(project)? {
+        let kind = entry.file_type()?;
+        if kind.is_file() && is_jsonl(&entry.path()) {
+            files.push((entry, None));
+        } else if kind.is_dir() {
+            let Ok(parent) = entry.file_name().into_string() else {
+                continue;
+            };
+            let mut pending = vec![entry.path().join("subagents")];
+            while let Some(directory) = pending.pop() {
+                for entry in entries(&directory)? {
+                    let kind = entry.file_type()?;
+                    if kind.is_dir() {
+                        pending.push(entry.path());
+                    } else if kind.is_file()
+                        && is_jsonl(&entry.path())
+                        && entry.file_name().to_string_lossy().starts_with("agent-")
+                    {
+                        files.push((entry, Some(parent.clone())));
+                    }
+                }
+            }
+        }
+    }
+    Ok(files)
+}
+
+fn is_jsonl(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "jsonl")
+}
+
+fn subagent_description(transcript: &Path) -> Option<String> {
+    let meta = std::fs::read(transcript.with_extension("meta.json")).ok()?;
+    let meta: serde_json::Value = serde_json::from_slice(&meta).ok()?;
+    text(&meta["description"]).map(str::to_owned)
 }
 
 fn read_history(history_path: &Path) -> Result<BTreeMap<String, History>> {
@@ -190,6 +250,7 @@ fn read_history(history_path: &Path) -> Result<BTreeMap<String, History>> {
 fn read_transcript(
     path: &Path,
     stem: &str,
+    parent: Option<&str>,
     search_text: Option<&mut String>,
     mut index: Option<&mut StartupIndex>,
     stamp: Option<FileStamp>,
@@ -208,10 +269,10 @@ fn read_transcript(
         None
     };
     let mut cached = index.as_mut().and_then(|index| index.take(path, stamp));
-    let mut scan = SessionScan::read(&file, stem, search_text, cached.as_deref())?;
+    let mut scan = SessionScan::read(&file, stem, parent, search_text, cached.as_deref())?;
     let stable = stamp.is_some() && FileStamp::read(&file.metadata()?) == stamp;
     if !stable && cached.take().is_some() {
-        scan = SessionScan::read(&file, stem, None, None)?;
+        scan = SessionScan::read(&file, stem, parent, None, None)?;
     }
     let stamp = stamp.filter(|_| stable);
     if let Some(index) = index {
@@ -230,17 +291,24 @@ struct SessionScan {
     first_message: Option<String>,
     preview: VecDeque<Message>,
     times: Times,
-    interactive: bool,
+    forked_from: Option<String>,
+    subagent: bool,
 }
 
 impl SessionScan {
     fn read(
         file: &File,
         stem: &str,
+        parent: Option<&str>,
         mut search_text: Option<&mut String>,
         offsets: Option<&[u64]>,
     ) -> io::Result<Self> {
-        let mut scan = Self::default();
+        let mut scan = Self {
+            subagent: parent.is_some(),
+            ..Self::default()
+        };
+        // Subagent rows carry the ID of the conversation that started them.
+        let stem = parent.unwrap_or(stem);
         let mut reader = BufReader::new(file);
         reader.seek(SeekFrom::Start(0))?;
         let mut offset = 0;
@@ -279,12 +347,21 @@ impl SessionScan {
         offset: u64,
         mut search: Option<(&mut String, &serde_json::Value)>,
     ) {
-        if row.is_sidechain == Some(true)
+        if (row.is_sidechain == Some(true) && !self.subagent)
             || nonblank(row.session_id.as_deref()).is_some_and(|id| id != stem)
         {
             return;
         }
         self.rows.first.get_or_insert(offset);
+        if self.forked_from.is_none() {
+            self.forked_from = row
+                .forked_from
+                .and_then(|fork| fork.session_id)
+                .filter(|id| !id.trim().is_empty() && id != stem);
+            if self.forked_from.is_some() {
+                self.rows.forked = Some(offset);
+            }
+        }
         if let Some(cwd) = nonblank(row.cwd.as_deref()).filter(|cwd| {
             self.folder
                 .as_ref()
@@ -324,13 +401,6 @@ impl SessionScan {
                 self.agent_title = row.ai_title.filter(|s| !s.trim().is_empty());
             }
             Some(kind @ ("user" | "assistant")) => {
-                if let Some(entrypoint) = nonblank(row.entrypoint.as_deref()) {
-                    let interactive = matches!(entrypoint, "cli" | "claude-desktop");
-                    if self.rows.entrypoint.is_none() || (interactive && !self.interactive) {
-                        self.rows.entrypoint = Some(offset);
-                    }
-                    self.interactive |= interactive;
-                }
                 if row.is_meta == Some(true)
                     || row.is_compact_summary == Some(true)
                     || row.prompt_source.as_deref() == Some("system")
@@ -403,8 +473,12 @@ impl SessionScan {
                 .chain(history_last)
                 .max()
                 .unwrap_or(created_at_ms),
-            interactive: self.interactive || (self.rows.entrypoint.is_none() && history.is_some()),
             preview: self.preview.into(),
+            parent: self.forked_from.map(|id| SessionKey {
+                agent: Agent::Claude,
+                id,
+            }),
+            subagent: false,
         })
     }
 }
@@ -505,7 +579,6 @@ mod decoding_tests {
 
         let rows = super::read_claude(dir.path()).unwrap();
         let row = &rows[0];
-        assert!(row.interactive);
         assert_eq!(row.first_message.as_deref(), Some("first"));
         assert_eq!(row.native_title.as_deref(), Some("last title"));
         assert_eq!(row.agent_title, None);

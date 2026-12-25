@@ -207,7 +207,7 @@ impl App {
                     TextInput::new(path.to_string_lossy().into_owned()),
                 ));
             }
-            (Some(Shortcut::Menu | Shortcut::Filter), _, _) | (_, KeyCode::Char('A'), true) => {
+            (Some(Shortcut::Menu), _, _) | (_, KeyCode::Char('a' | 'A'), true) => {
                 let folder = if event.code == KeyCode::Char('A') {
                     browser.directory.clone()
                 } else {

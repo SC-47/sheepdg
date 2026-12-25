@@ -98,11 +98,6 @@ impl App {
         let [header, body, footer] = self.regions(area);
         let (list, preview) = self.split_panes(body);
         self.page_height = usize::from(body.height.saturating_sub(2));
-        let scope = if self.catalog.interactive_only() {
-            text::INTERACTIVE.get(self.language)
-        } else {
-            text::ALL.get(self.language)
-        };
         let search = if self.full_text {
             text::FULL_TEXT.get(self.language)
         } else {
@@ -121,7 +116,7 @@ impl App {
                 text::REGEX_OFF.get(self.language)
             });
         }
-        let mut heading = format!("sheepdg  ·  {scope}");
+        let mut heading = String::from("sheepdg");
         if self.regex && !self.query.trim().is_empty() && self.matcher.is_none() {
             heading.push_str("  ·  ");
             heading.push_str(text::INVALID_REGEX.get(self.language));
@@ -177,7 +172,13 @@ impl App {
             self.render_preview(frame, preview, None);
         }
 
-        let list_keys = text::LIST_HINT.get(self.language);
+        let mut list_keys = text::LIST_HINT.get(self.language).to_owned();
+        let mut narrow_keys = text::NARROW_LIST_HINT.get(self.language).to_owned();
+        if matches!(self.selected(), Some(Row::Conversation { entry }) if entry.child_count > 0) {
+            for keys in [&mut list_keys, &mut narrow_keys] {
+                keys.insert_str(0, text::TREE_HINT.get(self.language));
+            }
+        }
         let keys = if self.focus == Focus::Terminal {
             text::TERMINAL_HINT.get(self.language)
         } else if self.focus == Focus::Preview {
@@ -194,10 +195,10 @@ impl App {
             text::MENU_HINT.get(self.language)
         } else if !matches!(self.view, View::Conversations) {
             text::VIEW_HINT.get(self.language)
-        } else if usize::from(area.width) >= 75.max(Line::from(list_keys).width()) {
-            list_keys
+        } else if usize::from(area.width) >= 75.max(Line::from(list_keys.as_str()).width()) {
+            &list_keys
         } else {
-            text::NARROW_LIST_HINT.get(self.language)
+            &narrow_keys
         };
         let mut lines = Vec::new();
         if let Some(message) = &self.status {
@@ -542,9 +543,19 @@ impl App {
                 }
             }
             Row::Conversation { entry } => format!(
-                "  {}[{}] {}",
-                if entry.running() { "● " } else { "" },
-                agent_name(entry.conversation.agent, self.language),
+                "  {}{}{}[{}] {}",
+                "  ".repeat(entry.depth),
+                match (entry.child_count, entry.expanded) {
+                    (0, _) => String::new(),
+                    (count, true) => format!("▾{count} "),
+                    (count, false) => format!("▸{count} "),
+                },
+                if entry.any_running() { "● " } else { "" },
+                if entry.conversation.subagent {
+                    text::SUBAGENT.get(self.language)
+                } else {
+                    agent_name(entry.conversation.agent, self.language)
+                },
                 row_title(entry, self.language)
                     .lines()
                     .next()

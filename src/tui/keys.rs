@@ -81,7 +81,6 @@ shortcuts! {
     Regex => [Ctrl('r')] text::KEY_REGEX;
     Describe => [Ctrl('g')] text::KEY_DESCRIBE;
     Language => [Ctrl('l')] text::KEY_LANGUAGE;
-    Filter => [Plain(Char('a'))] text::KEY_FILTER;
     Reload => [Plain(Char('r'))] text::KEY_RELOAD;
     Schedules => [Sequence('g', 's')] text::KEY_SCHEDULES;
     DeleteSchedule => [Sequence('d', 'd')] text::KEY_DELETE_SCHEDULE;
@@ -94,6 +93,8 @@ shortcuts! {
     Widen => [Plain(Char('>'))] text::KEY_WIDEN;
     DeleteBefore => [Plain(Backspace)] text::KEY_BACKSPACE;
     DeleteAfter => [Plain(Delete)] text::KEY_DELETE;
+    Collapse => [Plain(Char('h'))] text::KEY_COLLAPSE;
+    Expand => [Plain(Char('l'))] text::KEY_EXPAND;
     CursorLeft => [Plain(Left)] text::KEY_LEFT;
     CursorRight => [Plain(Right)] text::KEY_RIGHT;
     CursorStart => [Plain(Home)] text::KEY_HOME;

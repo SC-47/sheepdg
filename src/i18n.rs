@@ -137,8 +137,6 @@ pub mod text {
     }
 
     strings! {
-        INTERACTIVE => "Interactive only", "僅互動";
-        ALL => "All", "全部";
         FULL_TEXT => "Full text", "全文";
         TITLE_FOLDER => "Title / folder", "標題／資料夾";
         CONVERSATIONS => " Folders and conversations ", " 資料夾與對話 ";
@@ -150,7 +148,10 @@ pub mod text {
         INPUT_HINT => "Enter Save  Esc Cancel", "Enter 儲存　Esc 取消";
         MENU_HINT => "Number Select  0/Esc Cancel", "數字 選擇　0／Esc 取消";
         VIEW_HINT => "↑↓ Move  Enter Select  r Refresh  Esc Back", "↑↓ 移動　Enter 選擇　r 更新　Esc 返回";
-        LIST_HINT => "↑↓ Move  Enter Open  Space Menu  c New  / Search  f Scope  a Filter  gs Schedules  r Refresh", "↑↓ 移動  Enter 開啟  空白 選單  c 新建  / 搜尋  f 範圍  a 篩選  gs 排程  r 更新";
+        LIST_HINT => "↑↓ Move  Enter Open  Space Menu  c New  / Search  f Scope  gs Schedules  r Refresh", "↑↓ 移動  Enter 開啟  空白 選單  c 新建  / 搜尋  f 範圍  gs 排程  r 更新";
+        TREE_HINT => "←→ Children  ", "←→ 子對話  ";
+        SUBAGENT => "Subagent", "子代理";
+        SUBAGENT_READ_ONLY => "Subagents are preview only. Open the conversation above it instead.", "子代理只能預覽，請改開上層對話。";
         NARROW_LIST_HINT => "Enter Open  Space Menu  / Find  gs Schedules", "Enter 開啟　空白 選單　/ 搜尋　gs 排程";
         FOCUS_HINT => "F12 Back to list", "F12 回清單";
         FOOTER_HINT => "F12 Back to list  ? Help  < > Resize  p Preview  m Manage  q Quit", "F12 回清單  ? 說明  < > 調欄寬  p 預覽  m 管理  q 離開";
@@ -180,7 +181,6 @@ pub mod text {
         KEY_REGEX => "Toggle regular expressions", "切換正規表示式";
         KEY_DESCRIBE => "Search by describing a conversation", "描述要找的對話";
         KEY_LANGUAGE => "Switch the interface language", "切換介面語言";
-        KEY_FILTER => "Toggle interactive-only filtering", "切換僅顯示互動對話";
         KEY_RELOAD => "Reload the list", "重新載入清單";
         KEY_SCHEDULES => "Open Claude and Codex schedules from the main list", "從主清單開啟 Claude 與 Codex 排程";
         KEY_DELETE_SCHEDULE => "Open deletion confirmation for the selected schedule", "開啟所選排程的刪除確認";
@@ -193,8 +193,8 @@ pub mod text {
         KEY_WIDEN => "Widen the list pane", "加寬清單欄";
         KEY_BACKSPACE => "Delete the previous character while editing", "編輯時刪除前一個字元";
         KEY_DELETE => "Delete the next character in a text prompt", "在文字輸入欄刪除下一個字元";
-        KEY_LEFT => "Move the text cursor left", "將文字游標向左移";
-        KEY_RIGHT => "Move the text cursor right", "將文字游標向右移";
+        KEY_LEFT => "Collapse child conversations or go to the parent, or move the text cursor left", "收合子對話或移到上層對話，或將文字游標向左移";
+        KEY_RIGHT => "Expand child conversations, or move the text cursor right", "展開子對話，或將文字游標向右移";
         KEY_HOME => "Move the text cursor to the beginning", "將文字游標移到開頭";
         KEY_END => "Move the text cursor to the end", "將文字游標移到結尾";
         KEY_HELP => "Open or close this help", "開啟或關閉此說明";
@@ -203,6 +203,8 @@ pub mod text {
         HIDDEN_FOLDERS => " Hidden folders ", " 隱藏資料夾 ";
         NO_HIDDEN_FOLDERS => "No hidden folders", "沒有隱藏的資料夾";
         TRASH => " Trash · Date deleted ", " 垃圾桶 · 刪除日期 ";
+        KEY_COLLAPSE => "Collapse child conversations or go to the parent", "收合子對話或移到上層對話";
+        KEY_EXPAND => "Expand child conversations", "展開子對話";
         SCHEDULES => " Schedules ", " 排程 ";
         NO_SCHEDULES => "No schedules found", "找不到排程";
         SCHEDULE_RESTART => "Changes may require an app restart.", "變更可能需要重新啟動應用程式。";

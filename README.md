@@ -6,7 +6,7 @@
 
 **A TUI for coding agent conversations.**
 
-Browse and manage Claude Code and Codex conversations, each running in a [herdr](https://herdr.dev) terminal. sheepdg groups both agents' conversations by folder and supports English and Traditional Chinese. Running conversations appear first and carry a ●. Each folder shows up to five conversations, with the rest under **More…**.
+Browse and manage Claude Code and Codex conversations, each running in a [herdr](https://herdr.dev) terminal. sheepdg groups both agents' conversations by folder and supports English and Traditional Chinese. Running conversations appear first and carry a ●. Each folder shows up to five conversations, with the rest under **More…**. Forks, subagents, and other conversations started by another one are nested under it.
 
 ![Desktop conversation list with a running session and message preview](docs/screenshots/en/main-list.png)
 
@@ -88,6 +88,7 @@ sheepdg shows two panes. The conversation list is on the left. The right pane pr
 | Ctrl+D / Ctrl+U | Move down or up half a page in a list or scroll half a page in the full-width preview. |
 | Enter | Open the selected conversation, show the folder or shell menu, expand or collapse **More…**, or open Manage when the list is empty. |
 | Space | Open the selected row's menu or expand or collapse **More…**. |
+| → or `l` / ← or `h` | Expand the selected conversation's children and step into them / collapse them or go back to the parent. |
 | `o` | Open the selected conversation or focus the selected shell terminal. |
 | `c` | Open the new-conversation menu from a folder or conversation row. |
 | `p` | Open the selected conversation's full-width preview. |
@@ -98,7 +99,6 @@ sheepdg shows two panes. The conversation list is on the left. The right pane pr
 | Ctrl+R | Toggle case-insensitive regular expressions for the current search scope. |
 | Ctrl+G | Search by describing a conversation. Enter starts the search. Esc cancels it or returns to the list. |
 | Ctrl+L | Switch between English and Traditional Chinese from the main list and save the choice. |
-| `a` | Toggle between interactive conversations and all conversations. |
 | `r` | Reload the list, including in Schedules, Trash, and Hidden Folders. |
 | `gs` | Open Schedules from the main list. |
 | `m` | Open Manage. |
@@ -109,6 +109,8 @@ sheepdg shows two panes. The conversation list is on the left. The right pane pr
 | `q` | Quit outside help and text entry. |
 
 In Rename and in the folder browser's path prompt, type or paste text. Use ←/→ or Home/End to move the cursor, and Backspace/Delete to edit. Enter saves and Esc cancels. An empty rename restores the original title.
+
+`▸3` marks a conversation with three collapsed children. A child is listed under its parent even if it worked in another folder, and a search opens the parents of every match. Claude Code subagents are preview only because they cannot be resumed. A background conversation whose transcript does not name its parent stays at the top level.
 
 Full-text and regex matching run locally without requiring ripgrep. Description search uses `claude -p` to suggest several phrases, searches Claude Code and Codex history locally, and sends the shortlisted titles and excerpts to Claude for ranking. It shows up to five conversations, with a reason in each preview. Hidden folders, Trash, and incognito are excluded.
 
@@ -143,7 +145,7 @@ The folder browser starts in the selected row's folder, or in your home director
 
 Pinned folders (◆) appear first, in the order you pinned them. Nothing is pinned by default. sheepdg remembers folders you add or use. In Hidden Folders, press Enter on a folder to unhide it.
 
-Live bash, zsh, fish, and sh terminals from Herdr appear with ● under their working folders in both list modes. Select a shell to watch it, then click its pane or press `o` to focus it. Title and folder search matches shell titles, names, and paths. Full-text and description search cover conversations only.
+Live bash, zsh, fish, and sh terminals from Herdr appear with ● under their working folders. Select a shell to watch it, then click its pane or press `o` to focus it. Title and folder search matches shell titles, names, and paths. Full-text and description search cover conversations only.
 
 Incognito options require the `claude-incognito` and `codex-incognito` commands on Herdr's path. They always launch in the `incognito` folder under sheepdg's state directory, which sheepdg creates when needed. sheepdg hides that folder, its subfolders, and their conversations and shells from the main list and search. The wrappers control what the agents record.
 
@@ -161,13 +163,12 @@ Claude schedules come from the `claude-code-sessions` and `local-agent-mode-sess
 - Claude Code transcripts and input history come from `projects/` and `history.jsonl` under `~/.claude`. Override this root with `CLAUDE_CONFIG_DIR`.
 - Codex reads thread metadata from the latest `state_*.sqlite` and from `session_index.jsonl`. It reads transcripts from `sessions/`, `archived_sessions/`, and the paths listed in the database. The default root is `~/.codex`. Override it with `CODEX_HOME`.
 
-These are the defaults. Set `interactive_only = false` to show all conversations at startup.
-
 Press Ctrl+L in the main list to switch immediately between English and Traditional Chinese and save your choice to `config.toml`. You can also set the top-level `language` to `"en"` for English (the default) or `"zh-TW"` for Traditional Chinese. Manual edits take effect the next time you run sheepdg. This setting also applies to command-line help and cleanup output.
+
+These are the defaults:
 
 ```toml
 language = "en"
-interactive_only = true
 
 [cleanup]
 idle_hours = 24

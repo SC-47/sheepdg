@@ -11,14 +11,13 @@ use crate::{
     claude::read_claude_with_text,
     codex::read_codex_with_text,
     hc::{link_live_threads, match_pending_threads},
-    Agent, Config, Conversation, HcTerminal, Herdr, Paths, SessionKey, State, Store,
+    Agent, Conversation, HcTerminal, Herdr, Paths, SessionKey, State, Store,
 };
 
 const FOLDER_LIMIT: usize = 5;
 
 pub struct Catalog {
     incognito: PathBuf,
-    interactive_only: bool,
     state: State,
     conversations: Arc<[Arc<Conversation>]>,
     live: BTreeMap<SessionKey, HcTerminal>,
@@ -31,12 +30,89 @@ pub struct ListedConversation<'a> {
     pub conversation: &'a Conversation,
     pub title: Option<&'a str>,
     pub terminal: Option<&'a HcTerminal>,
+    /// Conversations derived from this one that are not rows of their own yet.
+    pub(crate) children: Vec<ListedConversation<'a>>,
+    /// Levels below a conversation without a listed parent.
+    pub depth: usize,
+    pub child_count: usize,
+    /// Whether the rows of the children follow this one.
+    pub expanded: bool,
 }
 
-impl ListedConversation<'_> {
+impl<'a> ListedConversation<'a> {
+    pub(crate) fn new(
+        conversation: &'a Conversation,
+        title: Option<&'a str>,
+        terminal: Option<&'a HcTerminal>,
+    ) -> Self {
+        Self {
+            conversation,
+            title,
+            terminal,
+            children: Vec::new(),
+            depth: 0,
+            child_count: 0,
+            expanded: false,
+        }
+    }
+
     pub fn running(&self) -> bool {
         self.terminal.is_some()
     }
+
+    /// Whether this conversation or a collapsed one below it is running.
+    pub(crate) fn any_running(&self) -> bool {
+        self.running() || self.children.iter().any(Self::any_running)
+    }
+
+    fn newest(&self) -> i64 {
+        self.children
+            .iter()
+            .map(Self::newest)
+            .fold(self.conversation.updated_at_ms, i64::max)
+    }
+}
+
+/// Running conversations first, then the latest activity in each tree.
+fn sort_conversations(rows: &mut [ListedConversation<'_>]) {
+    rows.sort_by_cached_key(|row| {
+        (
+            Reverse(row.any_running()),
+            Reverse(row.newest()),
+            row.conversation.key(),
+        )
+    });
+}
+
+/// Links each row to its listed parent. A row whose parent is not listed, or
+/// that is its own ancestor, has none.
+fn parents(rows: &[ListedConversation<'_>]) -> Vec<Option<usize>> {
+    let index: BTreeMap<_, _> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, row)| ((row.conversation.agent, row.conversation.id.as_str()), i))
+        .collect();
+    let mut parents: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let parent = row.conversation.parent.as_ref()?;
+            index.get(&(parent.agent, parent.id.as_str())).copied()
+        })
+        .collect();
+    for row in 0..parents.len() {
+        let mut ancestor = parents[row];
+        // Another row's cycle cannot be longer than the list.
+        for _ in 0..parents.len() {
+            match ancestor {
+                Some(at) if at != row => ancestor = parents[at],
+                _ => break,
+            }
+        }
+        if ancestor == Some(row) {
+            parents[row] = None;
+        }
+    }
+    parents
 }
 
 pub(crate) struct TrashedConversation<'a> {
@@ -70,7 +146,7 @@ impl<'a> FolderGroup<'a> {
     fn newest(&self) -> Option<i64> {
         self.conversations
             .iter()
-            .map(|row| row.conversation.updated_at_ms)
+            .map(ListedConversation::newest)
             .chain(
                 self.shells
                     .iter()
@@ -84,7 +160,7 @@ impl<'a> FolderGroup<'a> {
             || self
                 .conversations
                 .first()
-                .is_some_and(ListedConversation::running)
+                .is_some_and(ListedConversation::any_running)
     }
 }
 
@@ -126,7 +202,7 @@ impl Catalog {
                     agent,
                     self.conversations
                         .iter()
-                        .filter(move |row| row.agent == agent)
+                        .filter(move |row| row.agent == agent && !row.subagent)
                         .map(|row| (row.id.as_str(), row.folder.as_path(), row.created_at_ms)),
                 )
             })
@@ -190,7 +266,6 @@ impl Catalog {
             }
             Arc::new(row)
         };
-        let config = Config::load(paths)?;
         let state = Store::new(paths).load()?;
         let mut index = index_text
             .then(|| crate::search::IndexBuilder::new(paths.incognito_folder(), &state))
@@ -219,7 +294,7 @@ impl Catalog {
         }
         conversations.extend(codex);
         let search_text = index.map(|builder| builder.finish());
-        let mut catalog = Self::from_rows(paths, config, state, conversations.into(), Vec::new());
+        let mut catalog = Self::from_rows(paths, state, conversations.into(), Vec::new());
         catalog.search_text = search_text;
         release_scan_pages();
         Ok(catalog)
@@ -240,14 +315,12 @@ impl Catalog {
 
     pub fn new(
         paths: &Paths,
-        config: Config,
         state: State,
         conversations: Vec<Conversation>,
         terminals: Vec<HcTerminal>,
     ) -> Self {
         Self::from_rows(
             paths,
-            config,
             state,
             conversations.into_iter().map(Arc::new).collect(),
             terminals,
@@ -256,14 +329,12 @@ impl Catalog {
 
     fn from_rows(
         paths: &Paths,
-        config: Config,
         state: State,
         conversations: Arc<[Arc<Conversation>]>,
         terminals: Vec<HcTerminal>,
     ) -> Self {
         let mut catalog = Self {
             incognito: paths.incognito_folder(),
-            interactive_only: config.interactive_only,
             state,
             conversations,
             live: BTreeMap::new(),
@@ -317,21 +388,44 @@ impl Catalog {
 
     fn listed<'a>(&'a self, conversation: &'a Conversation) -> Option<ListedConversation<'a>> {
         let key = conversation.key();
-        if !self.visible_folder(&conversation.folder)
-            || self.state.deleted_at(&key).is_some()
-            || self.state.incognito(&key)
-        {
+        let visible = if conversation.subagent {
+            // A subagent belongs to its conversation, wherever it worked.
+            !conversation.folder.starts_with(&self.incognito)
+                && conversation.parent.as_ref().is_some_and(|parent| {
+                    self.conversation(parent)
+                        .is_some_and(|parent| !parent.conversation.subagent)
+                })
+        } else {
+            self.visible_folder(&conversation.folder)
+        };
+        if !visible || self.state.deleted_at(&key).is_some() || self.state.incognito(&key) {
             return None;
         }
-        Some(ListedConversation {
+        Some(ListedConversation::new(
             conversation,
-            title: conversation.title(self.state.rename_for(&key)),
-            terminal: self.live.get(&key),
-        })
+            conversation.title(self.state.rename_for(&key)),
+            self.live.get(&key),
+        ))
     }
 
     pub(crate) fn history(&self) -> impl Iterator<Item = ListedConversation<'_>> {
         self.conversations.iter().filter_map(|row| self.listed(row))
+    }
+
+    /// The listed conversations above this one, nearest first.
+    pub(crate) fn ancestors(&self, key: &SessionKey) -> Vec<&Conversation> {
+        let rows: Vec<_> = self.history().collect();
+        let parents = parents(&rows);
+        let mut ancestors = Vec::new();
+        let mut at = rows
+            .iter()
+            .position(|row| row.conversation.key() == *key)
+            .and_then(|row| parents[row]);
+        while let Some(row) = at {
+            ancestors.push(rows[row].conversation);
+            at = parents[row];
+        }
+        ancestors
     }
 
     pub(crate) fn conversation(&self, key: &SessionKey) -> Option<ListedConversation<'_>> {
@@ -343,14 +437,6 @@ impl Catalog {
 
     pub(crate) fn list_width_percent(&self) -> u16 {
         self.state.list_width_percent.unwrap_or(42).clamp(15, 85)
-    }
-
-    pub fn interactive_only(&self) -> bool {
-        self.interactive_only
-    }
-
-    pub fn toggle_interactive_only(&mut self) {
-        self.interactive_only = !self.interactive_only;
     }
 
     pub(crate) fn trash(&self) -> Vec<TrashedConversation<'_>> {
@@ -428,17 +514,13 @@ impl Catalog {
                 groups.entry(folder).or_insert_with(|| group(folder));
             }
         }
-        for entry in self.history() {
-            let conversation = entry.conversation;
-            if (!self.interactive_only || conversation.interactive)
-                && include(&conversation.folder, Some(&entry))
-            {
-                groups
-                    .entry(&conversation.folder)
-                    .or_insert_with(|| group(&conversation.folder))
-                    .conversations
-                    .push(entry);
-            }
+        for entry in self.trees(&include) {
+            let folder = &entry.conversation.folder;
+            groups
+                .entry(folder)
+                .or_insert_with(|| group(folder))
+                .conversations
+                .push(entry);
         }
         for terminal in &self.shells {
             if let Some(folder) = self
@@ -456,14 +538,7 @@ impl Catalog {
         let mut folders: Vec<_> = groups
             .into_values()
             .map(|mut group| {
-                group.conversations.sort_by_key(|row| {
-                    (
-                        Reverse(row.running()),
-                        Reverse(row.conversation.updated_at_ms),
-                        row.conversation.agent,
-                        &row.conversation.id,
-                    )
-                });
+                sort_conversations(&mut group.conversations);
                 group
                     .shells
                     .sort_by_key(|terminal| (Reverse(terminal.created_ms), &terminal.address));
@@ -480,6 +555,57 @@ impl Catalog {
         });
         folders
     }
+
+    /// Nests every included conversation under its parent, whatever folder it
+    /// worked in. A parent stays when only a conversation below it is included.
+    fn trees(
+        &self,
+        include: impl Fn(&Path, Option<&ListedConversation<'_>>) -> bool,
+    ) -> Vec<ListedConversation<'_>> {
+        let rows: Vec<_> = self.history().collect();
+        let parents = parents(&rows);
+        let mut kept = vec![false; rows.len()];
+        for (i, row) in rows.iter().enumerate() {
+            let mut root = i;
+            while let Some(parent) = parents[root] {
+                root = parent;
+            }
+            let own = &row.conversation.folder;
+            let shown = &rows[root].conversation.folder;
+            if include(shown, Some(row)) || (own != shown && include(own, Some(row))) {
+                let mut at = Some(i);
+                while let Some(row) = at.filter(|&row| !kept[row]) {
+                    kept[row] = true;
+                    at = parents[row];
+                }
+            }
+        }
+        let mut below = vec![Vec::new(); rows.len()];
+        let mut order = Vec::new();
+        for i in (0..rows.len()).filter(|&i| kept[i]) {
+            match parents[i] {
+                Some(parent) => below[parent].push(i),
+                None => order.push(i),
+            }
+        }
+        let roots = order.clone();
+        let mut next = 0;
+        while let Some(&row) = order.get(next) {
+            order.extend(&below[row]);
+            next += 1;
+        }
+        // Finish the deepest rows first, so each parent takes complete children.
+        let mut rows: Vec<_> = rows.into_iter().map(Some).collect();
+        for &row in order.iter().rev() {
+            let mut children: Vec<_> = below[row].iter().filter_map(|&i| rows[i].take()).collect();
+            sort_conversations(&mut children);
+            if let Some(row) = &mut rows[row] {
+                row.child_count = children.len();
+                row.children = children;
+            }
+        }
+        roots.into_iter().filter_map(|i| rows[i].take()).collect()
+    }
 }
 
 /// What a reload can reuse from the previous one.
@@ -493,7 +619,7 @@ impl HistoryCache {
     pub(crate) fn for_startup(paths: &Paths) -> Self {
         Self {
             claude: crate::claude::ClaudeCache::with_startup_index(
-                paths.data_dir.join("cache/claude-rows-v1.json"),
+                paths.data_dir.join("cache/claude-rows-v2.json"),
             ),
             codex: None,
         }

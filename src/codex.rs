@@ -20,14 +20,13 @@ use crate::{
 #[derive(Clone, Default)]
 struct Thread {
     folder: Option<PathBuf>,
-    source: Option<String>,
-    originator: Option<String>,
     title: Option<String>,
     name: Option<String>,
     first_message: Option<String>,
     created_at_ms: Option<i64>,
     updated_at_ms: Option<i64>,
     rollout_path: Option<PathBuf>,
+    parent: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -95,6 +94,7 @@ pub(crate) fn read_codex_with_text<T>(
             };
             builder.record(
                 key,
+                None,
                 row.as_ref().map(|row| row.folder.as_path()),
                 &search_text.each_ref().map(String::as_str),
             )?;
@@ -141,13 +141,14 @@ fn conversation(
     .flatten()
     .max()
     .unwrap_or(created_at_ms);
-    let source = thread.source.or(rollout.source);
-    let originator = thread.originator.or(rollout.originator);
-    let interactive = match source.as_deref() {
-        Some("cli") => originator.as_deref() != Some("codex_exec"),
-        None => originator.as_deref() == Some("codex_cli_rs"),
-        _ => false,
-    };
+    let parent = thread
+        .parent
+        .or(rollout.parent)
+        .filter(|parent| *parent != id)
+        .map(|id| SessionKey {
+            agent: Agent::Codex,
+            id,
+        });
     Some(Conversation {
         agent: Agent::Codex,
         id,
@@ -157,8 +158,9 @@ fn conversation(
         first_message,
         created_at_ms,
         updated_at_ms,
-        interactive,
         preview: rollout.preview,
+        parent,
+        subagent: false,
     })
 }
 
@@ -217,9 +219,7 @@ fn read_threads(path: &Path) -> Result<BTreeMap<String, Thread>> {
         .collect::<rusqlite::Result<_>>()?;
     let column = |name: &'static str| if columns.contains(name) { name } else { "NULL" };
     let mut query = database.prepare(&format!(
-        "SELECT id, cwd, {}, {}, {}, {}, {}, {}, {}, {}, {}, {} FROM threads",
-        column("source"),
-        column("originator"),
+        "SELECT id, cwd, {}, {}, {}, {}, {}, {}, {}, {}, {} FROM threads",
         column("title"),
         column("name"),
         column("first_user_message"),
@@ -228,6 +228,7 @@ fn read_threads(path: &Path) -> Result<BTreeMap<String, Thread>> {
         column("updated_at_ms"),
         column("updated_at"),
         column("rollout_path"),
+        column("attached_thread_parent_id"),
     ))?;
     let rows = query.query_map([], |row| {
         let nonempty = |index| -> rusqlite::Result<Option<String>> {
@@ -240,23 +241,33 @@ fn read_threads(path: &Path) -> Result<BTreeMap<String, Thread>> {
             let seconds = row.get::<_, Option<i64>>(seconds_index)?;
             Ok(ms.or_else(|| seconds.and_then(|value| value.checked_mul(1000))))
         };
-        let source = nonempty(2)?.map(|value| value.trim_matches('"').to_owned());
         Ok((
             row.get(0)?,
             Thread {
                 folder: nonempty(1)?.map(PathBuf::from),
-                source,
-                originator: nonempty(3)?,
-                title: nonempty(4)?,
-                name: nonempty(5)?,
-                first_message: nonempty(6)?,
-                created_at_ms: millis(7, 8)?,
-                updated_at_ms: millis(9, 10)?,
-                rollout_path: nonempty(11)?.map(PathBuf::from),
+                title: nonempty(2)?,
+                name: nonempty(3)?,
+                first_message: nonempty(4)?,
+                created_at_ms: millis(5, 6)?,
+                updated_at_ms: millis(7, 8)?,
+                rollout_path: nonempty(9)?.map(PathBuf::from),
+                parent: nonempty(10)?,
             },
         ))
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut threads: BTreeMap<String, Thread> = rows.collect::<rusqlite::Result<_>>()?;
+    // Databases from older Codex versions have no spawn table.
+    if database.table_exists(None, "thread_spawn_edges")? {
+        let mut query =
+            database.prepare("SELECT child_thread_id, parent_thread_id FROM thread_spawn_edges")?;
+        let mut edges = query.query([])?;
+        while let Some(edge) = edges.next()? {
+            if let Some(thread) = threads.get_mut(&edge.get::<_, String>(0)?) {
+                thread.parent = Some(edge.get(1)?);
+            }
+        }
+    }
+    Ok(threads)
 }
 
 fn rollout_files(directory: &Path, files: &mut BTreeSet<PathBuf>) -> Result<()> {
@@ -283,11 +294,10 @@ fn rollout_files(directory: &Path, files: &mut BTreeSet<PathBuf>) -> Result<()> 
 struct Rollout {
     id: Option<String>,
     folder: Option<PathBuf>,
-    source: Option<String>,
-    originator: Option<String>,
     times: Times,
     first_message: Option<String>,
     preview: Vec<Message>,
+    parent: Option<String>,
 }
 
 #[derive(Default)]
@@ -347,11 +357,24 @@ fn read_rollout(path: &Path, index_text: bool) -> Result<(Rollout, [String; 3])>
             rollout.times.record(at);
         }
         let payload = &row["payload"];
-        if row["type"] == "session_meta" {
+        // A forked rollout repeats its source's metadata after its own.
+        if row["type"] == "session_meta"
+            && rollout
+                .id
+                .as_deref()
+                .is_none_or(|id| text(&payload["id"]) == Some(id))
+        {
             rollout.id = text(&payload["id"]).map(str::to_owned);
             rollout.folder = text(&payload["cwd"]).map(PathBuf::from);
-            rollout.source = text(&payload["source"]).map(str::to_owned);
-            rollout.originator = text(&payload["originator"]).map(str::to_owned);
+            rollout.parent = [
+                &payload["parent_thread_id"],
+                &payload["source"]["subagent"]["thread_spawn"]["parent_thread_id"],
+                &payload["forked_from_id"],
+            ]
+            .into_iter()
+            .find_map(text)
+            .map(str::to_owned)
+            .or(rollout.parent.take());
             if let Some(at) = timestamp(&payload["timestamp"]) {
                 rollout.times.record(at);
             }

@@ -2,7 +2,7 @@
 source: tests/tui.rs
 expression: normalized
 ---
-sheepdg  ·  Interactive only
+sheepdg
 Search scope: Title / folder
 ┌ Trash · Date deleted ──────────────────┐┌ Preview ───────────────────────────────────────────────┐
 │› 2025-01-01 [Claude] Chat 1            ││Select a conversation to see recent messages            │

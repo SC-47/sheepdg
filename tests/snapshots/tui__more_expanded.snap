@@ -2,7 +2,7 @@
 source: tests/tui.rs
 expression: "screen(&mut app, 80, 16)"
 ---
-sheepdg  ·  Interactive only
+sheepdg
 Search scope: Title / folder
 ┌ Folders and conversations ─────┐┌ Preview ───────────────────────────────────┐
 │  ~/farm                        ││Select a conversation to see recent messages│

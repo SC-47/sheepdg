@@ -196,9 +196,13 @@ fn file_fingerprint(paths: &Paths) -> (u64, u64) {
     record(&mut files, &paths.config_file);
     record(&mut files, &paths.data_dir.join("state.json"));
     record(&mut files, &paths.claude_home.join("history.jsonl"));
-    transcript_metadata(&paths.claude_home.join("projects"), 2, &mut |path| {
-        record(&mut files, path);
-    });
+    transcript_metadata(
+        &paths.claude_home.join("projects"),
+        crate::claude::DEPTH,
+        &mut |path| {
+            record(&mut files, path);
+        },
+    );
     record(&mut codex, &paths.codex_home.join("session_index.jsonl"));
     for directory in ["sessions", "archived_sessions"] {
         transcript_metadata(&paths.codex_home.join(directory), usize::MAX, &mut |path| {

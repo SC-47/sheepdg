@@ -1,0 +1,18 @@
+---
+source: tests/tui.rs
+expression: "screen(&mut app, 100, 14)"
+---
+sheepdg
+Search scope: Title / folder
+┌ Folders and conversations ─────────────┐┌ Preview ───────────────────────────────────────────────┐
+│  ~/farm                                ││No messages to preview                                  │
+│    ▾2 [Claude] Main                    ││                                                        │
+│›     ▾1 [Claude] Fork                  ││                                                        │
+│        [Claude] Grandchild             ││                                                        │
+│      [Subagent] Survey                 ││                                                        │
+│    [Claude] Other                      ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+└────────────────────────────────────────┘└────────────────────────────────────────────────────────┘
+←→ Children  ↑↓ Move  Enter Open  Space Menu  c New  / Search  f Scope  gs Schedules  r Refresh
+F12 Back to list  ? Help  Ctrl+L Language  < > Resize  p View  m Manage  q Quit

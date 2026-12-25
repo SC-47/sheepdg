@@ -65,7 +65,6 @@ impl Fixture {
         ] {
             fs::create_dir_all(folder).unwrap();
         }
-        fs::write(&paths.config_file, "interactive_only = true").unwrap();
 
         for (id, title, time) in [
             ("claude-closed", "Claude Draft", 2024),

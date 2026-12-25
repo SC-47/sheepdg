@@ -39,10 +39,12 @@ pub struct Conversation {
     pub created_at_ms: i64,
     /// Unix time in milliseconds.
     pub updated_at_ms: i64,
-    /// Whether the session has evidence of interaction through the agent's terminal UI.
-    pub interactive: bool,
     /// The most recent visible text messages in transcript order.
     pub preview: Vec<Message>,
+    /// The conversation this one was forked from or started by.
+    pub parent: Option<SessionKey>,
+    /// Whether this is a Claude Code subagent, which cannot be resumed on its own.
+    pub subagent: bool,
 }
 
 impl Conversation {

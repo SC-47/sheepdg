@@ -25,8 +25,8 @@ pub(super) struct ListRows {
     pub ai_title: Option<u64>,
     pub earliest: Option<u64>,
     pub latest: Option<u64>,
-    pub entrypoint: Option<u64>,
     pub first_prompt: Option<u64>,
+    pub forked: Option<u64>,
     pub preview: VecDeque<u64>,
 }
 
@@ -40,8 +40,8 @@ impl ListRows {
             self.ai_title,
             self.earliest,
             self.latest,
-            self.entrypoint,
             self.first_prompt,
+            self.forked,
         ]
         .into_iter()
         .flatten()
@@ -312,6 +312,7 @@ mod tests {
 #[cfg(all(test, unix))]
 mod stamp_tests {
     use super::tests::load;
+    use crate::claude::{read_claude_with_text, ClaudeCache};
     use std::fs;
 
     #[test]
@@ -337,5 +338,57 @@ mod stamp_tests {
             load(home, &index)[0].native_title.as_deref(),
             Some("edited")
         );
+    }
+
+    #[test]
+    fn unchanged_subagents_are_reused_from_memory_and_the_startup_index() {
+        let temp = tempfile::tempdir_in(".").unwrap();
+        let home = temp.path();
+        let agents = home.join("projects/demo/main/subagents");
+        fs::create_dir_all(&agents).unwrap();
+        fs::write(
+            home.join("projects/demo/main.jsonl"),
+            "{\"sessionId\":\"main\",\"cwd\":\"/work\"}\n",
+        )
+        .unwrap();
+        fs::write(
+            home.join("projects/demo/fork.jsonl"),
+            "{\"cwd\":\"/work\"}\n{\"forkedFrom\":{\"sessionId\":\"main\"}}\n{}\n",
+        )
+        .unwrap();
+        fs::write(
+            agents.join("agent-1.jsonl"),
+            "{\"type\":\"user\",\"sessionId\":\"main\",\"isSidechain\":true,\"cwd\":\"/work\",\"message\":{\"content\":\"task\"}}\n",
+        )
+        .unwrap();
+        let index = home.join("cache/rows.json");
+        // The second load replays the offsets that the first one saved.
+        let first = load(home, &index);
+        assert_eq!(first, load(home, &index));
+        assert_eq!(first.iter().filter(|row| row.parent.is_some()).count(), 2);
+
+        let mut cache = ClaudeCache::default();
+        let none = |_: &str| None;
+        read_claude_with_text(
+            home,
+            None,
+            std::convert::identity,
+            Some((&mut cache, &none)),
+        )
+        .unwrap();
+        let reused = std::cell::RefCell::new(Vec::new());
+        let reuse = |id: &str| {
+            reused.borrow_mut().push(id.to_owned());
+            first.iter().find(|row| row.id == id).cloned()
+        };
+        let rows = read_claude_with_text(
+            home,
+            None,
+            std::convert::identity,
+            Some((&mut cache, &reuse)),
+        )
+        .unwrap();
+        assert_eq!(rows, first);
+        assert!(reused.borrow().contains(&"agent-1".to_owned()));
     }
 }

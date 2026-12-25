@@ -65,9 +65,12 @@ impl<'a> IndexBuilder<'a> {
         })
     }
 
+    /// Records one conversation. The text of a subagent is as private as `owner`,
+    /// the conversation that started it.
     pub(crate) fn record(
         &mut self,
         key: SessionKey,
+        owner: Option<&SessionKey>,
         folder: Option<&Path>,
         parts: &[&str],
     ) -> io::Result<()> {
@@ -75,6 +78,9 @@ impl<'a> IndexBuilder<'a> {
             path.starts_with(&self.incognito) || self.state.hidden_folders.contains(path)
         }) || self.state.deleted_at(&key).is_some()
             || self.state.incognito(&key)
+            || owner.is_some_and(|owner| {
+                self.state.deleted_at(owner).is_some() || self.state.incognito(owner)
+            })
         {
             // A newer copy of a session may move out of the visible catalog.
             self.documents.remove(&key);
@@ -171,7 +177,7 @@ mod tests {
         let state = State::default();
         let mut builder = IndexBuilder::new("/private".into(), &state)?;
         for (key, text) in documents {
-            builder.record(key, Some(Path::new("/work")), &[&text])?;
+            builder.record(key, None, Some(Path::new("/work")), &[&text])?;
         }
         Ok(builder.finish())
     }
@@ -185,10 +191,10 @@ mod tests {
             id: "duplicate".into(),
         };
         builder
-            .record(key.clone(), Some(Path::new("/work")), &["older"])
+            .record(key.clone(), None, Some(Path::new("/work")), &["older"])
             .unwrap();
         builder
-            .record(key, Some(Path::new("/private/project")), &["newer"])
+            .record(key, None, Some(Path::new("/private/project")), &["newer"])
             .unwrap();
         let snapshot = builder.finish();
         assert!(snapshot
