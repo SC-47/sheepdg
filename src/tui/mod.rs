@@ -8,8 +8,9 @@ use ratatui::{layout::Rect, widgets::ListState};
 
 use crate::i18n::text;
 use crate::schedules::{ScheduleChange, ScheduleKey};
+use crate::transcript::{PreviewFrom, PreviewPage};
 use crate::{
-    Agent, Catalog, CleanupConfig, Config, HcTerminal, ListedConversation, Message, OpenedTerminal,
+    Agent, Catalog, CleanupConfig, Config, HcTerminal, ListedConversation, OpenedTerminal,
     SessionKey, Setting,
 };
 use browser::FolderBrowser;
@@ -38,7 +39,7 @@ pub enum Action {
     CloseShell(String),
     Rename(SessionKey, String),
     Folder(PathBuf, FolderAction),
-    Trash(SessionKey, bool),
+    Trash(SessionKey, bool, bool),
     Restore(SessionKey),
     Purge(SessionKey, bool),
     SaveWidth(u16),
@@ -172,7 +173,8 @@ pub struct App {
     capture: Option<key_editor::Capture>,
     list: ListState,
     /// The messages of the conversation that was shown last, and its age.
-    preview: Option<(SessionKey, i64, Vec<Message>)>,
+    preview: Option<(SessionKey, i64, PreviewPage)>,
+    preview_limit: usize,
     preview_back: usize,
     page_height: usize,
     pending_sequence: Option<char>,
@@ -214,6 +216,7 @@ impl App {
             capture: None,
             list: ListState::default(),
             preview: None,
+            preview_limit: 0,
             preview_back: 0,
             page_height: 1,
             pending_sequence: None,
@@ -349,7 +352,7 @@ impl App {
         );
         if let Some(parent) = parent {
             self.selected = parent;
-            self.preview_back = 0;
+            self.clear_preview();
         }
     }
 
@@ -359,7 +362,7 @@ impl App {
         };
         if entry.expanded {
             self.selected += 1;
-            self.preview_back = 0;
+            self.clear_preview();
         } else if entry.child_count > 0 {
             let key = entry.conversation.key();
             self.opened_trees.insert(key);
@@ -402,7 +405,7 @@ impl App {
         });
         self.selected = position.unwrap_or(0);
         if position.is_none() {
-            self.preview_back = 0;
+            self.clear_preview();
         }
     }
 
@@ -573,8 +576,8 @@ impl App {
                 return Some(Action::RefreshUsage);
             }
             Shortcut::Reload => return Some(Action::Refresh),
-            Shortcut::ScrollUp => self.preview_back = self.preview_back.saturating_add(1),
-            Shortcut::ScrollDown => self.preview_back = self.preview_back.saturating_sub(1),
+            Shortcut::ScrollUp => self.scroll_preview(true),
+            Shortcut::ScrollDown => self.scroll_preview(false),
             Shortcut::Search => self.editing = true,
             Shortcut::Escape => self.update_search(|app| app.query.clear()),
             Shortcut::CursorLeft | Shortcut::Collapse => self.collapse_tree(),
@@ -586,6 +589,9 @@ impl App {
                     return self.open_conversation(entry.conversation.key());
                 }
                 Some(Row::Shell { terminal, .. }) => self.focus_terminal(shell_target(terminal)),
+                Some(Row::Conversation { .. }) => {
+                    self.status(text::SUBAGENT_READ_ONLY.get().into());
+                }
                 _ => self.activate(),
             },
             Shortcut::New => {
@@ -616,9 +622,9 @@ impl App {
         // Moving away cancels selecting a shell once its launch refresh lands.
         if self.selected != row {
             self.opened = None;
+            self.clear_preview();
         }
         self.selected = row;
-        self.preview_back = 0;
     }
 
     pub fn mouse(&mut self, mouse: MouseEvent, area: Rect) -> Option<Action> {
@@ -751,10 +757,17 @@ impl App {
             .map(|row| row.folder().to_owned())
     }
 
-    /// Reads the messages of the selected conversation if they are to be shown.
+    fn clear_preview(&mut self) {
+        self.preview = None;
+        self.preview_back = 0;
+        self.preview_limit = 0;
+    }
+
+    /// Reads only when the selected transcript changes or a page is requested.
     fn load_preview(&mut self) {
         let Some(Row::Conversation { entry }) = self.selected().filter(|_| self.live.is_none())
         else {
+            self.clear_preview();
             return;
         };
         let row = entry.conversation;
@@ -762,7 +775,39 @@ impl App {
             key.agent == row.agent && key.id == row.id && *at == row.updated_at_ms
         });
         if !known {
-            self.preview = Some((row.key(), row.updated_at_ms, row.messages()));
+            let page = row
+                .agent
+                .preview_page(row, PreviewFrom::Latest)
+                .unwrap_or_default();
+            let preview = (row.key(), row.updated_at_ms, page);
+            self.clear_preview();
+            self.preview = Some(preview);
+        }
+    }
+
+    fn scroll_preview(&mut self, up: bool) {
+        self.load_preview();
+        let Some((_, _, page)) = &self.preview else {
+            return;
+        };
+        let from = if up && self.preview_back >= self.preview_limit {
+            page.older.map(PreviewFrom::Before)
+        } else if !up && self.preview_back == 0 {
+            page.newer.map(PreviewFrom::After)
+        } else {
+            self.preview_back = if up {
+                self.preview_back + 1
+            } else {
+                self.preview_back - 1
+            };
+            return;
+        };
+        if let (Some(from), Some(Row::Conversation { entry })) = (from, self.selected()) {
+            let row = entry.conversation;
+            if let Some(page) = row.agent.preview_page(row, from) {
+                self.preview = Some((row.key(), row.updated_at_ms, page));
+                self.preview_back = if up { 0 } else { usize::MAX };
+            }
         }
     }
 }

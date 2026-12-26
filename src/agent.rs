@@ -213,6 +213,18 @@ impl Agent {
         }
     }
 
+    pub(crate) fn preview_page(
+        self,
+        row: &Conversation,
+        from: transcript::PreviewFrom,
+    ) -> Option<transcript::PreviewPage> {
+        let path = row.transcript.as_ref()?;
+        match &self.history()?.source {
+            Source::Files { format, .. } => transcript::preview_page(path, format, row, from).ok(),
+            Source::Database(queries) => queries.preview_page(path, &row.id, from).ok(),
+        }
+    }
+
     /// The most recent messages, oldest first.
     pub(crate) fn preview(self, row: &Conversation) -> Option<Vec<Message>> {
         let path = row.transcript.as_ref()?;

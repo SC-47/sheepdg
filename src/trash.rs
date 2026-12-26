@@ -8,11 +8,17 @@ use crate::{
     now_ms, HcTerminal, Herdr, Paths, SessionKey, State, Store,
 };
 
-pub fn move_to_trash(paths: &Paths, hc: &impl Herdr, key: &SessionKey, close: bool) -> Result<()> {
+pub fn move_to_trash(
+    paths: &Paths,
+    hc: &impl Herdr,
+    key: &SessionKey,
+    close: bool,
+    restore_only: bool,
+) -> Result<()> {
     Store::new(paths).update(|state| {
         if state.deleted_at(key).is_none() {
             close_live(paths, hc, key, close)?;
-            state.trash(key, now_ms());
+            state.trash_with_policy(key, now_ms(), restore_only);
         }
         Ok(())
     })
@@ -23,6 +29,10 @@ pub fn purge_trash(paths: &Paths, hc: &impl Herdr, key: &SessionKey, close: bool
         ensure!(
             state.deleted_at(key).is_some(),
             text::NO_LONGER_TRASHED.diagnostic()
+        );
+        ensure!(
+            !state.restore_only(key),
+            text::SUBAGENT_TRASH_KEEPS_FILES.diagnostic()
         );
         close_live(paths, hc, key, close)?;
         purge(paths, state, key)
@@ -58,6 +68,10 @@ pub(crate) fn live_terminals(paths: &Paths, hc: &impl Herdr) -> Result<Vec<HcTer
 
 /// Deletes the records of a conversation in the trash, and forgets it.
 pub(crate) fn purge(paths: &Paths, state: &mut State, key: &SessionKey) -> Result<()> {
+    ensure!(
+        !state.restore_only(key),
+        text::SUBAGENT_TRASH_KEEPS_FILES.diagnostic()
+    );
     let delete = key.agent.history().and_then(|history| history.delete);
     let delete = delete.localized_context(|| text::CANNOT_DELETE)?;
     let id = key.id.as_bytes();

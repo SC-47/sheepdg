@@ -1,0 +1,23 @@
+---
+source: tests/tui.rs
+expression: "screen(&mut app, 100, 19)"
+---
+sheepdg
+Search titles and folders
+┌ Folders and conversations ─────────────┐┌ Preview ──────────────────────── Start of conversation ┐
+│  ~/farm                                ││Task                                                    │
+│    ▾2 [Claude] Main                    ││Survey the code                                         │
+│      ▸1 [Claude] Fork                  ││I will check the entry point.                           │
+│›     [Subagent] Survey                 ││Read src/main.rs                                        │
+│    [Claude] Other                      ││Grep a_long_search_pattern_that_exceeds_the_available_p…│
+│                                        ││Bash cargo test extra command                           │
+│                                        ││The tests passed.                                       │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+└────────────────────────────────────────┘└────────────────────────────────────────────────────────┘
+↑↓ Move  Enter Open  Space Menu  c New  / Search  gs Schedules  gu Usage  r Refresh
+F12 Back to list  ? Shortcuts  < > Resize  m Manage  q Quit

@@ -304,3 +304,113 @@ fn message(value: &Value, _: &Conversation) -> Option<(u8, Message)> {
     let text = text.into_owned();
     Some((form, Message { role, text }))
 }
+
+pub(crate) fn steps(
+    value: &Value,
+    row: &Conversation,
+    entries: &mut Vec<(u8, crate::transcript::PreviewEntry)>,
+) {
+    use crate::transcript::{tool_step, PreviewEntry};
+
+    let payload = &value["payload"];
+    if value["type"] == "response_item" {
+        if let Some(name) = text(&payload["name"]) {
+            let args = match payload["type"].as_str() {
+                Some("function_call") => Some(
+                    payload["arguments"]
+                        .as_str()
+                        .and_then(|args| serde_json::from_str(args).ok())
+                        .unwrap_or_else(|| payload["arguments"].clone()),
+                ),
+                Some("custom_tool_call") => Some(payload["input"].clone()),
+                _ => None,
+            };
+            if let Some(args) = args {
+                entries.push(tool_step(name, &args));
+                return;
+            }
+        }
+    }
+    if let Some((form, message)) = message(value, row) {
+        if message.role == Role::Assistant {
+            entries.push((form, PreviewEntry::Message(message)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transcript::PreviewEntry;
+    use serde_json::json;
+
+    #[test]
+    fn timeline_keeps_prose_around_calls_and_suppresses_mirrored_messages() {
+        use crate::transcript::{preview_page, PreviewFrom};
+        use std::io::Write;
+
+        let mut file = tempfile::NamedTempFile::new_in(".").unwrap();
+        for line in [
+            r#"{"type":"event_msg","payload":{"type":"user_message","message":"Check the tests"}}"#,
+            r#"{"type":"event_msg","payload":{"type":"agent_message","message":"Running them."}}"#,
+            r#"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Running them."}]}}"#,
+            r#"{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"cargo test\"}"}}"#,
+            r#"{"type":"response_item","payload":{"type":"function_call_output","output":"5 passed"}}"#,
+            r#"{"type":"event_msg","payload":{"type":"agent_message","message":"All passed."}}"#,
+        ] {
+            writeln!(file, "{line}").unwrap();
+        }
+        let mut row = Conversation::new(Agent::Codex, "spawned");
+        row.parent = Some(key("root".to_owned()));
+        let page = preview_page(
+            file.path(),
+            &Format { fold, message },
+            &row,
+            PreviewFrom::Latest,
+        )
+        .unwrap();
+        let entries: Vec<_> = page
+            .entries
+            .iter()
+            .map(|entry| match entry {
+                PreviewEntry::Tool(summary) => summary.as_str(),
+                PreviewEntry::Message(message) => message.text.as_str(),
+            })
+            .collect();
+        assert_eq!(
+            entries,
+            ["Running them.", "exec_command cargo test", "All passed."]
+        );
+    }
+
+    #[test]
+    fn child_rollout_summarizes_function_calls() {
+        let row = Conversation::new(Agent::Codex, "spawned");
+        let mut entries = Vec::new();
+        for (name, arguments) in [
+            ("exec_command", r#"{"cmd":"cargo test"}"#),
+            (
+                "spawn_agent",
+                r#"{"task_name":"worker","message":"Check the tests"}"#,
+            ),
+        ] {
+            steps(
+                &json!({"type":"response_item","payload":{"type":"function_call",
+                "name":name,"arguments":arguments,"call_id":"call_1"}}),
+                &row,
+                &mut entries,
+            );
+        }
+        let summaries: Vec<_> = entries
+            .iter()
+            .filter_map(|(_, entry)| match entry {
+                PreviewEntry::Tool(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            summaries,
+            ["exec_command cargo test", "spawn_agent Check the tests"]
+        );
+    }
+}

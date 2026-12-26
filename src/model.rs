@@ -67,6 +67,11 @@ impl Conversation {
     }
 
     /// The most recent messages, oldest first.
+    pub(crate) fn step_preview(&self) -> bool {
+        (self.agent == Agent::Claude && self.subagent)
+            || (self.agent == Agent::Codex && self.parent.is_some())
+    }
+
     pub fn messages(&self) -> Vec<Message> {
         self.agent.preview(self).unwrap_or_default()
     }

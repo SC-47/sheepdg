@@ -274,6 +274,200 @@ pub(crate) fn preview(
     }
 }
 
+/// One selected page per pane. Cursors are byte positions for files and
+/// distances from the newest message for databases.
+#[derive(Default)]
+pub(crate) struct PreviewPage {
+    pub entries: Vec<PreviewEntry>,
+    pub older: Option<u64>,
+    pub newer: Option<u64>,
+}
+
+pub(crate) enum PreviewEntry {
+    Message(Message),
+    Tool(String),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum PreviewFrom {
+    Latest,
+    Before(u64),
+    After(u64),
+}
+
+/// One disk read per step, plus a byte to recognize a line boundary.
+const PREVIEW_CHUNK: u64 = 256 << 10;
+const TIMELINE_RECORDS: usize = 64;
+
+pub(crate) fn preview_page(
+    path: &Path,
+    format: &Format,
+    row: &Conversation,
+    from: PreviewFrom,
+) -> io::Result<PreviewPage> {
+    let mut file = File::open(path)?;
+    let size = file.metadata()?.len();
+    let forward = matches!(from, PreviewFrom::After(_));
+    let (start, end) = match from {
+        PreviewFrom::Latest => (size.saturating_sub(PREVIEW_CHUNK), size),
+        PreviewFrom::Before(end) => {
+            let end = end.min(size);
+            (end.saturating_sub(PREVIEW_CHUNK), end)
+        }
+        PreviewFrom::After(start) => {
+            let start = start.min(size);
+            (start, (start + PREVIEW_CHUNK).min(size))
+        }
+    };
+    let read_start = start.saturating_sub(1);
+    let mut bytes = vec![0; (end - read_start) as usize];
+    file.seek(SeekFrom::Start(read_start))?;
+    file.read_exact(&mut bytes)?;
+
+    let detailed = row.step_preview();
+    let mut page = PreviewPage::default();
+    let mut records = Vec::new();
+    let mut offset = read_start;
+    let mut first_boundary = None;
+    let mut last_boundary = None;
+    for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+        let at = offset;
+        offset += line.len() as u64;
+        if offset >= start && line.ends_with(b"\n") {
+            first_boundary.get_or_insert(offset);
+            last_boundary = Some(offset);
+        }
+        if at < start || (offset == end && end < size && !line.ends_with(b"\n")) {
+            continue;
+        }
+        let Ok(value) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        let mut entries = Vec::new();
+        if detailed {
+            match row.agent {
+                crate::Agent::Claude => crate::claude::steps(&value, row, &mut entries),
+                crate::Agent::Codex => crate::codex::steps(&value, row, &mut entries),
+                _ => unreachable!(),
+            }
+        } else if let Some((form, message)) = (format.message)(&value, row) {
+            entries.push((form, PreviewEntry::Message(message)));
+        }
+        if !entries.is_empty() {
+            records.push((at, offset, entries));
+        }
+    }
+
+    if !detailed {
+        for role in [Role::User, Role::Assistant] {
+            let shown = records
+                .iter()
+                .flat_map(|(_, _, entries)| entries)
+                .filter_map(|(form, entry)| match entry {
+                    PreviewEntry::Message(message) if message.role == role => Some(*form),
+                    _ => None,
+                })
+                .max();
+            records.retain(|(_, _, entries)| {
+                !matches!(&entries[0].1, PreviewEntry::Message(message) if message.role == role)
+                    || Some(entries[0].0) == shown
+            });
+        }
+    }
+
+    let limit = if detailed {
+        TIMELINE_RECORDS
+    } else {
+        PREVIEW_MESSAGES
+    };
+    let skipped = records.len().saturating_sub(limit);
+    let older = if !forward && skipped > 0 {
+        records[skipped].0
+    } else if start == 0 || forward {
+        start
+    } else {
+        first_boundary.filter(|at| *at < end).unwrap_or(start)
+    };
+    let newer = if forward && skipped > 0 {
+        records[limit - 1].1
+    } else if end == size || !forward {
+        end
+    } else {
+        last_boundary.filter(|at| *at > start).unwrap_or(end)
+    };
+    page.older = (older > 0).then_some(older);
+    page.newer = (newer < size).then_some(newer);
+    let mut last_message = None;
+    for (_, _, entries) in records
+        .into_iter()
+        .skip(if forward { 0 } else { skipped })
+        .take(limit)
+    {
+        for (form, entry) in entries {
+            if let PreviewEntry::Message(message) = &entry {
+                if detailed && form != 0 {
+                    if let Some((last_form, index)) = last_message {
+                        if form != last_form
+                            && matches!(&page.entries[index], PreviewEntry::Message(last) if last == message)
+                        {
+                            last_message = Some((form.max(last_form), index));
+                            continue;
+                        }
+                    }
+                    last_message = Some((form, page.entries.len()));
+                }
+            }
+            page.entries.push(entry);
+        }
+    }
+    Ok(page)
+}
+
+pub(crate) fn tool_step(name: &str, input: &Value) -> (u8, PreviewEntry) {
+    let argument = [
+        "cmd",
+        "command",
+        "pattern",
+        "query",
+        "file_path",
+        "path",
+        "target_file",
+        "relative_path",
+        "filename",
+        "description",
+        "message",
+        "prompt",
+    ]
+    .into_iter()
+    .find_map(|key| text(&input[key]))
+    .or_else(|| {
+        input
+            .as_str()
+            .or_else(|| text(&input["patch"]))?
+            .lines()
+            .find_map(|line| {
+                ["*** Update File: ", "*** Add File: ", "*** Delete File: "]
+                    .into_iter()
+                    .find_map(|prefix| line.strip_prefix(prefix))
+            })
+    });
+    let mut summary = name.to_owned();
+    if let Some(argument) = argument {
+        summary.push(' ');
+        let mut chars = argument.trim_start().chars();
+        summary.extend(
+            chars
+                .by_ref()
+                .take(512)
+                .map(|ch| if ch.is_control() { ' ' } else { ch }),
+        );
+        if chars.next().is_some() {
+            summary.push('…');
+        }
+    }
+    (0, PreviewEntry::Tool(summary))
+}
+
 /// Visits each value of a file that may not exist.
 pub(crate) fn values(path: &Path, mut visit: impl FnMut(Value)) -> io::Result<()> {
     let mut file = match File::open(path) {
@@ -411,6 +605,48 @@ mod tests {
         let messages = row.messages();
         assert_eq!(messages.len(), 4);
         assert_eq!(messages[3].text, "last");
+    }
+
+    #[test]
+    fn pages_resume_at_record_boundaries_in_both_directions() {
+        let dir = tempfile::tempdir_in(".").unwrap();
+        let path = dir.path().join("id.jsonl");
+        let padding = "x".repeat((PREVIEW_CHUNK / 3) as usize);
+        let mut rows = vec![user("first")];
+        for i in 0..8 {
+            rows.push(json!({"type": "tool_result", "output": padding}));
+            rows.push(user(&format!("message {i}")));
+        }
+        append(&path, &rows);
+        let row = Conversation::new(Agent::Claude, "id");
+        let read = |from| preview_page(&path, &claude::FORMAT, &row, from).unwrap();
+        let messages = |page: &PreviewPage| {
+            page.entries
+                .iter()
+                .filter_map(|entry| match entry {
+                    PreviewEntry::Message(message) => Some(message.text.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let expected = std::iter::once("first".to_owned())
+            .chain((0..8).map(|i| format!("message {i}")))
+            .collect::<Vec<_>>();
+        let mut page = read(PreviewFrom::Latest);
+        let mut backward = messages(&page);
+        while let Some(older) = page.older {
+            page = read(PreviewFrom::Before(older));
+            assert!(page.older.is_none_or(|next| next < older));
+            backward.splice(..0, messages(&page));
+        }
+        assert_eq!(backward, expected);
+        let mut forward = messages(&page);
+        while let Some(newer) = page.newer {
+            page = read(PreviewFrom::After(newer));
+            assert!(page.newer.is_none_or(|next| next > newer));
+            forward.extend(messages(&page));
+        }
+        assert_eq!(forward, expected);
     }
 
     #[test]

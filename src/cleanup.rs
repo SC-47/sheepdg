@@ -99,7 +99,9 @@ pub fn run(
     let codex_before = now.saturating_sub(i64::from(config.codex_days) * DAY_MS);
     let trash = state
         .trashed_sessions()
-        .filter(|(key, deleted_at)| key.agent.deletes() && *deleted_at < trash_before)
+        .filter(|(key, deleted_at)| {
+            key.agent.deletes() && !state.restore_only(key) && *deleted_at < trash_before
+        })
         .map(|(key, deleted_at)| (key, Some(deleted_at)));
     let codex_rows = Agent::Codex.conversations(paths, &mut Default::default())?;
     // Codex deletes a conversation together with all those below it.
@@ -111,7 +113,7 @@ pub fn run(
     for row in &codex_rows {
         let key = row.key();
         let expired = match state.deleted_at(&key) {
-            Some(deleted_at) => deleted_at < trash_before,
+            Some(deleted_at) => !state.restore_only(&key) && deleted_at < trash_before,
             None => row.updated_at_ms > 0 && row.updated_at_ms < codex_before,
         };
         if !expired || running.contains(&key) {

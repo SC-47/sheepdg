@@ -123,7 +123,7 @@ impl Page for Trash {
         }
         let row = app.catalog.trash().into_iter().nth(app.page_row())?;
         let title = row.title.unwrap_or(&row.key.id).to_owned();
-        let menu = App::trashed_menu(row.key, &title, row.running);
+        let menu = App::trashed_menu(row.key, &title, row.running, row.restore_only);
         app.open_menu(menu)
     }
 

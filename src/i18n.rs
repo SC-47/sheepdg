@@ -164,7 +164,7 @@ pub mod text {
         LIST_HINT => "↑↓ Move  Enter Open  Space Menu  c New  / Search  gs Schedules  gu Usage  r Refresh", "↑↓ 移動  Enter 開啟  空白 選單  c 新建  / 搜尋  gs 排程  gu 額度  r 更新";
         TREE_HINT => "←→ Children  ", "←→ 子對話  ";
         SUBAGENT => "Subagent", "子代理";
-        SUBAGENT_READ_ONLY => "Subagents are preview only. Open the conversation above it instead.", "子代理只能預覽，請改開上層對話。";
+        SUBAGENT_READ_ONLY => "Open the conversation above to resume. Press Space to move this subagent to Trash.", "請開啟上層對話以接續。按空白鍵可將此子代理移至垃圾桶。";
         NARROW_LIST_HINT => "Enter Open  Space Menu  / Find  gs Schedules  gu Usage  r Refresh", "Enter 開啟　空白 選單　/ 搜尋　gs 排程　gu 額度　r 更新";
         FOCUS_HINT => "F12 Back to list", "F12 回清單";
         FOOTER_HINT => "F12 Back to list  ? Shortcuts  < > Resize  m Manage  q Quit", "F12 回清單  ? 快捷鍵  < > 調欄寬  m 管理  q 離開";
@@ -261,6 +261,7 @@ pub mod text {
         CODEX_RESET_TITLE => " Confirm Codex reset ", " 確認重置 Codex 額度 ";
         CODEX_RESET_WARNING => "Using a reset cannot be undone.", "使用後無法復原。";
         CODEX_RESET_CONFIRM => "Reset", "重置";
+        SUBAGENT_TRASH_KEEPS_FILES => "This Trash entry can only be restored.", "此垃圾桶項目只能還原。";
         TRASH_KEEPS_FILES => "sheepdg cannot delete this agent's records.", "sheepdg 無法刪除此代理的紀錄。";
         CANNOT_DELETE => "sheepdg cannot delete this agent's conversations", "sheepdg 無法刪除此代理的對話";
         CANNOT_RESUME => "sheepdg cannot resume this agent's conversations", "sheepdg 無法繼續此代理的對話";
@@ -311,6 +312,11 @@ pub mod text {
         YOU => "You", "你";
         NO_PREVIEW => "No messages to preview", "沒有可預覽的訊息";
         SELECT_CONVERSATION => "Select a conversation to see recent messages", "選取對話查看最近訊息";
+        PREVIEW_EARLIER => "Scroll up for earlier", "向上捲動看更早的內容";
+        PREVIEW_START => "Start of conversation", "對話開頭";
+        PREVIEW_EARLIER_SHORT => "↑", "↑";
+        PREVIEW_START_SHORT => "⊤", "⊤";
+        PREVIEW_TASK => "Task", "任務";
         PREVIEW => " Preview ", " 預覽 ";
         COLLAPSE => "  Show less", "  收起";
         CONNECT => "Connect to running session", "連接執行中的對話";

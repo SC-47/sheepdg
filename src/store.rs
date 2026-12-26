@@ -24,6 +24,8 @@ pub struct State {
     pub usage_shows_used: bool,
     trash: BTreeMap<Agent, BTreeMap<String, i64>>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    restore_only: BTreeSet<SessionKey>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     incognito_codex: BTreeSet<String>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     incognito_claude: BTreeSet<String>,
@@ -96,6 +98,13 @@ impl State {
     }
 
     pub fn trash(&mut self, key: &SessionKey, deleted_at_ms: i64) {
+        self.trash_with_policy(key, deleted_at_ms, false);
+    }
+
+    pub fn trash_with_policy(&mut self, key: &SessionKey, deleted_at_ms: i64, restore_only: bool) {
+        if restore_only {
+            self.restore_only.insert(key.clone());
+        }
         self.trash
             .entry(key.agent)
             .or_default()
@@ -103,7 +112,12 @@ impl State {
             .or_insert(deleted_at_ms);
     }
 
+    pub(crate) fn restore_only(&self, key: &SessionKey) -> bool {
+        self.restore_only.contains(key)
+    }
+
     pub fn restore(&mut self, key: &SessionKey) {
+        self.restore_only.remove(key);
         if let Some(trash) = self.trash.get_mut(&key.agent) {
             trash.remove(&key.id);
         }

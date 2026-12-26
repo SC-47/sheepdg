@@ -104,7 +104,9 @@ sheepdg shows two panes. The conversation list is on the left. The right pane sh
 
 In Rename and in the folder browser's path prompt, type or paste text. Use ←/→ or Home/End to move the cursor, and Backspace/Delete to edit. Enter saves and Esc cancels. An empty rename restores the original title.
 
-`▸3` marks a conversation with three collapsed children. A child is listed under its parent even if it worked in another folder, and a search opens the parents of every match. Claude Code subagents are preview only because they cannot be resumed. A background conversation whose transcript does not name its parent stays at the top level.
+`▸3` marks a conversation with three collapsed children. A child is listed under its parent even if it worked in another folder, and a search opens the parents of every match. Select a Claude Code subagent to inspect it, or press Space to move it to Trash. A background conversation whose transcript does not name its parent stays at the top level.
+
+A conversation preview starts with its five latest messages. Claude Code subagents and nested Codex conversations show their task above a timeline of assistant text and tool calls. Scroll up to load earlier pages and down to return to newer ones. The preview marks whether there is earlier content or you have reached the start. Changing rows discards the page.
 
 The title and folder filter runs locally. Hidden folders, Trash, and incognito are excluded.
 
@@ -118,6 +120,7 @@ Open a row's menu and press the number for the action.
 | Shell | **1** Focus terminal · **2** Close terminal after confirmation |
 | Folder | **1** New conversation · **2** Pin or unpin · **3** Hide · **4** Manage |
 | New conversation | **1** Claude · **2** Codex · **3** Incognito Claude · **4** Incognito Codex · **5** Bash · **6** and later, other installed agents |
+| Subagent actions | **1** Move to Trash |
 | Manage | **1** Open a folder · **2** Hidden folders · **3** Trash · **4** Keyboard shortcuts · **5** Close idle conversations · **6** Settings |
 
 The folder browser starts in the selected row's folder, or in your home directory if that folder is unavailable. It lists subdirectories and hides dot directories by default.
@@ -207,7 +210,7 @@ codex_days = 30
 
 ## Trash and cleanup
 
-Trash shows deletion dates in your local time zone. Moving a conversation to Trash requires confirmation. For a running conversation, confirmation first closes its matched Herdr terminals. The agent records stay on disk. Restore returns the conversation to the catalog. You can also permanently delete it from Trash after confirming.
+Trash shows deletion dates in your local time zone. Moving a conversation to Trash requires confirmation. For a running conversation, confirmation first closes its matched Herdr terminals. The agent records stay on disk. Restore returns the conversation to the catalog. For eligible conversations, Trash also offers permanent deletion after confirmation. Subagents and nested Codex conversations moved to Trash can be restored through **Manage → Trash**. Hiding a row removes it from its parent’s child count and keeps its files.
 
 Closing a shell from its menu ends the terminal immediately after confirmation. Trash holds conversations only, and cleanup leaves unlabelled shells alone.
 
@@ -219,7 +222,7 @@ Permanent deletion removes the Trash entry and any sheepdg rename after the agen
 The timer runs `sheepdg cleanup` hourly. Use `sheepdg cleanup --dry-run` to list the actions without applying them. By default, cleanup:
 
 - Closes live Herdr terminals with a `sheepdg` label whose agent can resume and that have reported `idle` or `done` for over 24 hours. This step keeps their conversation records for resuming later.
-- Permanently deletes conversations that have been in Trash for over 30 days.
+- Permanently deletes eligible conversations that have been in Trash for over 30 days. Restore-only Trash entries are skipped.
 - Permanently deletes other Codex conversations last updated over 30 days ago. Claude Code's own `cleanupPeriodDays` setting governs age-based retention for Claude conversations outside Trash.
 
 A closed conversation takes a few seconds to start again. To keep idle conversations open until memory runs short, set `low_memory_mb` in `[cleanup]`, for example `low_memory_mb = 1500`. On Linux, `idle_hours` is then ignored: while less memory than that is available, cleanup closes the conversations that have been idle longest, one at a time, until there is enough. It leaves those that finished in the last 10 minutes. Run the timer more often for this, for example with `OnCalendar=*:0/5`.

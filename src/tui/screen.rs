@@ -11,7 +11,25 @@ use ratatui::{
 use super::{browser::FolderBrowser, keys::Keymap};
 use super::{row_title, App, Focus, Row};
 use crate::i18n::text;
-use crate::Role;
+use crate::{transcript::PreviewEntry, Role};
+
+fn tool_line(summary: &str, width: u16) -> Line<'_> {
+    let line = Line::from(summary);
+    let limit = usize::from(width);
+    if line.width() <= limit || limit == 0 {
+        return line.cyan();
+    }
+    let mut width = 0;
+    let end = summary
+        .char_indices()
+        .find_map(|(index, ch)| {
+            let mut utf8 = [0; 4];
+            width += Line::from(&*ch.encode_utf8(&mut utf8)).width();
+            (width >= limit).then_some(index)
+        })
+        .unwrap_or(summary.len());
+    Line::from(vec![Span::raw(&summary[..end]), Span::raw("…")]).cyan()
+}
 
 /// Colors the key of each `key label` hint so a key such as `/` cannot be
 /// read as a separator between labels.
@@ -148,7 +166,9 @@ impl App {
             let typing = self.focus == Focus::Terminal;
             live.render(frame, preview, self.pane_block("", true), typing);
         } else if !preview.is_empty() {
-            self.preview_back = self.render_preview(frame, preview, rows.get(self.selected));
+            let (back, limit) = self.render_preview(frame, preview, rows.get(self.selected));
+            self.preview_back = back;
+            self.preview_limit = limit;
         }
         self.list = state;
     }
@@ -235,38 +255,112 @@ impl App {
         }
     }
 
-    fn render_preview(&self, frame: &mut Frame<'_>, preview: Rect, row: Option<&Row<'_>>) -> usize {
-        let messages = self.preview.as_ref().map_or(&[][..], |(_, _, rows)| rows);
-        let text = match row {
-            Some(Row::Conversation { entry }) if !messages.is_empty() => {
-                let mut lines = Vec::new();
-                for message in messages {
-                    let role = match message.role {
-                        Role::User => text::YOU.get(),
-                        Role::Assistant => entry.conversation.agent.name(),
-                    };
-                    lines.push(Line::from(role).bold());
-                    lines.extend(message.text.lines().map(Line::from));
-                    lines.push(Line::default());
+    fn render_preview(
+        &self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        row: Option<&Row<'_>>,
+    ) -> (usize, usize) {
+        let mut block = self.pane_block(text::PREVIEW.get(), true);
+        let mut lines = Vec::new();
+        let mut task = None;
+        match (row, &self.preview) {
+            (Some(Row::Conversation { entry }), Some((_, _, page))) => {
+                let detailed = entry.conversation.step_preview();
+                let marker = if page.older.is_some() {
+                    text::PREVIEW_EARLIER
+                } else {
+                    text::PREVIEW_START
+                };
+                if entry.conversation.transcript.is_some() {
+                    let mut marker = Line::from(format!(" {} ", marker.get())).right_aligned();
+                    let available = usize::from(area.width)
+                        .saturating_sub(Line::from(text::PREVIEW.get()).width() + 2);
+                    if marker.width() > available {
+                        let short = if page.older.is_some() {
+                            text::PREVIEW_EARLIER_SHORT
+                        } else {
+                            text::PREVIEW_START_SHORT
+                        };
+                        marker = Line::from(short.get()).right_aligned();
+                    }
+                    if marker.width() <= available {
+                        block = block.title_top(marker);
+                    }
                 }
-                lines.pop();
-                lines
+                if detailed {
+                    task = entry
+                        .conversation
+                        .first_message
+                        .as_deref()
+                        .map(|task| (task, page.older.is_none()));
+                }
+                let width = block.inner(area).width;
+                for item in &page.entries {
+                    match item {
+                        PreviewEntry::Tool(summary) => lines.push(tool_line(summary, width)),
+                        PreviewEntry::Message(message) => {
+                            if !detailed {
+                                let role = match message.role {
+                                    Role::User => text::YOU.get(),
+                                    Role::Assistant => entry.conversation.agent.name(),
+                                };
+                                lines.push(Line::from(role).bold());
+                            }
+                            lines.extend(message.text.lines().map(Line::from));
+                            if !detailed {
+                                lines.push(Line::default());
+                            }
+                        }
+                    }
+                }
+                if !detailed {
+                    lines.pop();
+                }
+                if lines.is_empty() && task.is_none() {
+                    lines.push(Line::from(text::NO_PREVIEW.get()));
+                }
             }
-            Some(Row::Conversation { .. }) => vec![Line::from(text::NO_PREVIEW.get())],
-            _ => vec![Line::from(text::SELECT_CONVERSATION.get())],
-        };
-        let paragraph = Paragraph::new(text)
-            .block(self.pane_block(text::PREVIEW.get(), true))
-            .wrap(Wrap { trim: false });
+            _ => lines.push(Line::from(text::SELECT_CONVERSATION.get())),
+        }
+        let mut inner = block.inner(area);
+        frame.render_widget(block, area);
+        if let Some((task, at_start)) = task {
+            let label = Line::from(text::PREVIEW_TASK.get()).bold();
+            let excerpt = task
+                .char_indices()
+                .nth(512)
+                .map_or(task, |(end, _)| &task[..end]);
+            let mut heading = vec![label.clone()];
+            heading.extend(excerpt.lines().take(3).map(Line::from));
+            let prompt = Paragraph::new(heading).wrap(Wrap { trim: false });
+            let count = prompt.line_count(inner.width);
+            let height = count.min(usize::from((inner.height / 2).min(4))) as u16;
+            if height != 0 {
+                frame.render_widget(prompt, Rect { height, ..inner });
+                inner.y += height;
+                inner.height -= height;
+            }
+            if at_start
+                && (count > usize::from(height) || excerpt != task || task.lines().nth(3).is_some())
+            {
+                lines.splice(
+                    ..0,
+                    std::iter::once(label).chain(task.lines().map(Line::from)),
+                );
+            }
+        }
+
+        let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
         let offset = paragraph
-            .line_count(preview.width.saturating_sub(2))
-            .saturating_sub(usize::from(preview.height));
+            .line_count(inner.width)
+            .saturating_sub(usize::from(inner.height));
         let back = self.preview_back.min(offset);
         frame.render_widget(
             paragraph.scroll(((offset - back).min(usize::from(u16::MAX)) as u16, 0)),
-            preview,
+            inner,
         );
-        back
+        (back, offset)
     }
 
     pub(super) fn folder_name(&self, folder: &Path) -> String {

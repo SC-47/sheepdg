@@ -1,7 +1,6 @@
 //! Agents that keep all conversations in one SQLite database.
 
 use std::{
-    collections::VecDeque,
     fs, io,
     path::{Path, PathBuf},
     sync::Arc,
@@ -14,7 +13,9 @@ use crate::{
     agent::{History, Source, Spec},
     error::Result,
     i18n::{text::read_path, LocalizedContext},
-    transcript::{content_text, Transcripts, PREVIEW_MESSAGES},
+    transcript::{
+        content_text, PreviewEntry, PreviewFrom, PreviewPage, Transcripts, PREVIEW_MESSAGES,
+    },
     Agent, Conversation, Message, Role, SessionKey,
 };
 
@@ -29,7 +30,7 @@ pub(crate) struct Queries {
     /// A table that not every version has, and a condition for `list` if it is
     /// there.
     pub unless: Option<(&'static str, &'static str)>,
-    /// The role and the text of each message of the conversation `?1`.
+    /// The role and text of each message of conversation `?1`, newest first.
     pub messages: &'static str,
 }
 
@@ -103,28 +104,44 @@ impl Queries {
     }
 
     pub fn preview(&self, path: &Path, id: &str) -> rusqlite::Result<Vec<Message>> {
-        let mut recent = VecDeque::new();
-        self.visit(path, id, |message| {
-            if recent.len() == PREVIEW_MESSAGES {
-                recent.pop_front();
-            }
-            recent.push_back(message);
-            None::<()>
-        })?;
-        Ok(recent.into())
+        Ok(self
+            .preview_page(path, id, PreviewFrom::Latest)?
+            .entries
+            .into_iter()
+            .filter_map(|entry| match entry {
+                PreviewEntry::Message(message) => Some(message),
+                PreviewEntry::Tool(_) => None,
+            })
+            .collect())
     }
 
-    /// Visits the messages until one gives an answer.
-    fn visit<T>(
+    pub fn preview_page(
         &self,
         path: &Path,
         id: &str,
-        mut visit: impl FnMut(Message) -> Option<T>,
-    ) -> rusqlite::Result<Option<T>> {
+        from: PreviewFrom,
+    ) -> rusqlite::Result<PreviewPage> {
+        let limit = PREVIEW_MESSAGES as u64;
+        let offset = match from {
+            PreviewFrom::Latest => 0,
+            PreviewFrom::Before(offset) => offset,
+            PreviewFrom::After(offset) => offset.saturating_sub(limit),
+        };
         let database = open(path)?;
-        let mut query = database.prepare(self.messages)?;
-        let mut rows = query.query([id])?;
+        let sql = format!("{} LIMIT ?2 OFFSET ?3", self.messages);
+        let mut query = database.prepare(&sql)?;
+        let mut rows = query.query(rusqlite::params![id, (limit + 1) as i64, offset as i64])?;
+        let mut page = PreviewPage {
+            newer: (offset > 0).then_some(offset),
+            ..Default::default()
+        };
+        let mut count = 0;
         while let Some(row) = rows.next()? {
+            if count == PREVIEW_MESSAGES {
+                page.older = Some(offset + limit);
+                break;
+            }
+            count += 1;
             let role = match row.get::<_, String>(0)?.as_str() {
                 "user" => Role::User,
                 _ => Role::Assistant,
@@ -138,12 +155,12 @@ impl Queries {
                 .and_then(|blocks| Some(content_text(&blocks, &["text"])?.into_owned()))
                 .unwrap_or(text);
             if !text.trim().is_empty() {
-                if let Some(answer) = visit(Message { role, text }) {
-                    return Ok(Some(answer));
-                }
+                page.entries
+                    .push(PreviewEntry::Message(Message { role, text }));
             }
         }
-        Ok(None)
+        page.entries.reverse();
+        Ok(page)
     }
 }
 
@@ -215,7 +232,7 @@ macro_rules! opencode {
                 WHERE m.session_id = ?1
                 AND json_extract(m.data, '$.role') IN ('user', 'assistant') AND ",
                 opencode!(@visible $message),
-                " ORDER BY m.time_created, m.id, t.id"
+                " ORDER BY m.time_created DESC, m.id DESC, t.id DESC"
             ),
         }
     };
@@ -305,7 +322,7 @@ pub(crate) const OPENCODE_2: Spec = spec(
             FROM session_message m, json_each(m.data, '$.content') c
             WHERE m.session_id = ?1 AND m.type = 'assistant'
             AND json_extract(c.value, '$.type') = 'text'
-        ) ORDER BY seq, place, number",
+        ) WHERE trim(text) <> '' ORDER BY seq DESC, place DESC, number DESC",
     },
 );
 
@@ -363,8 +380,8 @@ pub(crate) const ZCODE: Spec = spec(
             FROM message m JOIN part t ON t.message_id = m.id
             WHERE m.session_id = ?1 AND ",
             zcode_visible!(),
-            " ORDER BY m.sequence IS NULL, m.sequence, m.time_created, m.rowid,
-                t.sequence IS NULL, t.sequence, t.time_created, t.id"
+            " ORDER BY (m.sequence IS NULL) DESC, m.sequence DESC, m.time_created DESC,
+                m.rowid DESC, (t.sequence IS NULL) DESC, t.sequence DESC, t.time_created DESC, t.id DESC"
         ),
     },
 );
@@ -413,10 +430,60 @@ pub(crate) const DEVIN: Spec = spec(
         messages: concat!(
             devin_chain!("?1"),
             " SELECT json_extract(message, '$.role'), json_extract(message, '$.content')
-            FROM chain WHERE json_extract(message, '$.role') = 'assistant'
+            FROM chain WHERE trim(json_extract(message, '$.content')) <> ''
+                AND (json_extract(message, '$.role') = 'assistant'
                 OR json_extract(message, '$.role') = 'user'
-                AND json_extract(message, '$.metadata.is_user_input') = 1
-            ORDER BY depth DESC"
+                AND json_extract(message, '$.metadata.is_user_input') = 1)
+            ORDER BY depth"
         ),
     },
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sqlite_preview_pages_in_display_order() {
+        let dir = tempfile::tempdir_in(".").unwrap();
+        let path = dir.path().join("messages.db");
+        let database = Connection::open(&path).unwrap();
+        database
+            .execute_batch("CREATE TABLE messages (id TEXT, seq INTEGER, role TEXT, text TEXT);")
+            .unwrap();
+        for seq in 1..=12 {
+            database
+                .execute(
+                    "INSERT INTO messages VALUES ('chat', ?1, 'user', ?2)",
+                    rusqlite::params![seq, seq.to_string()],
+                )
+                .unwrap();
+        }
+        let queries = Queries {
+            file: "",
+            table: "",
+            list: "",
+            unless: None,
+            messages: "SELECT role, text FROM messages WHERE id = ?1 ORDER BY seq DESC",
+        };
+        let read = |from| queries.preview_page(&path, "chat", from).unwrap();
+        let latest = read(PreviewFrom::Latest);
+        let middle = read(PreviewFrom::Before(latest.older.unwrap()));
+        let start = read(PreviewFrom::Before(middle.older.unwrap()));
+        assert!(start.older.is_none());
+        let numbers = |page: PreviewPage| {
+            page.entries
+                .into_iter()
+                .map(|entry| match entry {
+                    PreviewEntry::Message(message) => message.text.parse::<i32>().unwrap(),
+                    _ => unreachable!(),
+                })
+                .collect::<Vec<_>>()
+        };
+        let next = read(PreviewFrom::After(start.newer.unwrap()));
+        assert_eq!(numbers(next), [3, 4, 5, 6, 7]);
+        assert_eq!(numbers(start), [1, 2]);
+        assert_eq!(numbers(middle), [3, 4, 5, 6, 7]);
+        assert_eq!(numbers(latest), [8, 9, 10, 11, 12]);
+    }
+}

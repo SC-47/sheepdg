@@ -52,6 +52,7 @@ impl Fixture {
         Store::new(&paths)
             .update(|state| {
                 state.trash(&key(Agent::Codex, "codex-trash"), now - DAY);
+                state.trash_with_policy(&key(Agent::Codex, "hidden-child"), now - 50 * DAY, true);
                 Ok(())
             })
             .unwrap();
@@ -73,11 +74,13 @@ impl Fixture {
             ("old-parent", Some(now - 40 * DAY)),
             ("old-grandparent", Some(now - 50 * DAY)),
             ("pending", Some(now - 40 * DAY)),
+            ("hidden-child", Some(now - 50 * DAY)),
         ] {
             let folder = if id == "pending" { "/pending" } else { "/fake" };
             let parent = match id {
                 "recent" => Some("old-parent"),
                 "old-parent" => Some("old-grandparent"),
+                "hidden-child" => Some("recent"),
                 _ => None,
             };
             db.execute(
@@ -292,6 +295,11 @@ fn cleanup_dry_run_and_apply_respect_default_retention() {
         fs::read_to_string(home.join("hc-kill.log")).unwrap(),
         "kill --json t1\nkill --json t7\n"
     );
+    assert!(Store::new(&fixture.paths)
+        .load()
+        .unwrap()
+        .deleted_at(&key(Agent::Codex, "hidden-child"))
+        .is_some());
     assert_eq!(
         fs::read_to_string(home.join("codex-delete.log")).unwrap(),
         "delete --force idle-codex\ndelete --force old\n"

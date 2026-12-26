@@ -208,6 +208,40 @@ fn message(value: &Value, row: &Conversation) -> Option<(u8, Message)> {
     Some((0, Message { role, text }))
 }
 
+pub(crate) fn steps(
+    value: &Value,
+    row: &Conversation,
+    entries: &mut Vec<(u8, crate::transcript::PreviewEntry)>,
+) {
+    use crate::transcript::{tool_step, PreviewEntry};
+
+    if value["type"] != "assistant" || internal(value) || foreign(value, row) {
+        return;
+    }
+    if let Some(blocks) = value["message"]["content"].as_array() {
+        for block in blocks {
+            let entry = match block["type"].as_str() {
+                Some("text") => text(&block["text"]).map(|text| {
+                    (
+                        0,
+                        PreviewEntry::Message(Message {
+                            role: Role::Assistant,
+                            text: text.into(),
+                        }),
+                    )
+                }),
+                Some("tool_use") => {
+                    text(&block["name"]).map(|name| tool_step(name, &block["input"]))
+                }
+                _ => None,
+            };
+            entries.extend(entry);
+        }
+    } else if let Some((form, message)) = message(value, row) {
+        entries.push((form, PreviewEntry::Message(message)));
+    }
+}
+
 /// What the user typed, without the notes that Claude Code adds around it.
 pub(crate) fn user_text(mut content: &str) -> Option<&str> {
     const REMINDER_START: &str = "<system-reminder>";
@@ -290,4 +324,43 @@ fn filter_history(home: &Path, id: &str) -> Result<()> {
         );
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transcript::PreviewEntry;
+    use serde_json::json;
+
+    #[test]
+    fn subagent_steps_follow_content_block_order() {
+        let mut row = Conversation::new(Agent::Claude, "agent-a1");
+        row.subagent = true;
+        row.parent = Some(SessionKey {
+            agent: Agent::Claude,
+            id: "main".into(),
+        });
+        let mut entries = Vec::new();
+        steps(
+            &json!({"type":"assistant","sessionId":"main","isSidechain":true,
+            "message":{"content":[
+                {"type":"tool_use","name":"Grep","input":{"pattern":"struct Draft","path":"src"}},
+                {"type":"text","text":"Found it."},
+                {"type":"tool_use","name":"Agent","input":{"description":"Check tests","prompt":"Survey..."}}
+            ]}}),
+            &row,
+            &mut entries,
+        );
+        let summaries: Vec<_> = entries
+            .iter()
+            .map(|(_, entry)| match entry {
+                PreviewEntry::Tool(text) => text.as_str(),
+                PreviewEntry::Message(message) => message.text.as_str(),
+            })
+            .collect();
+        assert_eq!(
+            summaries,
+            ["Grep struct Draft", "Found it.", "Agent Check tests"]
+        );
+    }
 }

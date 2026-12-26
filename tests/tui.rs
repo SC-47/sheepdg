@@ -1038,7 +1038,9 @@ fn delete_confirmation() {
     let view = screen(&mut app, 100, 16);
     assert!(view.contains("The terminal will close first"));
     insta::assert_snapshot!(view);
-    assert!(matches!(app.key(KeyCode::Char('1')), Some(Action::Trash(key, true)) if key.id == "1"));
+    assert!(
+        matches!(app.key(KeyCode::Char('1')), Some(Action::Trash(key, true, false)) if key.id == "1")
+    );
 }
 
 #[test]
@@ -1291,17 +1293,87 @@ fn a_parent_cycle_keeps_every_conversation_reachable() {
 }
 
 #[test]
-fn subagents_are_preview_only() {
-    let mut app = family(State::default(), |_| {});
+fn subagent_preview_and_trash() {
+    use serde_json::json;
+
+    let fixture = |state| {
+        family(state, |rows| {
+            rows[2].first_message = Some("Survey the code".into());
+            rows[2].transcript = Some(transcript([
+            json!({"type":"user","sessionId":"1","isSidechain":true,
+                "message":{"content":"Survey the code"}}),
+            json!({"type":"assistant","sessionId":"1","isSidechain":true,
+                "message":{"content":[
+                    {"type":"text","text":"I will check the entry point."},
+                    {"type":"tool_use","name":"Read","input":{"file_path":"src/main.rs"}},
+                    {"type":"tool_use","name":"Grep","input":{
+                        "pattern":"a_long_search_pattern_that_exceeds_the_available_preview_width"
+                    }},
+                    {"type":"tool_use","name":"Bash","input":{"command":"cargo test\nextra command"}}
+                ]}}),
+            json!({"type":"user","message":{"content":[{"type":"tool_result","content":"ignored"}]}}),
+            json!({"type":"assistant","message":{"content":"The tests passed."}}),
+        ].into_iter()));
+        })
+    };
+    let mut state = State::default();
+    let mut app = fixture(state.clone());
     select(&mut app, "1");
     press(&mut app, [KeyCode::Right]);
-    for key in [KeyCode::Enter, KeyCode::Char(' ')] {
-        select(&mut app, "3");
-        assert_eq!(app.key(key), None);
-        assert!(screen(&mut app, 100, 14).contains("Subagents are preview only"));
-        // No menu is open, so its numbers do nothing.
-        press(&mut app, [KeyCode::Char('3'), KeyCode::Char('1')]);
-    }
+    select(&mut app, "3");
+    insta::assert_snapshot!("subagent_preview", screen(&mut app, 100, 19));
+    press(&mut app, [KeyCode::Enter]);
+    assert!(screen(&mut app, 100, 19).contains("Open the conversation above"));
+    press(&mut app, [KeyCode::Char(' ')]);
+    insta::assert_snapshot!("subagent_menu", screen(&mut app, 100, 19));
+    press(&mut app, [KeyCode::Char('1')]);
+    let Some(Action::Trash(key, false, true)) = app.key(KeyCode::Char('1')) else {
+        panic!("expected a restore-only trash action");
+    };
+    state.trash_with_policy(&key, 1_735_689_600_000, true);
+    let mut app = fixture(state.clone());
+    select(&mut app, "1");
+    assert!(matches!(app.selected(), Some(Row::Conversation { entry }) if entry.child_count == 1));
+    press(&mut app, [KeyCode::Right]);
+    assert!(!ids(&app).contains('3'));
+    press(
+        &mut app,
+        [KeyCode::Char('m'), KeyCode::Char('3'), KeyCode::Enter],
+    );
+    assert!(!screen(&mut app, 100, 19).contains("Permanently delete"));
+    assert_eq!(
+        app.key(KeyCode::Char('1')),
+        Some(Action::Restore(key.clone()))
+    );
+    state.restore(&key);
+    let mut app = fixture(state);
+    select(&mut app, "1");
+    press(&mut app, [KeyCode::Right]);
+    assert!(ids(&app).contains('3'));
+}
+
+#[test]
+fn preview_pages_in_both_directions_and_resets_on_selection_change() {
+    let mut app = family(State::default(), |rows| {
+        rows[0].transcript = Some(transcript((1..=8).map(
+            |i| serde_json::json!({"type":"user","message":{"content":format!("Message {i}")}}),
+        )));
+    });
+    select(&mut app, "1");
+    let latest = screen(&mut app, 96, 24);
+    assert!(latest.contains("Message 4") && !latest.contains("Message 3"));
+    assert!(latest.contains("Scroll up for earlier"));
+    press(&mut app, [KeyCode::Char('[')]);
+    let older = screen(&mut app, 96, 24);
+    assert!(older.contains("Message 1") && !older.contains("Message 4"));
+    assert!(older.contains("Start of conversation"));
+    insta::assert_snapshot!("preview_start", older);
+    press(&mut app, [KeyCode::Char(']')]);
+    assert_eq!(screen(&mut app, 96, 24), latest);
+    press(&mut app, [KeyCode::Char('[')]);
+    screen(&mut app, 96, 24);
+    press(&mut app, [KeyCode::Up, KeyCode::Down]);
+    assert_eq!(screen(&mut app, 96, 24), latest);
 }
 
 #[test]

@@ -4,7 +4,7 @@ expression: "screen(&mut app, 80, 16)"
 ---
 sheepdg
 Search titles and folders
-┌ Folders and conversations ─────┐┌ Preview ───────────────────────────────────┐
+┌ Folders and conversations ─────┐┌ Preview ──────────── Start of conversation ┐
 │  ~/farm                        ││You                                         │
 ┌ Conversation actions ──────────┐│Revise the draft                            │
 │Chat 2                          ││                                            │

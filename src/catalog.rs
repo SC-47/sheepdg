@@ -121,6 +121,7 @@ pub(crate) struct TrashedConversation<'a> {
     pub title: Option<&'a str>,
     pub deleted_at: i64,
     pub running: bool,
+    pub restore_only: bool,
 }
 
 pub struct FolderGroup<'a> {
@@ -403,6 +404,8 @@ impl Catalog {
                 let title = conversation.and_then(|row| row.title(rename)).or(rename);
                 let running = self.live.contains_key(&key);
                 TrashedConversation {
+                    restore_only: self.state.restore_only(&key)
+                        || conversation.is_some_and(|row| row.subagent),
                     key,
                     title,
                     deleted_at,

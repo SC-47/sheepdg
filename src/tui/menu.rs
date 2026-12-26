@@ -195,9 +195,6 @@ impl App {
     pub(super) fn activate(&mut self) {
         let menu = match self.selected() {
             Some(Row::Folder(folder)) => self.folder_menu(folder.to_owned()),
-            Some(Row::Conversation { entry }) if entry.conversation.subagent => {
-                return self.status(text::SUBAGENT_READ_ONLY.get().into());
-            }
             Some(Row::Conversation { entry }) => conversation_menu(&entry),
             Some(Row::Shell { terminal, .. }) => shell_menu(shell_target(terminal)),
             Some(Row::More {
@@ -300,8 +297,24 @@ impl App {
         self.menu = Some(menu);
     }
 
-    pub(super) fn trashed_menu(key: SessionKey, title: &str, running: bool) -> Menu {
-        let (restored, deletes) = (key.clone(), key.agent.deletes());
+    pub(super) fn trashed_menu(
+        key: SessionKey,
+        title: &str,
+        running: bool,
+        restore_only: bool,
+    ) -> Menu {
+        let menu = Menu::new(text::TRASH_MENU)
+            .about(title)
+            .option(text::RESTORE.get(), {
+                let key = key.clone();
+                |_| Some(Action::Restore(key))
+            });
+        if restore_only {
+            return menu.note(text::SUBAGENT_TRASH_KEEPS_FILES);
+        }
+        if !key.agent.deletes() {
+            return menu.note(text::TRASH_KEEPS_FILES);
+        }
         let confirm = confirm_deletion(
             text::CONFIRM_PURGE,
             text::PURGE_WARNING,
@@ -309,12 +322,6 @@ impl App {
             running,
             Action::Purge(key, running),
         );
-        let menu = Menu::new(text::TRASH_MENU)
-            .about(title)
-            .option(text::RESTORE.get(), |_| Some(Action::Restore(restored)));
-        if !deletes {
-            return menu.note(text::TRASH_KEEPS_FILES);
-        }
         menu.option(text::PURGE.get(), |app| app.open_menu(confirm))
     }
 
@@ -329,23 +336,26 @@ fn conversation_menu(entry: &ListedConversation<'_>) -> Menu {
     let key = entry.conversation.key();
     let title = row_title(entry).lines().next().unwrap_or_default();
     let running = entry.running();
-    let open = if running { text::CONNECT } else { text::RESUME };
-    let (opened, renamed) = (key.clone(), key.clone());
-    let rename = Menu::new(text::RENAME)
-        .note(text::RENAME_HINT)
-        .input(title.into(), |_, title| {
-            Some(Action::Rename(renamed, title))
-        });
+    let restore_only = entry.conversation.subagent || entry.conversation.step_preview();
     let trash = confirm_deletion(
         text::CONFIRM_TRASH,
         text::TRASH_WARNING,
         title,
         running,
-        Action::Trash(key, running),
+        Action::Trash(key.clone(), running, restore_only),
     );
-    Menu::new(text::CONVERSATION_MENU)
-        .about(title)
-        .option(open.get(), |app| app.open_conversation(opened))
+    let menu = Menu::new(text::CONVERSATION_MENU).about(title);
+    if entry.conversation.subagent {
+        return menu.option(text::MOVE_TO_TRASH.get(), |app| app.open_menu(trash));
+    }
+    let open = if running { text::CONNECT } else { text::RESUME };
+    let (opened, renamed) = (key.clone(), key);
+    let rename = Menu::new(text::RENAME)
+        .note(text::RENAME_HINT)
+        .input(title.into(), |_, title| {
+            Some(Action::Rename(renamed, title))
+        });
+    menu.option(open.get(), |app| app.open_conversation(opened))
         .option(text::RENAME.get().trim(), |app| app.open_menu(rename))
         .option(text::MOVE_TO_TRASH.get(), |app| app.open_menu(trash))
         .option(text::MANAGE.get(), |app| app.open_menu(app.manage_menu()))
