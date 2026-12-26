@@ -14,12 +14,15 @@ use crate::{
     SessionKey, Setting,
 };
 use browser::FolderBrowser;
+pub(crate) use groups::Group;
+pub use groups::GroupAction;
 pub use keys::KeyChanges;
 use keys::{Keymap, Shortcut};
 pub use launch::Program;
 use menu::Menu;
 
 mod browser;
+mod groups;
 mod input;
 mod key_editor;
 mod keys;
@@ -39,6 +42,7 @@ pub enum Action {
     CloseShell(String),
     Rename(SessionKey, String),
     Folder(PathBuf, FolderAction),
+    Group(GroupAction),
     Trash(SessionKey, bool, bool),
     Restore(SessionKey),
     Purge(SessionKey, bool),
@@ -74,41 +78,62 @@ pub enum FolderAction {
 }
 
 pub enum Row<'a> {
-    Folder(&'a Path),
+    Group {
+        name: &'a str,
+        expanded: bool,
+    },
+    Folder(&'a Path, Option<&'a str>),
     Conversation {
         entry: ListedConversation<'a>,
+        group: Option<&'a str>,
     },
     Shell {
         folder: &'a Path,
         terminal: &'a HcTerminal,
+        group: Option<&'a str>,
     },
     More {
         folder: &'a Path,
         count: usize,
         expanded: bool,
+        group: Option<&'a str>,
     },
 }
 
 impl Row<'_> {
     fn id(&self) -> RowId {
         match self {
-            Self::Folder(folder) => RowId::Folder(folder.to_path_buf()),
-            Self::Conversation { entry } => RowId::Conversation(entry.conversation.key()),
+            Self::Group { name, .. } => RowId::Group((*name).into()),
+            Self::Folder(folder, _) => RowId::Folder(folder.to_path_buf()),
+            Self::Conversation { entry, .. } => RowId::Conversation(entry.conversation.key()),
             Self::Shell { terminal, .. } => RowId::Shell(terminal.address.clone()),
             Self::More { folder, .. } => RowId::More(folder.to_path_buf()),
         }
     }
 
-    fn folder(&self) -> &Path {
+    fn group(&self) -> Option<&str> {
         match self {
-            Self::Folder(folder) | Self::Shell { folder, .. } | Self::More { folder, .. } => folder,
-            Self::Conversation { entry } => &entry.conversation.folder,
+            Self::Group { name, .. } => Some(name),
+            Self::Folder(_, group)
+            | Self::Conversation { group, .. }
+            | Self::Shell { group, .. }
+            | Self::More { group, .. } => *group,
+        }
+    }
+
+    fn folder(&self) -> Option<&Path> {
+        match self {
+            Self::Group { .. } => None,
+            Self::Folder(folder, _) | Self::Shell { folder, .. } | Self::More { folder, .. } => {
+                Some(folder)
+            }
+            Self::Conversation { entry, .. } => Some(&entry.conversation.folder),
         }
     }
 
     fn address(&self) -> Option<&str> {
         match self {
-            Self::Conversation { entry } => {
+            Self::Conversation { entry, .. } => {
                 entry.terminal.map(|terminal| terminal.address.as_str())
             }
             Self::Shell { terminal, .. } => Some(&terminal.address),
@@ -118,6 +143,7 @@ impl Row<'_> {
 }
 
 enum RowId {
+    Group(String),
     Folder(PathBuf),
     Conversation(SessionKey),
     Shell(String),
@@ -127,10 +153,11 @@ enum RowId {
 impl RowId {
     fn matches(&self, row: &Row<'_>) -> bool {
         match (self, row) {
-            (Self::Folder(a), Row::Folder(b)) | (Self::More(a), Row::More { folder: b, .. }) => {
+            (Self::Group(a), Row::Group { name: b, .. }) => a == b,
+            (Self::Folder(a), Row::Folder(b, _)) | (Self::More(a), Row::More { folder: b, .. }) => {
                 a == b
             }
-            (Self::Conversation(key), Row::Conversation { entry }) => {
+            (Self::Conversation(key), Row::Conversation { entry, .. }) => {
                 key.agent == entry.conversation.agent && key.id == entry.conversation.id
             }
             // Its conversation takes the place of a new terminal once it is known.
@@ -153,6 +180,7 @@ pub struct App {
     opened_trees: BTreeSet<SessionKey>,
     /// Parents manually collapsed for the current search.
     collapsed_trees: BTreeSet<SessionKey>,
+    collapsed_groups: BTreeSet<String>,
     query: String,
     editing: bool,
     matcher: Option<regex::Regex>,
@@ -201,6 +229,7 @@ impl App {
             expanded: BTreeSet::new(),
             opened_trees: BTreeSet::new(),
             collapsed_trees: BTreeSet::new(),
+            collapsed_groups: BTreeSet::new(),
             query: String::new(),
             editing: false,
             matcher: None,
@@ -250,20 +279,13 @@ impl App {
     }
 
     pub fn rows(&self) -> Vec<Row<'_>> {
-        let mut rows = Vec::new();
-        let query_empty = self.query.trim().is_empty();
-        if query_empty {
-            return self.all_rows();
-        }
-        let groups = self.catalog.groups_matching(
-            |folder, entry| {
-                self.matcher.as_ref().is_some_and(|matcher| {
+        let folders = if let Some(matcher) = &self.matcher {
+            self.catalog.groups_matching(
+                |folder, entry| {
                     matcher.is_match(&folder.to_string_lossy())
                         || entry.is_some_and(|row| tree_matches(row, matcher))
-                })
-            },
-            |folder, terminal| {
-                self.matcher.as_ref().is_some_and(|matcher| {
+                },
+                |folder, terminal| {
                     matcher.is_match(&folder.to_string_lossy())
                         || match terminal.live_incognito_agent() {
                             Some(agent) => matcher.is_match(agent),
@@ -276,40 +298,51 @@ impl App {
                             .flatten()
                             .any(|label| matcher.is_match(label)),
                         }
-                })
-            },
-        );
-        self.push_groups(&mut rows, groups);
-        rows
-    }
-
-    fn all_rows(&self) -> Vec<Row<'_>> {
+                },
+            )
+        } else {
+            self.catalog.groups()
+        };
         let mut rows = Vec::new();
-        self.push_groups(&mut rows, self.catalog.groups());
+        self.push_user_groups(&mut rows, &folders);
+        let groups = self.catalog.user_groups();
+        for folder in folders {
+            if !groups
+                .iter()
+                .any(|group| group.folders.iter().any(|path| path == folder.folder))
+            {
+                self.push_folder(&mut rows, &folder, None);
+            }
+        }
         rows
     }
 
-    fn push_groups<'a>(&self, rows: &mut Vec<Row<'a>>, groups: Vec<crate::FolderGroup<'a>>) {
-        for group in groups {
-            rows.push(Row::Folder(group.folder));
-            rows.extend(group.shells.iter().map(|terminal| Row::Shell {
-                folder: group.folder,
-                terminal,
-            }));
-            for entry in group.visible() {
-                self.push_tree(rows, entry.clone(), 0);
-            }
-            if group.more_count() > 0 {
-                let expanded = self.expanded.contains(group.folder);
-                rows.push(Row::More {
-                    folder: group.folder,
-                    count: group.more_count(),
-                    expanded,
-                });
-                if expanded {
-                    for entry in group.more() {
-                        self.push_tree(rows, entry.clone(), 0);
-                    }
+    fn push_folder<'a>(
+        &self,
+        rows: &mut Vec<Row<'a>>,
+        folder: &crate::FolderGroup<'a>,
+        group: Option<&'a str>,
+    ) {
+        rows.push(Row::Folder(folder.folder, group));
+        rows.extend(folder.shells.iter().map(|terminal| Row::Shell {
+            folder: folder.folder,
+            terminal,
+            group,
+        }));
+        for entry in folder.visible() {
+            self.push_tree(rows, entry.clone(), 0, group);
+        }
+        if folder.more_count() > 0 {
+            let expanded = self.expanded.contains(folder.folder);
+            rows.push(Row::More {
+                folder: folder.folder,
+                count: folder.more_count(),
+                expanded,
+                group,
+            });
+            if expanded {
+                for entry in folder.more() {
+                    self.push_tree(rows, entry.clone(), 0, group);
                 }
             }
         }
@@ -320,6 +353,7 @@ impl App {
         rows: &mut Vec<Row<'a>>,
         mut entry: ListedConversation<'a>,
         depth: usize,
+        group: Option<&'a str>,
     ) {
         entry.depth = depth;
         entry.expanded = !entry.children.is_empty() && {
@@ -339,14 +373,14 @@ impl App {
         } else {
             Vec::new()
         };
-        rows.push(Row::Conversation { entry });
+        rows.push(Row::Conversation { entry, group });
         for child in children {
-            self.push_tree(rows, child, depth + 1);
+            self.push_tree(rows, child, depth + 1, group);
         }
     }
 
     fn collapse_tree(&mut self) {
-        let Some(Row::Conversation { entry }) = self.selected() else {
+        let Some(Row::Conversation { entry, .. }) = self.selected() else {
             return;
         };
         let depth = entry.depth;
@@ -362,7 +396,7 @@ impl App {
             return;
         }
         let parent = self.rows()[..self.selected].iter().rposition(
-            |row| matches!(row, Row::Conversation { entry } if entry.depth + 1 == depth),
+            |row| matches!(row, Row::Conversation { entry, .. } if entry.depth + 1 == depth),
         );
         if let Some(parent) = parent {
             self.selected = parent;
@@ -371,7 +405,7 @@ impl App {
     }
 
     fn expand_tree(&mut self) {
-        let Some(Row::Conversation { entry }) = self.selected() else {
+        let Some(Row::Conversation { entry, .. }) = self.selected() else {
             return;
         };
         if entry.expanded {
@@ -385,7 +419,7 @@ impl App {
     }
 
     /// Opens whatever hides a conversation, or nothing if it is not in the list.
-    fn reveal(&mut self, key: &SessionKey, folder: &Path) -> Option<usize> {
+    fn reveal(&mut self, key: &SessionKey, folder: &Path, group: Option<&str>) -> Option<usize> {
         let (expanded, opened) = (self.expanded.clone(), self.opened_trees.clone());
         let ancestors = self.catalog.ancestors(key);
         let folder = ancestors.last().map_or(folder, |root| &root.folder);
@@ -393,7 +427,11 @@ impl App {
         self.opened_trees
             .extend(ancestors.into_iter().map(|row| row.key()));
         let id = RowId::Conversation(key.clone());
-        let position = self.rows().iter().position(|row| id.matches(row));
+        let rows = self.rows();
+        let position = rows
+            .iter()
+            .position(|row| row.group() == group && id.matches(row))
+            .or_else(|| rows.iter().position(|row| id.matches(row)));
         if position.is_none() {
             (self.expanded, self.opened_trees) = (expanded, opened);
         }
@@ -407,15 +445,25 @@ impl App {
     /// Keeps the cursor on its row, even if a change hides it: a new
     /// conversation can push it under "More", or a parent can take it in.
     fn preserve_selection(&mut self, update: impl FnOnce(&mut Self)) {
-        let previous = self
-            .selected()
-            .map(|row| (row.id(), row.folder().to_owned()));
+        let previous = self.selected().map(|row| {
+            (
+                row.id(),
+                row.folder().map(Path::to_owned),
+                row.group().map(str::to_owned),
+            )
+        });
         update(self);
-        let position = previous.and_then(|(id, folder)| {
-            let position = self.rows().iter().position(|row| id.matches(row));
+        let position = previous.and_then(|(id, folder, group)| {
+            let rows = self.rows();
+            let position = rows
+                .iter()
+                .position(|row| row.group() == group.as_deref() && id.matches(row));
             match &id {
-                RowId::Conversation(key) => position.or_else(|| self.reveal(key, &folder)),
-                _ => position,
+                RowId::Conversation(key) => {
+                    drop(rows);
+                    position.or_else(|| self.reveal(key, folder.as_deref()?, group.as_deref()))
+                }
+                _ => position.or_else(|| rows.iter().position(|row| id.matches(row))),
             }
         });
         self.selected = position.unwrap_or(0);
@@ -428,6 +476,7 @@ impl App {
         self.preserve_selection(|app| {
             update(app);
             app.collapsed_trees.clear();
+            app.collapsed_groups.clear();
             let query = app.query.trim();
             app.matcher = (!query.is_empty()).then(|| {
                 regex::RegexBuilder::new(&regex::escape(query))
@@ -596,12 +645,24 @@ impl App {
             Shortcut::ScrollDown => self.scroll_preview(false),
             Shortcut::Search => self.editing = true,
             Shortcut::Escape => self.update_search(|app| app.query.clear()),
-            Shortcut::CursorLeft | Shortcut::Collapse => self.collapse_tree(),
-            Shortcut::CursorRight | Shortcut::Expand => self.expand_tree(),
+            Shortcut::CursorLeft
+            | Shortcut::Collapse
+            | Shortcut::CursorRight
+            | Shortcut::Expand => {
+                let open = matches!(shortcut, Shortcut::CursorRight | Shortcut::Expand);
+                if matches!(self.selected(), Some(Row::Group { .. })) {
+                    return self.set_group_expanded(open);
+                }
+                if open {
+                    self.expand_tree();
+                } else {
+                    self.collapse_tree();
+                }
+            }
             Shortcut::Keys => self.open_page(&key_editor::Keys),
             Shortcut::Menu => self.activate(),
             Shortcut::Enter => match self.selected() {
-                Some(Row::Conversation { entry }) if !entry.conversation.subagent => {
+                Some(Row::Conversation { entry, .. }) if !entry.conversation.subagent => {
                     return self.open_conversation(entry.conversation.key());
                 }
                 Some(Row::Shell { terminal, .. }) => self.focus_terminal(shell_target(terminal)),
@@ -770,7 +831,7 @@ impl App {
     fn new_folder(&self) -> Option<PathBuf> {
         self.selected()
             .filter(|row| !matches!(row, Row::Shell { .. }))
-            .map(|row| row.folder().to_owned())
+            .and_then(|row| row.folder().map(Path::to_owned))
     }
 
     fn clear_preview(&mut self) {
@@ -781,7 +842,7 @@ impl App {
 
     /// Reads only when the selected transcript changes or a page is requested.
     fn load_preview(&mut self) {
-        let Some(Row::Conversation { entry }) = self.selected().filter(|_| self.live.is_none())
+        let Some(Row::Conversation { entry, .. }) = self.selected().filter(|_| self.live.is_none())
         else {
             self.clear_preview();
             return;
@@ -818,7 +879,7 @@ impl App {
             };
             return;
         };
-        if let (Some(from), Some(Row::Conversation { entry })) = (from, self.selected()) {
+        if let (Some(from), Some(Row::Conversation { entry, .. })) = (from, self.selected()) {
             let row = entry.conversation;
             if let Some(page) = row.agent.preview_page(row, from) {
                 self.preview = Some((row.key(), row.updated_at_ms, page));
@@ -882,7 +943,7 @@ mod tests {
         app.update_catalog(catalog(6));
 
         assert!(
-            matches!(app.selected(), Some(Row::Conversation { entry }) if entry.conversation.id == "1")
+            matches!(app.selected(), Some(Row::Conversation { entry, .. }) if entry.conversation.id == "1")
         );
         assert_eq!(app.selected - app.list.offset(), 2);
     }

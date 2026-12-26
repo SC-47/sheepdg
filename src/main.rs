@@ -279,6 +279,10 @@ fn perform(
             })?;
             return reload.request(AfterRefresh::Status(message.get().into()));
         }
+        Action::Group(change) => {
+            change.save(&Store::new(paths))?;
+            return reload.request(AfterRefresh::None);
+        }
         Action::Trash(key, close, restore_only) => {
             move_to_trash(paths, herdr, &key, close, restore_only)?;
             return reload.request(AfterRefresh::Status(text::MOVED_TO_TRASH.get().into()));

@@ -440,6 +440,10 @@ impl Catalog {
         self.groups_matching(|_, _| true, |_, _| true)
     }
 
+    pub(crate) fn user_groups(&self) -> &[crate::tui::Group] {
+        &self.state.groups
+    }
+
     pub(crate) fn groups_matching(
         &self,
         include: impl Fn(&Path, Option<&ListedConversation<'_>>) -> bool,
@@ -451,7 +455,12 @@ impl Catalog {
             conversations: Vec::new(),
             shells: Vec::new(),
         };
-        for folder in &self.state.pinned_folders {
+        for folder in self
+            .state
+            .pinned_folders
+            .iter()
+            .chain(self.state.groups.iter().flat_map(|group| &group.folders))
+        {
             if self.visible_folder(folder) && include(folder, None) {
                 groups.entry(folder).or_insert_with(|| group(folder));
             }

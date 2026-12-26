@@ -194,8 +194,9 @@ impl App {
     /// Opens the menu of the selected row, or shows more rows.
     pub(super) fn activate(&mut self) {
         let menu = match self.selected() {
-            Some(Row::Folder(folder)) => self.folder_menu(folder.to_owned()),
-            Some(Row::Conversation { entry }) => conversation_menu(&entry),
+            Some(Row::Group { name, .. }) => self.group_menu(name),
+            Some(Row::Folder(folder, group)) => self.folder_menu(folder.to_owned(), group),
+            Some(Row::Conversation { entry, .. }) => conversation_menu(&entry),
             Some(Row::Shell { terminal, .. }) => shell_menu(shell_target(terminal)),
             Some(Row::More {
                 folder, expanded, ..
@@ -213,7 +214,7 @@ impl App {
         self.menu = Some(menu);
     }
 
-    pub(super) fn folder_menu(&self, folder: PathBuf) -> Menu {
+    pub(super) fn folder_menu(&self, folder: PathBuf, group: Option<&str>) -> Menu {
         let pin = if self.catalog.pinned(&folder) {
             text::UNPIN
         } else {
@@ -221,7 +222,7 @@ impl App {
         };
         let folders = [folder.clone(), folder.clone(), folder.clone()];
         let [new, pinned, hidden] = folders;
-        Menu::new(text::FOLDER_MENU)
+        let menu = Menu::new(text::FOLDER_MENU)
             .about(&self.folder_name(&folder))
             .option(text::NEW.get(), |app| app.open_menu(app.new_menu(new)))
             .option(pin.get(), |_| {
@@ -229,7 +230,8 @@ impl App {
             })
             .option(text::HIDE.get(), |_| {
                 Some(Action::Folder(hidden, FolderAction::Hide))
-            })
+            });
+        self.folder_group_options(menu, folder, group)
     }
 
     pub(super) fn new_menu(&self, folder: PathBuf) -> Menu {
@@ -260,7 +262,7 @@ impl App {
         Menu::new(text::MANAGE_MENU)
             .option(text::OPEN_FOLDER.get().trim(), |app| {
                 let row = app.selected();
-                let folder = row.as_ref().map(Row::folder);
+                let folder = row.as_ref().and_then(Row::folder);
                 let folder = folder.filter(|path| path.is_dir()).unwrap_or(&app.home);
                 app.browser = Some(FolderBrowser::new(folder));
                 None

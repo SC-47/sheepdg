@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
 use crate::i18n::{text, LocalizedContext};
+use crate::tui::Group;
 use crate::{Agent, Paths, SessionKey};
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -18,6 +19,8 @@ pub struct State {
     renames: BTreeMap<Agent, BTreeMap<String, String>>,
     pub pinned_folders: Vec<PathBuf>,
     pub hidden_folders: BTreeSet<PathBuf>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) groups: Vec<Group>,
     pub list_width_percent: Option<u16>,
     /// Whether the usage page shows what is used instead of what is left.
     #[serde(skip_serializing_if = "std::ops::Not::not")]

@@ -217,7 +217,7 @@ impl App {
                     browser.selected_path()?
                 };
                 if folder.is_absolute() {
-                    (self.browser, self.menu) = (None, Some(self.folder_menu(folder)));
+                    (self.browser, self.menu) = (None, Some(self.folder_menu(folder, None)));
                 }
             }
             _ => browser.navigate(shortcut),
@@ -241,7 +241,7 @@ impl App {
             Ok(folder)
         };
         match find() {
-            Ok(folder) => self.menu = Some(self.folder_menu(folder)),
+            Ok(folder) => self.menu = Some(self.folder_menu(folder, None)),
             Err(error) => self.status(explain(&error)),
         }
         None

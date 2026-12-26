@@ -163,6 +163,7 @@ pub mod text {
         VIEW_HINT => "↑↓ Move  Enter Select  r Refresh  Esc Back", "↑↓ 移動　Enter 選擇　r 更新　Esc 返回";
         LIST_HINT => "↑↓ Move  Enter Open  Space Menu  c New  / Search  gs Schedules  gu Usage  r Refresh", "↑↓ 移動  Enter 開啟  空白 選單  c 新建  / 搜尋  gs 排程  gu 額度  r 更新";
         TREE_HINT => "←→ Children  ", "←→ 子對話  ";
+        GROUP_TREE_HINT => "←→ Group  ", "←→ 群組  ";
         SUBAGENT => "Subagent", "子代理";
         SUBAGENT_READ_ONLY => "Open the conversation above to resume. Press Space to move this subagent to Trash.", "請開啟上層對話以接續。按空白鍵可將此子代理移至垃圾桶。";
         NARROW_LIST_HINT => "Enter Open  Space Menu  / Find  gs Schedules  gu Usage  r Refresh", "Enter 開啟　空白 選單　/ 搜尋　gs 排程　gu 額度　r 更新";
@@ -205,8 +206,8 @@ pub mod text {
         TRASH => " Trash · Date deleted ", " 垃圾桶 · 刪除日期 ";
         KEY_USAGE => "Open the subscription limits of Claude and Codex from the main list", "從主清單開啟 Claude 與 Codex 的使用額度";
         KEY_KEYS => "See or change the shortcuts", "查看或修改快捷鍵";
-        KEY_COLLAPSE => "Collapse child conversations or go to the parent", "收合子對話或移到上層對話";
-        KEY_EXPAND => "Expand child conversations", "展開子對話";
+        KEY_COLLAPSE => "Collapse a group or child conversations, or go to the parent conversation", "收合群組或子對話，或移到上層對話";
+        KEY_EXPAND => "Expand a group or child conversations", "展開群組或子對話";
         KEYS_TITLE => " Keyboard shortcuts (* changed) ", " 快捷鍵（* 已修改） ";
         KEYS_PAGE => "Keyboard shortcuts", "快捷鍵";
         KEY_PAGE_HINT => "↑↓ Move  Enter Change  R Restore all defaults  Esc Back", "↑↓ 移動　Enter 修改　R 全部還原預設　Esc 返回";
@@ -331,6 +332,18 @@ pub mod text {
         SHELL_CLOSED => "Terminal closed", "終端機已關閉";
         MOVE_TO_TRASH => "Move to Trash", "移至垃圾桶";
         FOLDER_MENU => " Folder actions ", " 資料夾操作 ";
+        GROUP_MENU => " Group actions ", " 群組操作 ";
+        ADD_TO_GROUP => " Add to group… ", " 加入群組… ";
+        REMOVE_FROM_GROUP => "Remove from this group", "從此群組移除";
+        NEW_GROUP => " New group… ", " 新增群組… ";
+        DISSOLVE_GROUP => "Dissolve group", "解散群組";
+        CONFIRM_DISSOLVE_GROUP => " Confirm dissolve group ", " 確認解散群組 ";
+        GROUP_NAME_HINT => "Enter a unique group name", "輸入未使用的群組名稱";
+        GROUP_NAME_REQUIRED => "Enter a group name", "請輸入群組名稱";
+        DUPLICATE_GROUP => "A group with that name already exists", "已有同名的群組";
+        MISSING_GROUP => "Group not found", "找不到群組";
+        PREVIOUS_GROUPS => "Previous groups…", "上一頁群組…";
+        MORE_GROUPS => "More groups…", "下一頁群組…";
         NEW => "New conversation", "開新對話";
         UNPIN => "Unpin", "取消釘選";
         PIN => "Pin", "釘選";

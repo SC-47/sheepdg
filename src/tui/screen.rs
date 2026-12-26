@@ -231,12 +231,10 @@ impl App {
             return page.hint(self).into();
         }
         let selected = self.selected();
-        let has_children =
-            matches!(selected, Some(Row::Conversation { entry }) if entry.child_count > 0);
-        let tree = if has_children {
-            text::TREE_HINT.get()
-        } else {
-            ""
+        let tree = match selected {
+            Some(Row::Group { .. }) => text::GROUP_TREE_HINT.get(),
+            Some(Row::Conversation { entry, .. }) if entry.child_count > 0 => text::TREE_HINT.get(),
+            _ => "",
         };
         let long = format!("{tree}{}", text::LIST_HINT.get());
         let fits = |hint: &str| {
@@ -265,7 +263,7 @@ impl App {
         let mut lines = Vec::new();
         let mut task = None;
         match (row, &self.preview) {
-            (Some(Row::Conversation { entry }), Some((_, _, page))) => {
+            (Some(Row::Conversation { entry, .. }), Some((_, _, page))) => {
                 let detailed = entry.conversation.step_preview();
                 let marker = if page.older.is_some() {
                     text::PREVIEW_EARLIER
@@ -372,17 +370,22 @@ impl App {
     }
 
     fn row_label(&self, row: &Row<'_>) -> String {
+        let indent = if row.group().is_some() { "  " } else { "" };
         match row {
-            Row::Folder(folder) => {
-                let name = self.folder_name(folder);
-                if self.catalog.pinned(folder) {
-                    format!("{name} ◆")
-                } else {
-                    name
-                }
+            Row::Group { name, expanded } => {
+                let marker = if *expanded { '▾' } else { '▸' };
+                format!("{marker} {name}")
             }
-            Row::Conversation { entry } => format!(
-                "  {}{}{}[{}] {}",
+            Row::Folder(folder, _) => {
+                let mut name = self.folder_name(folder);
+                name.insert_str(0, indent);
+                if self.catalog.pinned(folder) {
+                    name.push_str(" ◆");
+                }
+                name
+            }
+            Row::Conversation { entry, .. } => format!(
+                "{indent}  {}{}{}[{}] {}",
                 "  ".repeat(entry.depth),
                 match (entry.child_count, entry.expanded) {
                     (0, _) => String::new(),
@@ -400,15 +403,20 @@ impl App {
             Row::Shell { terminal, .. } => {
                 let agent = terminal.agent().filter(|(_, incognito)| !incognito);
                 let kind = agent.map_or(text::SHELL.get(), |(agent, _)| agent.name());
-                format!("  ● [{kind}] {}", terminal.shell_label())
+                format!("{indent}  ● [{kind}] {}", terminal.shell_label())
             }
             Row::More {
                 count, expanded, ..
             } => {
-                if *expanded {
+                let label = if *expanded {
                     text::COLLAPSE.get().into()
                 } else {
                     text::more(count).get()
+                };
+                if indent.is_empty() {
+                    label
+                } else {
+                    format!("{indent}  {label}")
                 }
             }
         }

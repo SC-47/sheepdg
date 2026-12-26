@@ -13,7 +13,7 @@ use sheepdg::{
     stream::{Grid, StreamSource, TerminalStream, Update},
     tui::{Action, App, LaunchTarget, Program, Row},
     Agent, Catalog, Config, Conversation, HcTerminal, Herdr, Language, OpenedTerminal, Paths,
-    Setting, StartTerminal, State,
+    Setting, StartTerminal, State, Store,
 };
 
 /// Writes messages into a file that lasts as long as the build folder.
@@ -336,8 +336,8 @@ fn selected_index(app: &App) -> usize {
     app.rows()
         .iter()
         .position(|row| match (row, &selected) {
-            (Row::Folder(a), Row::Folder(b)) => a == b,
-            (Row::Conversation { entry: a }, Row::Conversation { entry: b }) => {
+            (Row::Folder(a, _), Row::Folder(b, _)) => a == b,
+            (Row::Conversation { entry: a, .. }, Row::Conversation { entry: b, .. }) => {
                 a.conversation.key() == b.conversation.key()
             }
             (Row::More { folder: a, .. }, Row::More { folder: b, .. }) => a == b,
@@ -393,7 +393,7 @@ fn schedules_shortcut_requires_consecutive_g_and_s() {
 fn the_preview_scrolls_by_lines() {
     let mut fixture = app(1, false, false);
     press(&mut fixture, [KeyCode::Down]);
-    let Some(Row::Conversation { entry }) = fixture.selected() else {
+    let Some(Row::Conversation { entry, .. }) = fixture.selected() else {
         panic!("expected a conversation");
     };
     let mut conversation = entry.conversation.clone();
@@ -536,7 +536,7 @@ fn pinned_folders_lead_in_pin_order_and_the_first_row_is_selected() {
     let folders: Vec<_> = rows
         .iter()
         .filter_map(|row| match row {
-            Row::Folder(folder) => Some(*folder),
+            Row::Folder(folder, _) => Some(*folder),
             _ => None,
         })
         .collect();
@@ -549,7 +549,7 @@ fn pinned_folders_lead_in_pin_order_and_the_first_row_is_selected() {
             std::path::Path::new("/fixture/work")
         ]
     );
-    assert!(matches!(app.selected(), Some(Row::Folder(folder)) if folder == folders[0]));
+    assert!(matches!(app.selected(), Some(Row::Folder(folder, _)) if folder == folders[0]));
     insta::assert_snapshot!(screen(&mut app, 80, 16));
 }
 
@@ -651,7 +651,7 @@ fn live_shells_share_folder_order_and_title_search() {
     state.toggle_pin(home.join("shells"));
     state.hidden_folders.insert(home.join("hidden"));
     let history = app(1, false, false);
-    let Row::Conversation { entry } = &history.rows()[1] else {
+    let Row::Conversation { entry, .. } = &history.rows()[1] else {
         panic!("expected fixture conversation");
     };
     let terminals = [
@@ -794,7 +794,7 @@ fn live_incognito_terminals_are_focusable_without_listing_their_conversations() 
             .rows()
             .iter()
             .position(|row| {
-                matches!(row, Row::Shell { folder, terminal }
+                matches!(row, Row::Shell { folder, terminal, .. }
                     if *folder == incognito
                         && terminal.address == address
                         && terminal.session_key().is_some_and(|key| key.id == id))
@@ -957,12 +957,12 @@ fn keymap_moves_cancels_and_searches() {
         [KeyCode::Char('k'), KeyCode::Up, KeyCode::Char('j')],
     );
     assert!(
-        matches!(app.selected(), Some(Row::Conversation { entry }) if entry.conversation.id == "1")
+        matches!(app.selected(), Some(Row::Conversation { entry, .. }) if entry.conversation.id == "1")
     );
     assert!(app
         .rows()
         .iter()
-        .any(|row| matches!(row, Row::Conversation { entry } if entry.conversation.id == "8")));
+        .any(|row| matches!(row, Row::Conversation { entry, .. } if entry.conversation.id == "8")));
     press(&mut app, [KeyCode::Char(' '), KeyCode::Char('0')]);
     assert_eq!(app.key(KeyCode::Enter), None);
     press(&mut app, [KeyCode::F(12), KeyCode::Down]);
@@ -1026,6 +1026,148 @@ fn folder_menu() {
             sheepdg::tui::FolderAction::TogglePin
         ))
     );
+}
+
+const GROUPS: &str = r#"{
+    "groups": [
+        {"name": "Projects", "folders": ["/fixture/farm", "/elsewhere/empty", "/fixture/hidden"]},
+        {"name": "Archive", "folders": ["/fixture/farm"], "collapsed": true}
+    ],
+    "pinned_folders": ["/fixture/extra", "/fixture/work", "/fixture/farm"],
+    "hidden_folders": ["/fixture/hidden"]
+}"#;
+
+#[test]
+fn group_list_and_menus() {
+    let state = serde_json::from_str(GROUPS).unwrap();
+    let mut app = app_with_state(1, false, true, state, Language::English);
+    insta::assert_snapshot!("groups_list", screen(&mut app, 100, 16));
+    press(&mut app, [KeyCode::Char(' ')]);
+    insta::assert_snapshot!("group_menu", screen(&mut app, 100, 16));
+    press(&mut app, [KeyCode::Char('2')]);
+    insta::assert_snapshot!("dissolve_group_confirmation", screen(&mut app, 100, 16));
+    press(
+        &mut app,
+        [KeyCode::Char('0'), KeyCode::Down, KeyCode::Char(' ')],
+    );
+    insta::assert_snapshot!("grouped_folder_menu", screen(&mut app, 100, 16));
+    press(
+        &mut app,
+        [
+            KeyCode::Char('0'),
+            KeyCode::Down,
+            KeyCode::Down,
+            KeyCode::Char(' '),
+            KeyCode::Char('4'),
+        ],
+    );
+    insta::assert_snapshot!("add_to_group_menu", screen(&mut app, 100, 16));
+}
+
+#[test]
+fn group_search_opens_matches_and_restores_saved_collapse() {
+    let state = serde_json::from_str(GROUPS).unwrap();
+    let mut app = app_with_state(1, false, true, state, Language::English);
+    press(&mut app, [KeyCode::Char('/')]);
+    app.paste("chat 1");
+    press(&mut app, [KeyCode::Enter]);
+    let view = screen(&mut app, 100, 16);
+    assert!(view.contains("▾ Projects"));
+    assert!(view.contains("▾ Archive"));
+    assert_eq!(view.matches("[Claude] Chat 1").count(), 2);
+    assert!(!view.contains("/elsewhere/empty"));
+    press(&mut app, "h".chars().map(KeyCode::Char));
+    assert_eq!(
+        screen(&mut app, 100, 16).matches("[Claude] Chat 1").count(),
+        1
+    );
+    press(
+        &mut app,
+        [KeyCode::Right, KeyCode::Char('G'), KeyCode::Char('/')],
+    );
+    app.paste(" ");
+    press(&mut app, [KeyCode::Enter]);
+    assert!(matches!(
+        app.selected(),
+        Some(Row::Conversation {
+            group: Some("Archive"),
+            ..
+        })
+    ));
+    press(&mut app, [KeyCode::Esc]);
+    let view = screen(&mut app, 100, 16);
+    assert!(view.contains("▸ Archive"));
+    assert_eq!(view.matches("[Claude] Chat 1").count(), 1);
+}
+
+#[test]
+fn group_edits_round_trip_through_the_store() {
+    let fixture = tempfile::tempdir_in(".").unwrap();
+    let home = fixture.path().canonicalize().unwrap();
+    let paths = Paths::new(home.clone(), &home, &home);
+    let store = Store::new(&paths);
+    fs::create_dir_all(&paths.data_dir).unwrap();
+    fs::write(paths.data_dir.join("state.json"), r#"{"renames": {}}"#).unwrap();
+    let mut app = app_with_state(1, false, true, store.load().unwrap(), Language::English);
+    let apply = |app: &mut App, key| {
+        let Some(Action::Group(change)) = app.key(key) else {
+            panic!("expected a group action");
+        };
+        change.save(&store)
+    };
+    let load = || app_with_state(1, false, true, store.load().unwrap(), Language::English);
+    press(&mut app, " 41".chars().map(KeyCode::Char));
+    app.paste("   ");
+    assert!(apply(&mut app, KeyCode::Enter).is_err());
+    press(&mut app, " 41".chars().map(KeyCode::Char));
+    app.paste(" Projects ");
+    apply(&mut app, KeyCode::Enter).unwrap();
+
+    let mut app = load();
+    apply(&mut app, KeyCode::Left).unwrap();
+    let mut app = load();
+    assert!(screen(&mut app, 100, 16).contains("▸ Projects"));
+    apply(&mut app, KeyCode::Char('l')).unwrap();
+    let mut app = load();
+    press(&mut app, " 1".chars().map(KeyCode::Char));
+    app.paste(" v2");
+    apply(&mut app, KeyCode::Enter).unwrap();
+
+    let mut app = load();
+    press(&mut app, [KeyCode::Char('G'), KeyCode::Up]);
+    press(&mut app, " 4".chars().map(KeyCode::Char));
+    apply(&mut app, KeyCode::Char('1')).unwrap();
+    let mut app = load();
+    let view = screen(&mut app, 100, 16);
+    assert!(view.contains("▾ Projects v2"));
+    assert!(view.find("  ~/farm").unwrap() < view.find("  ~/work").unwrap());
+    press(&mut app, [KeyCode::Down]);
+    press(&mut app, " 41".chars().map(KeyCode::Char));
+    app.paste("Projects v2");
+    assert!(apply(&mut app, KeyCode::Enter).is_err());
+    press(&mut app, [KeyCode::Char(' ')]);
+    apply(&mut app, KeyCode::Char('5')).unwrap();
+    let mut app = load();
+    press(&mut app, [KeyCode::Down, KeyCode::Char(' ')]);
+    apply(&mut app, KeyCode::Char('5')).unwrap();
+    let mut app = load();
+    let state = serde_json::to_value(store.load().unwrap()).unwrap();
+    assert_eq!(state["groups"][0]["folders"], serde_json::json!([]));
+    press(&mut app, " 2".chars().map(KeyCode::Char));
+    apply(&mut app, KeyCode::Char('1')).unwrap();
+    let view = screen(&mut load(), 100, 16);
+    assert!(!view.contains("Projects"));
+    assert!(view.contains("[Claude] Chat 1"));
+    assert!(view.contains("[Claude] Work notes"));
+}
+
+#[test]
+fn group_menu_traditional_chinese() {
+    let state = serde_json::from_str(r#"{"groups":[{"name":"專案","folders":["/fixture/牧場"]}]}"#)
+        .unwrap();
+    let mut app = app_with_state(1, false, false, state, Language::TraditionalChinese);
+    press(&mut app, [KeyCode::Char(' ')]);
+    insta::assert_snapshot!(screen(&mut app, 100, 16));
 }
 
 #[test]
@@ -1176,7 +1318,7 @@ fn tree(app: &App) -> Vec<(String, usize)> {
     app.rows()
         .iter()
         .filter_map(|row| match row {
-            Row::Conversation { entry } => Some((entry.conversation.id.clone(), entry.depth)),
+            Row::Conversation { entry, .. } => Some((entry.conversation.id.clone(), entry.depth)),
             _ => None,
         })
         .collect()
@@ -1191,7 +1333,7 @@ fn ids(app: &App) -> String {
 fn select(app: &mut App, id: &str) {
     press(app, [KeyCode::Char('g'), KeyCode::Char('g')]);
     for _ in 0..app.rows().len() {
-        if matches!(app.selected(), Some(Row::Conversation { entry }) if entry.conversation.id == id)
+        if matches!(app.selected(), Some(Row::Conversation { entry, .. }) if entry.conversation.id == id)
         {
             return;
         }
@@ -1209,7 +1351,7 @@ fn children_nest_under_their_parent_and_expand_with_arrows() {
     assert!(!app
         .rows()
         .iter()
-        .any(|row| matches!(row, Row::Folder(path) if path.ends_with("barn"))));
+        .any(|row| matches!(row, Row::Folder(path, _) if path.ends_with("barn"))));
 
     select(&mut app, "1");
     press(&mut app, [KeyCode::Right, KeyCode::Right, KeyCode::Right]);
@@ -1228,12 +1370,12 @@ fn children_nest_under_their_parent_and_expand_with_arrows() {
     select(&mut app, "4");
     press(&mut app, [KeyCode::Left]);
     assert!(
-        matches!(app.selected(), Some(Row::Conversation { entry }) if entry.conversation.id == "2")
+        matches!(app.selected(), Some(Row::Conversation { entry, .. }) if entry.conversation.id == "2")
     );
     press(&mut app, [KeyCode::Left, KeyCode::Left, KeyCode::Left]);
     assert_eq!(tree(&app), [row("1", 0), row("5", 0)]);
     assert!(
-        matches!(app.selected(), Some(Row::Conversation { entry }) if entry.conversation.id == "1")
+        matches!(app.selected(), Some(Row::Conversation { entry, .. }) if entry.conversation.id == "1")
     );
 }
 
@@ -1245,11 +1387,11 @@ fn a_child_match_shows_its_parents_and_stays_selected_after_the_search() {
     assert_eq!(ids(&app), "124");
     press(&mut app, [KeyCode::Char('G')]);
     assert!(
-        matches!(app.selected(), Some(Row::Conversation { entry }) if entry.conversation.id == "4")
+        matches!(app.selected(), Some(Row::Conversation { entry, .. }) if entry.conversation.id == "4")
     );
     press(&mut app, [KeyCode::Esc]);
     assert!(
-        matches!(app.selected(), Some(Row::Conversation { entry }) if entry.conversation.id == "4")
+        matches!(app.selected(), Some(Row::Conversation { entry, .. }) if entry.conversation.id == "4")
     );
 }
 
@@ -1263,13 +1405,17 @@ fn a_search_result_tree_can_be_collapsed_and_reopened() {
 
     press(&mut app, [KeyCode::Left]);
     assert_eq!(ids(&app), "1");
-    assert!(matches!(app.selected(), Some(Row::Conversation { entry })
-        if entry.conversation.id == "1" && entry.child_count == 1 && !entry.expanded));
+    assert!(
+        matches!(app.selected(), Some(Row::Conversation { entry, .. })
+        if entry.conversation.id == "1" && entry.child_count == 1 && !entry.expanded)
+    );
 
     press(&mut app, [KeyCode::Right]);
     assert_eq!(ids(&app), "124");
-    assert!(matches!(app.selected(), Some(Row::Conversation { entry })
-        if entry.conversation.id == "1" && entry.expanded));
+    assert!(
+        matches!(app.selected(), Some(Row::Conversation { entry, .. })
+        if entry.conversation.id == "1" && entry.expanded)
+    );
 
     press(&mut app, [KeyCode::Left, KeyCode::Esc]);
     press(&mut app, "/Survey".chars().map(KeyCode::Char));
@@ -1357,7 +1503,9 @@ fn subagent_preview_and_trash() {
     state.trash_with_policy(&key, 1_735_689_600_000, true);
     let mut app = fixture(state.clone());
     select(&mut app, "1");
-    assert!(matches!(app.selected(), Some(Row::Conversation { entry }) if entry.child_count == 1));
+    assert!(
+        matches!(app.selected(), Some(Row::Conversation { entry, .. }) if entry.child_count == 1)
+    );
     press(&mut app, [KeyCode::Right]);
     assert!(!ids(&app).contains('3'));
     press(
@@ -1574,7 +1722,7 @@ fn usage_page_separates_model_limits_and_switches_between_left_and_used() {
     );
     assert_eq!(app.key(KeyCode::Char('r')), Some(Action::RefreshUsage));
     press(&mut app, [KeyCode::Esc]);
-    assert!(matches!(app.selected(), Some(Row::Folder(_))));
+    assert!(matches!(app.selected(), Some(Row::Folder(_, _))));
 }
 
 #[test]
@@ -1913,7 +2061,7 @@ fn other_agents_are_offered_if_installed_and_listed_while_they_run() {
     app.update_catalog(catalog(vec![row], vec![terminal("gemini"), pi]));
     assert!(matches!(
         app.selected(),
-        Some(Row::Conversation { entry }) if entry.conversation.id == "id"
+        Some(Row::Conversation { entry, .. }) if entry.conversation.id == "id"
     ));
 }
 

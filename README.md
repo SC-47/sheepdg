@@ -86,9 +86,9 @@ sheepdg shows two panes. The conversation list is on the left. The right pane sh
 | ↑ or `k`, ↓ or `j` | Move up or down in a list. |
 | `gg` / `G` | Jump to the first or last row. Any other key cancels a pending `g`. |
 | Ctrl+D / Ctrl+U | Move down or up half a page in a list. |
-| Enter | Open the selected conversation or shell terminal, show the folder menu, expand or collapse **More…**, or open Manage when the list is empty. |
+| Enter | Open the selected conversation or shell terminal, show the group or folder menu, expand or collapse **More…**, or open Manage when the list is empty. |
 | Space | Open the selected row's menu or expand or collapse **More…**. |
-| → or `l` / ← or `h` | Expand the selected conversation's children and step into them / collapse them or go back to the parent. |
+| → or `l` / ← or `h` | Expand or collapse a group or conversation tree. Step into an open group or tree, or go back to a parent conversation. |
 | `c` | Open the new-conversation menu from a folder or conversation row. |
 | Ctrl+E or `]`, Ctrl+Y or `[` | Scroll the preview down or up one line. |
 | `/` | Search titles and folder paths. Type or paste a query. Backspace removes its last character. Enter keeps the filter and returns to navigation. Esc clears it. |
@@ -102,7 +102,7 @@ sheepdg shows two panes. The conversation list is on the left. The right pane sh
 | `?` or `g,` | See every shortcut and change it. |
 | `q` | Quit outside text entry. |
 
-In Rename and in the folder browser's path prompt, type or paste text. Use ←/→ or Home/End to move the cursor, and Backspace/Delete to edit. Enter saves and Esc cancels. An empty rename restores the original title.
+In Rename, New group, and the folder browser's path prompt, type or paste text. Use ←/→ or Home/End to move the cursor, and Backspace/Delete to edit. Enter saves and Esc cancels. Clearing a conversation title restores the original title. Group names must be nonempty and unique.
 
 `▸3` marks a conversation with three collapsed children. A child is listed under its parent even if it worked in another folder, and a search opens the parents of every match. Select a Claude Code subagent to inspect it, or press Space to move it to Trash. A background conversation whose transcript does not name its parent stays at the top level.
 
@@ -120,7 +120,8 @@ A row's menu contains actions on that row's object (group, folder, conversation,
 | --- | --- |
 | Conversation | **1** Open or resume · **2** Rename · **3** Move to Trash |
 | Shell | **1** Focus terminal · **2** Close terminal after confirmation |
-| Folder | **1** New conversation · **2** Pin or unpin · **3** Hide |
+| Group | **1** Rename · **2** Dissolve group (confirmation required) |
+| Folder | **1** New conversation · **2** Pin or unpin · **3** Hide · **4** Add to group… · **5** Remove from this group (inside a group) |
 | New conversation | **1** Claude · **2** Codex · **3** Incognito Claude · **4** Incognito Codex · **5** Bash · **6** and later, other installed agents |
 | Subagent actions | **1** Move to Trash |
 | Manage | **1** Open a folder · **2** Hidden folders · **3** Trash · **4** Keyboard shortcuts · **5** Close idle conversations · **6** Settings |
@@ -136,12 +137,16 @@ The folder browser starts in the selected row's folder, or in your home director
 | `/`, Enter | Open a search prompt at the bottom. Type part of a folder name and press Enter to jump forward to the first case-insensitive match, wrapping at the end. All entries stay visible. Press `/` and Enter again to jump to the next match. |
 | Esc | Cancel the search prompt or close the browser. |
 | `.`, `~` | Toggle dot directories or jump home. |
-| Space or `a`, `A` | Use the highlighted folder with Space or `a`, or the current folder with `A`. This opens its menu to start a conversation or pin it. |
+| Space or `a`, `A` | Use the highlighted folder with Space or `a`, or the current folder with `A`. This opens its folder menu. |
 | `:` | Edit a path prefilled with the current folder and a trailing separator. |
 | Trash | Select a row and press Enter. **1** Restore · **2** Permanently delete |
 | Confirmation | **1** Confirm · **0** Cancel |
 
-Pinned folders (◆) appear first, in the order you pinned them. Nothing is pinned by default. A folder without conversations is listed only while it is pinned. In Hidden Folders, press Enter on a folder to unhide it.
+Groups collect folders from any path and appear in creation order above the ungrouped folders. A folder can appear in multiple groups. Use **Add to group…** on a folder to select an existing group or create one. Groups keep their folders in the order they were added, including folders without conversations. Empty groups stay in the list until you dissolve them. Dissolving a group leaves its folders and conversations intact. Folders with no remaining memberships follow the regular ungrouped list rules.
+
+Groups remember whether they are collapsed. Searching temporarily opens groups with matching folders or conversations. Hidden folders are also hidden inside groups. In Hidden Folders, press Enter on a folder to unhide it.
+
+Among ungrouped folders, pinned folders (◆) appear first in pin order. Nothing is pinned by default. An ungrouped folder without conversations or live terminals appears if pinned.
 
 Live bash, zsh, fish, and sh terminals from Herdr appear with ● under their working folders. Select a shell to watch it, then click its pane or press Enter to focus it. The title and folder filter matches shell titles, names, and paths.
 
@@ -188,7 +193,7 @@ Schedules lists your own systemd timers from `~/.config/systemd/user`, with thei
 
 ## Config and data
 
-- Settings are stored in `config.toml`. Renames, folder preferences, and Trash are stored in `state.json`.
+- Settings are stored in `config.toml`. Renames, folder preferences, groups, and Trash are stored in `state.json`.
 - On Linux, config is under `$XDG_CONFIG_HOME/sheepdg` (default `~/.config/sheepdg`) and state is under `$XDG_DATA_HOME/sheepdg` (default `~/.local/share/sheepdg`).
 - Both files are under `~/Library/Application Support/sheepdg` on macOS.
 - Claude Code transcripts come from `projects/` under `~/.claude`. Override this root with `CLAUDE_CONFIG_DIR`.

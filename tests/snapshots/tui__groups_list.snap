@@ -1,0 +1,20 @@
+---
+source: tests/tui.rs
+expression: "screen(&mut app, 100, 16)"
+---
+sheepdg
+Search titles and folders
+┌ Folders and conversations ─────────────┐┌ Preview ───────────────────────────────────────────────┐
+│› ▾ Projects                            ││Select a conversation to see recent messages            │
+│    ~/farm ◆                            ││                                                        │
+│      [Claude] Chat 1                   ││                                                        │
+│    /elsewhere/empty                    ││                                                        │
+│  ▸ Archive                             ││                                                        │
+│  ~/extra ◆                             ││                                                        │
+│  ~/work ◆                              ││                                                        │
+│    [Claude] Work notes                 ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+└────────────────────────────────────────┘└────────────────────────────────────────────────────────┘
+←→ Group  ↑↓ Move  Enter Open  Space Menu  c New  / Search  gs Schedules  gu Usage  r Refresh
+F12 Back to list  ? Shortcuts  < > Resize  m Manage  q Quit

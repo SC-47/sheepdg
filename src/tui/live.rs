@@ -68,7 +68,7 @@ impl App {
         }
         match self.selected()? {
             Row::Shell { terminal, .. } => Some(shell_target(terminal)),
-            Row::Conversation { entry } => running_terminal(&entry),
+            Row::Conversation { entry, .. } => running_terminal(&entry),
             _ => None,
         }
     }
@@ -77,10 +77,12 @@ impl App {
         // A new or incognito session can have no catalog row. Keep its
         // viewer associated with the launch folder until selection changes.
         if new_session {
-            let folder = self.selected().map(|row| row.folder().to_owned());
+            let selected = self.selected();
+            let folder = selected.as_ref().and_then(Row::folder);
+            let group = selected.as_ref().and_then(Row::group);
             if let Some(index) = self.rows().iter().position(|row| {
                 matches!(row,
-                Row::Folder(path) if Some(*path) == folder.as_deref())
+                Row::Folder(path, member) if Some(*path) == folder && *member == group)
             }) {
                 self.selected = index;
             }
@@ -96,9 +98,15 @@ impl App {
         {
             return;
         }
-        let index = self.rows().iter().position(
-            |row| matches!(row, Row::Shell { terminal, .. } if terminal.address == address),
-        );
+        let rows = self.rows();
+        let group = rows.get(self.selected).and_then(Row::group);
+        let shell = |row: &&Row<'_>| matches!(row, Row::Shell { terminal, .. } if terminal.address == address);
+        let index = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| shell(row))
+            .min_by_key(|(_, row)| row.group() != group)
+            .map(|(index, _)| index);
         if let Some(index) = index {
             self.selected = index;
             self.opened = None;
@@ -107,10 +115,12 @@ impl App {
 
     pub(super) fn focus_terminal(&mut self, opened: OpenedTerminal) {
         let rows = self.rows();
+        let group = rows.get(self.selected).and_then(Row::group);
         let target = rows
             .iter()
             .enumerate()
-            .find(|(_, row)| row.address() == Some(&opened.address));
+            .filter(|(_, row)| row.address() == Some(&opened.address))
+            .min_by_key(|(_, row)| row.group() != group);
         let is_shell = matches!(target, Some((_, Row::Shell { .. })));
         if let Some((index, _)) = target {
             self.selected = index;

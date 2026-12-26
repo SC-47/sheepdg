@@ -1,0 +1,20 @@
+---
+source: tests/tui.rs
+expression: "screen(&mut app, 100, 16)"
+---
+sheepdg
+Search titles and folders
+┌ Folders and conversations ─────────────┐┌ Preview ───────────────────────────────────────────────┐
+│› ▾ Projects                            ││Select a conversation to see recent messages            │
+│    ~/farm ◆                            ││                                                        │
+┌ Confirm dissolve group ────────────────┐│                                                        │
+│Projects                                ││                                                        │
+│1  Confirm                              ││                                                        │
+│0  Cancel                               ││                                                        │
+└────────────────────────────────────────┘│                                                        │
+│    [Claude] Work notes                 ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+└────────────────────────────────────────┘└────────────────────────────────────────────────────────┘
+Number Select  0/Esc Cancel
+F12 Back to list  ? Shortcuts  < > Resize  m Manage  q Quit
