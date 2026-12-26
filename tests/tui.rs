@@ -1254,6 +1254,30 @@ fn a_child_match_shows_its_parents_and_stays_selected_after_the_search() {
 }
 
 #[test]
+fn a_search_result_tree_can_be_collapsed_and_reopened() {
+    let mut app = family(State::default(), |_| {});
+    press(&mut app, "/Grandchild".chars().map(KeyCode::Char));
+    press(&mut app, [KeyCode::Enter]);
+    select(&mut app, "1");
+    assert_eq!(ids(&app), "124");
+
+    press(&mut app, [KeyCode::Left]);
+    assert_eq!(ids(&app), "1");
+    assert!(matches!(app.selected(), Some(Row::Conversation { entry })
+        if entry.conversation.id == "1" && entry.child_count == 1 && !entry.expanded));
+
+    press(&mut app, [KeyCode::Right]);
+    assert_eq!(ids(&app), "124");
+    assert!(matches!(app.selected(), Some(Row::Conversation { entry })
+        if entry.conversation.id == "1" && entry.expanded));
+
+    press(&mut app, [KeyCode::Left, KeyCode::Esc]);
+    press(&mut app, "/Survey".chars().map(KeyCode::Char));
+    press(&mut app, [KeyCode::Enter]);
+    assert_eq!(ids(&app), "13");
+}
+
+#[test]
 fn a_folder_match_leaves_trees_collapsed() {
     let mut app = family(State::default(), |_| {});
     press(&mut app, "/farm".chars().map(KeyCode::Char));

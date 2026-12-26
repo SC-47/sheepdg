@@ -151,6 +151,8 @@ pub struct App {
     home: PathBuf,
     expanded: BTreeSet<PathBuf>,
     opened_trees: BTreeSet<SessionKey>,
+    /// Parents manually collapsed for the current search.
+    collapsed_trees: BTreeSet<SessionKey>,
     query: String,
     editing: bool,
     matcher: Option<regex::Regex>,
@@ -198,6 +200,7 @@ impl App {
             home,
             expanded: BTreeSet::new(),
             opened_trees: BTreeSet::new(),
+            collapsed_trees: BTreeSet::new(),
             query: String::new(),
             editing: false,
             matcher: None,
@@ -319,14 +322,17 @@ impl App {
         depth: usize,
     ) {
         entry.depth = depth;
-        entry.expanded = !entry.children.is_empty()
-            && (self.opened_trees.contains(&entry.conversation.key())
-                || self.matcher.as_ref().is_some_and(|matcher| {
-                    entry
-                        .children
-                        .iter()
-                        .any(|child| tree_matches(child, matcher))
-                }));
+        entry.expanded = !entry.children.is_empty() && {
+            let key = entry.conversation.key();
+            self.opened_trees.contains(&key)
+                || (!self.collapsed_trees.contains(&key)
+                    && self.matcher.as_ref().is_some_and(|matcher| {
+                        entry
+                            .children
+                            .iter()
+                            .any(|child| tree_matches(child, matcher))
+                    }))
+        };
         // A collapsed row keeps its children to show whether one is running.
         let children = if entry.expanded {
             std::mem::take(&mut entry.children)
@@ -343,8 +349,16 @@ impl App {
         let Some(Row::Conversation { entry }) = self.selected() else {
             return;
         };
-        let (key, depth) = (entry.conversation.key(), entry.depth);
-        if self.opened_trees.remove(&key) || depth == 0 {
+        let depth = entry.depth;
+        if entry.expanded {
+            let key = entry.conversation.key();
+            self.opened_trees.remove(&key);
+            if self.matcher.is_some() {
+                self.collapsed_trees.insert(key);
+            }
+            return;
+        }
+        if depth == 0 {
             return;
         }
         let parent = self.rows()[..self.selected].iter().rposition(
@@ -365,6 +379,7 @@ impl App {
             self.clear_preview();
         } else if entry.child_count > 0 {
             let key = entry.conversation.key();
+            self.collapsed_trees.remove(&key);
             self.opened_trees.insert(key);
         }
     }
@@ -412,6 +427,7 @@ impl App {
     fn update_search(&mut self, update: impl FnOnce(&mut Self)) {
         self.preserve_selection(|app| {
             update(app);
+            app.collapsed_trees.clear();
             let query = app.query.trim();
             app.matcher = (!query.is_empty()).then(|| {
                 regex::RegexBuilder::new(&regex::escape(query))
