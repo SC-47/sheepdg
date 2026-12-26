@@ -1,0 +1,18 @@
+---
+source: tests/tui.rs
+expression: "screen(&mut app, 100, 14)"
+---
+sheepdg
+Search titles and folders
+┌ Folders and conversations ─────────────┐┌ Preview ──────────────────────── Start of conversation ┐
+│  ~/work                                ││Task                                                    │
+│    ▾1 [Claude] Review the release      ││Check the tests                                         │
+│›     [Codex] Check the tests           ││exec_command cargo test # second line                   │
+│                                        ││All tests passed.                                       │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+└────────────────────────────────────────┘└────────────────────────────────────────────────────────┘
+↑↓ Move  Enter Open  Space Menu  c New  / Search  gs Schedules  gu Usage  r Refresh
+F12 Back to list  ? Shortcuts  < > Resize  m Manage  q Quit

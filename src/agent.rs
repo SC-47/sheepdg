@@ -260,6 +260,7 @@ pub fn read_conversations(
         };
         rows.extend(known.last.iter().cloned());
     }
+    crate::parents::apply(paths, &mut rows);
     crate::catalog::release_scan_pages();
     Ok(rows)
 }

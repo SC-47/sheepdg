@@ -25,6 +25,7 @@ pub use store::{State, Store};
 
 mod catalog;
 mod hc;
+mod parents;
 pub mod reload;
 pub mod schedules;
 mod watch;

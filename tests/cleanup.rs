@@ -315,6 +315,31 @@ fn cleanup_dry_run_and_apply_respect_default_retention() {
 }
 
 #[test]
+fn cleanup_prunes_only_links_with_missing_children() {
+    let fixture = Fixture::new();
+    let path = fixture.paths.data_dir.join("parents.jsonl");
+    let link = |agent: &str, id: &str| json!({"agent":agent,"id":id,"parent_agent":"claude","parent_id":"missing-parent"});
+    let kept = format!(
+        "{}\ninvalid JSON\n{}\n{}",
+        link("codex", "recent"),
+        link("unknown", "unrecognized"),
+        link("codex", "hidden-child"),
+    );
+    let original = format!("{}\n{kept}", link("claude", "recent"));
+    fs::write(&path, &original).unwrap();
+    let dry = fixture.run(true);
+    assert!(String::from_utf8(dry.stdout)
+        .unwrap()
+        .contains("Would remove stale parent links (1)"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    let applied = fixture.run(false);
+    assert!(String::from_utf8(applied.stdout)
+        .unwrap()
+        .contains("Removed stale parent links (1)"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), kept);
+}
+
+#[test]
 fn config_can_override_each_cleanup_threshold() {
     let fixture = Fixture::new();
     fs::create_dir_all(fixture.paths.config_file.parent().unwrap()).unwrap();

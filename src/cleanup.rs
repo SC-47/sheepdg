@@ -7,7 +7,7 @@ use std::{
 
 use crate::{ensure, error::Result};
 
-use crate::i18n::{explain, text};
+use crate::i18n::{explain, text, LocalizedContext};
 use crate::{
     trash::{live_terminals, purge},
     Agent, CleanupConfig, HcTerminal, Herdr, Paths, Store,
@@ -174,7 +174,17 @@ pub fn run(
         writeln!(out, "{}", message.get())?;
     }
 
-    if reported == 0 && failures == 0 {
+    let pruned = crate::parents::prune(paths, dry_run)
+        .localized_context(|| text::PRUNE_PARENT_LINKS_FAILED)?;
+    if pruned != 0 {
+        let message = if dry_run {
+            text::prune_parent_links(pruned)
+        } else {
+            text::prune_parent_links_done(pruned)
+        };
+        writeln!(out, "{}", message.get())?;
+    }
+    if reported == 0 && failures == 0 && pruned == 0 {
         writeln!(out, "{}", text::NO_CLEANUP.get())?;
     }
     ensure!(failures == 0, text::cleanup_failures(failures).diagnostic());

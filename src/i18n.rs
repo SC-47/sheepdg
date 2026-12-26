@@ -412,6 +412,8 @@ pub mod text {
         CONVERSATION_RUNNING => "Conversation is running. Refresh the list and confirm closing the terminal.", "對話正在執行，請更新清單後確認關閉終端機";
         HISTORY_CHANGED => "history.jsonl changed during cleanup. Try again.", "history.jsonl 已在清理期間變更，請重試";
         NO_CLEANUP => "Nothing to clean up", "沒有需要清理的項目";
+        PRUNE_PARENT_LINKS_FAILED => "Could not clean up parents.jsonl", "無法清理 parents.jsonl";
+        PARENT_LINKS_CHANGED => "parents.jsonl changed during cleanup", "parents.jsonl 在清理期間有變更";
     }
 
     messages! {
@@ -460,6 +462,8 @@ pub mod text {
         purge_failed(target, id, error) => "Could not permanently delete {target} {id}: {error}", "永久刪除{target} {id} 失敗：{error}";
         close_idle(address) => "Would close idle terminal {address}", "將關閉閒置終端機 {address}";
         close_idle_done(address) => "Closed idle terminal {address}", "已關閉閒置終端機 {address}";
+        prune_parent_links(count) => "Would remove stale parent links ({count})", "將移除 {count} 筆失效的上層對話連結";
+        prune_parent_links_done(count) => "Removed stale parent links ({count})", "已移除 {count} 筆失效的上層對話連結";
         purge(target, id) => "Would permanently delete {target} {id}", "將永久刪除{target} {id}";
         purge_done(target, id) => "Permanently deleted {target} {id}", "已永久刪除{target} {id}";
         cleanup_failures(count) => "Cleanup failures: {count}", "{count} 個清理項目失敗";

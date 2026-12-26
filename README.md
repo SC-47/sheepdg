@@ -104,7 +104,7 @@ sheepdg shows two panes. The conversation list is on the left. The right pane sh
 
 In Rename, New group, and the folder browser's path prompt, type or paste text. Use ←/→ or Home/End to move the cursor, and Backspace/Delete to edit. Enter saves and Esc cancels. Clearing a conversation title restores the original title. Group names must be nonempty and unique.
 
-`▸3` marks a conversation with three collapsed children. A child is listed under its parent even if it worked in another folder, and a search opens the parents of every match. Select a Claude Code subagent to inspect it, or press Space to move it to Trash. A background conversation whose transcript does not name its parent stays at the top level.
+`▸3` marks a conversation with three collapsed children. A child is listed under its parent even if it worked in another folder, and a search opens the parents of every match. Select a Claude Code subagent to inspect it, or press Space to move it to Trash. A conversation without a recorded parent or a valid link in `parents.jsonl` stays at the top level.
 
 A conversation preview starts with its five latest messages. Claude Code subagents and nested Codex conversations show their task above a timeline of assistant text and tool calls. Scroll up to load earlier pages and down to return to newer ones. The preview marks whether there is earlier content or you have reached the start. Changing rows discards the page.
 
@@ -195,10 +195,18 @@ Schedules lists your own systemd timers from `~/.config/systemd/user`, with thei
 
 - Settings are stored in `config.toml`. Renames, folder preferences, groups, and Trash are stored in `state.json`.
 - On Linux, config is under `$XDG_CONFIG_HOME/sheepdg` (default `~/.config/sheepdg`) and state is under `$XDG_DATA_HOME/sheepdg` (default `~/.local/share/sheepdg`).
-- Both files are under `~/Library/Application Support/sheepdg` on macOS.
+- On macOS, config and data are under `~/Library/Application Support/sheepdg`.
 - Claude Code transcripts come from `projects/` under `~/.claude`. Override this root with `CLAUDE_CONFIG_DIR`.
 - Codex reads thread metadata from the latest `state_*.sqlite` and from `session_index.jsonl`. It reads transcripts from `sessions/`, `archived_sessions/`, and the paths listed in the database. The default root is `~/.codex`. Override it with `CODEX_HOME`.
 - `PI_CODING_AGENT_DIR`, `PRIME_AGENT_CODING_AGENT_DIR`, `QWEN_HOME`, `CODEBUDDY_CONFIG_DIR`, `QODER_CONFIG_DIR`, and `QODERCN_CONFIG_DIR` move the folders of those agents.
+
+A wrapper can append one JSON object per line to `parents.jsonl` next to `state.json` to link conversations across agents and folders. Use registered lowercase agent IDs and the agents' session IDs.
+
+```json
+{"agent":"codex","id":"019b5c1e-1111-7222-8333-444455556666","parent_agent":"claude","parent_id":"8d7c83ca-be4a-4526-b151-51cb4b00d793"}
+```
+
+A conversation's own parent takes precedence. Invalid lines and links to missing parents are ignored. Press `r` to reload the links manually.
 
 Choose **6 Settings** in Manage to change the language, keep-awake behavior, remaining usage display, and cleanup values. Select a row and press Enter to change it. Changes are saved immediately to `config.toml`. Clear the low-memory threshold to return to the idle time limit. You can also set the top-level `language` to `"en"` for English (the default) or `"zh-TW"` for Traditional Chinese. Manual edits take effect the next time you run sheepdg. This setting also applies to command-line help and cleanup output.
 
@@ -231,6 +239,7 @@ The timer runs `sheepdg cleanup` hourly. Use `sheepdg cleanup --dry-run` to list
 - Closes live Herdr terminals with a `sheepdg` label whose agent can resume and that have reported `idle` or `done` for over 24 hours. This step keeps their conversation records for resuming later.
 - Permanently deletes eligible conversations that have been in Trash for over 30 days. Restore-only Trash entries are skipped.
 - Permanently deletes other Codex conversations last updated over 30 days ago. Claude Code's own `cleanupPeriodDays` setting governs age-based retention for Claude conversations outside Trash.
+- Removes lines from `parents.jsonl` whose child conversation no longer exists.
 
 A closed conversation takes a few seconds to start again. To keep idle conversations open until memory runs short, set `low_memory_mb` in `[cleanup]`, for example `low_memory_mb = 1500`. On Linux, `idle_hours` is then ignored: while less memory than that is available, cleanup closes the conversations that have been idle longest, one at a time, until there is enough. It leaves those that finished in the last 10 minutes. Run the timer more often for this, for example with `OnCalendar=*:0/5`.
 

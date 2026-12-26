@@ -104,7 +104,7 @@ sheepdg 分成左右兩欄。左欄是對話清單，右欄顯示所選對話：
 
 在「改名」、「新增群組」和資料夾瀏覽器的路徑輸入畫面中，可以輸入或貼上文字。用 ←／→ 或 Home／End 移動游標，用 Backspace／Delete 編輯。Enter 儲存，Esc 取消。清空對話名稱再儲存可恢復原本的標題。群組名稱須填寫且不得重複。
 
-`▸3` 表示對話有 3 個收合的子對話。分支對話、子代理和其他由某段對話衍生的對話，都會列在該對話底下，即使工作資料夾不同也一樣。符合標題篩選的子對話會自動展開上層對話。選取 Claude Code 子代理可查看預覽，按空白鍵可將它移至垃圾桶。背景對話的紀錄若沒有寫明上層對話，會留在最上層。
+`▸3` 表示對話有 3 個收合的子對話。分支對話、子代理和其他由某段對話衍生的對話，都會列在該對話底下，即使工作資料夾不同也一樣。符合標題篩選的子對話會自動展開上層對話。選取 Claude Code 子代理可查看預覽，按空白鍵可將它移至垃圾桶。對話本身沒有上層紀錄，且 `parents.jsonl` 沒有有效連結時，對話會留在最上層。
 
 對話預覽先顯示最近五則訊息。Claude Code 子代理和巢狀 Codex 對話則會在助理文字與工具呼叫的時間順序紀錄上方顯示任務。向上捲動可讀取更早的內容，向下捲動可回到較新的內容。預覽會標示是否還有更早的內容，以及是否已到對話開頭。切換選取列時會釋放已讀取的頁面。
 
@@ -195,10 +195,18 @@ Codex 還有重置次數時，按 `3` 或點「使用一次重置」，可先查
 
 - 設定存在 `config.toml`，改名、資料夾偏好、群組及垃圾桶存在 `state.json`。
 - Linux 的設定檔位於 `$XDG_CONFIG_HOME/sheepdg`（預設 `~/.config/sheepdg`），狀態檔位於 `$XDG_DATA_HOME/sheepdg`（預設 `~/.local/share/sheepdg`）。
-- macOS 的兩個檔案都位於 `~/Library/Application Support/sheepdg`。
+- macOS 的設定與資料都位於 `~/Library/Application Support/sheepdg`。
 - Claude Code 的對話紀錄來自 `~/.claude` 下的 `projects/`。可用 `CLAUDE_CONFIG_DIR` 指定其他根目錄。
 - `PI_CODING_AGENT_DIR`、`PRIME_AGENT_CODING_AGENT_DIR`、`QWEN_HOME`、`CODEBUDDY_CONFIG_DIR`、`QODER_CONFIG_DIR` 和 `QODERCN_CONFIG_DIR` 可指定各該代理的資料夾。
 - Codex 對話資訊來自最新的 `state_*.sqlite` 和 `session_index.jsonl`。對話紀錄來自 `sessions/`、`archived_sessions/`，以及資料庫列出的路徑。預設根目錄為 `~/.codex`，可用 `CODEX_HOME` 指定其他路徑。
+
+外部腳本可在 `state.json` 同一資料夾的 `parents.jsonl` 逐行附加 JSON 物件，建立跨代理、跨資料夾的對話連結。請使用已登錄的小寫代理識別碼，以及代理本身的對話識別碼。
+
+```json
+{"agent":"codex","id":"019b5c1e-1111-7222-8333-444455556666","parent_agent":"claude","parent_id":"8d7c83ca-be4a-4526-b151-51cb4b00d793"}
+```
+
+對話本身的上層紀錄優先。無效的行或指向不存在的上層對話的連結會略過。可按 `r` 手動重新讀取連結。
 
 在「管理」選 **6 設定**，可修改語言、保持喚醒、剩餘額度顯示和自動清理數值。選取項目後按 Enter 修改，變更會立刻儲存到 `config.toml`。清空低記憶體門檻即可改用閒置時限。也可以手動修改設定檔最外層的 `language`，`"en"` 為英文（預設），`"zh-TW"` 為繁體中文。手動修改後會在下次執行 sheepdg 時生效。這項設定也適用於命令列說明與清理輸出。
 
@@ -231,6 +239,7 @@ codex_days = 30
 - 關閉有 `sheepdg` 標籤、回報 `idle` 或 `done` 超過 24 小時且仍存活的 Herdr 終端機。這個步驟會保留對話紀錄，之後可繼續對話。
 - 永久刪除在垃圾桶超過 30 天且可永久刪除的對話，跳過只能還原的項目。
 - 永久刪除其他超過 30 天未更新的 Codex 對話。垃圾桶以外的 Claude 對話由 Claude Code 自己的 `cleanupPeriodDays` 設定決定保留期限。
+- 從 `parents.jsonl` 移除子對話已不存在的行。
 
 關閉後的對話要幾秒才能重新開啟。如果想讓閒置對話一直開著，等記憶體不足時才關閉，可在 `[cleanup]` 設定 `low_memory_mb`，例如 `low_memory_mb = 1500`。在 Linux 上，這時會忽略 `idle_hours`：可用記憶體低於這個數字時，才從閒置最久的對話開始逐一關閉，夠用就停。最近 10 分鐘內才結束工作的對話不會關閉。計時器要跑得更頻繁才有用，例如 `OnCalendar=*:0/5`。
 

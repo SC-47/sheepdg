@@ -695,6 +695,18 @@ fn catalog_follows_session_files_and_panes_without_input() {
     .unwrap();
     tui.expect_screen_within("New Codex", timeout);
 
+    let links = fixture.paths.data_dir.join("parents.jsonl");
+    fs::create_dir_all(&fixture.paths.data_dir).unwrap();
+    fs::write(
+        &links,
+        r#"{"agent":"codex","id":"added-codex","parent_agent":"claude","parent_id":"added"}"#,
+    )
+    .unwrap();
+    tui.expect_screen_within("▸1 [Claude] Renamed conversation", timeout);
+    assert!(!tui.parser.screen().contents().contains("New Codex"));
+    fs::write(links, "").unwrap();
+    tui.expect_screen_within("New Codex", timeout);
+
     let shell = fixture.home.join("shell.json");
     let write_shell = |title| {
         let pending = shell.with_extension("tmp");

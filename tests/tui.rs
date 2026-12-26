@@ -1463,6 +1463,96 @@ fn a_parent_cycle_keeps_every_conversation_reachable() {
 }
 
 #[test]
+fn linked_codex_run_shows_its_steps_under_claude() {
+    use serde_json::json;
+
+    struct NoTerminals;
+    impl Herdr for NoTerminals {
+        fn live_terminals(&self) -> sheepdg::error::Result<Vec<HcTerminal>> {
+            Ok(vec![])
+        }
+
+        fn start(&self, _: StartTerminal<'_>) -> sheepdg::error::Result<OpenedTerminal> {
+            panic!("unexpected launch")
+        }
+    }
+
+    let fixture = tempfile::tempdir_in(".").unwrap();
+    let home = fixture.path().canonicalize().unwrap();
+    let paths = Paths::new(home.clone(), &home, &home);
+    let claude = paths.agent_home(Agent::Claude).join("projects/work");
+    let codex = paths.agent_home(Agent::Codex).join("sessions");
+    for dir in [&claude, &codex, &paths.data_dir] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    fs::write(
+        claude.join("lead.jsonl"),
+        json!({
+            "type":"user","sessionId":"lead","cwd":"/fixture/work",
+            "message":{"content":"Review the release"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let rollout = [
+        json!({"type":"session_meta","payload":{"id":"run","cwd":"/fixture/checkout"}}),
+        json!({"type":"event_msg","payload":{"type":"user_message","message":"Check the tests"}}),
+        json!({"type":"response_item","payload":{"type":"function_call","name":"exec_command",
+            "arguments":{"cmd":"cargo test\n# second line"}}}),
+        json!({"type":"event_msg","payload":{"type":"agent_message","message":"All tests passed."}}),
+    ];
+    fs::write(
+        codex.join("run.jsonl"),
+        rollout
+            .iter()
+            .map(|row| format!("{row}\n"))
+            .collect::<String>(),
+    )
+    .unwrap();
+    fs::write(
+        paths.data_dir.join("parents.jsonl"),
+        r#"{"agent":"codex","id":"run","parent_agent":"claude","parent_id":"lead"}"#,
+    )
+    .unwrap();
+    let mut app = App::new(
+        Catalog::load(&paths, &NoTerminals).unwrap(),
+        "/fixture".into(),
+    );
+    assert_eq!(tree(&app), [("lead".into(), 0)]);
+    select(&mut app, "lead");
+    assert!(
+        matches!(app.selected(), Some(Row::Conversation { entry, .. }) if entry.child_count == 1)
+    );
+    press(&mut app, [KeyCode::Right]);
+    assert_eq!(tree(&app), [("lead".into(), 0), ("run".into(), 1)]);
+    press(&mut app, [KeyCode::Left]);
+    assert_eq!(tree(&app), [("lead".into(), 0)]);
+    press(&mut app, [KeyCode::Right]);
+    select(&mut app, "run");
+    insta::assert_snapshot!("linked_codex_run", screen(&mut app, 100, 14));
+
+    press(&mut app, [KeyCode::Char(' '), KeyCode::Char('3')]);
+    let Some(Action::Trash(key, false, true)) = app.key(KeyCode::Char('1')) else {
+        panic!("expected a restore-only trash action");
+    };
+    Store::new(&paths)
+        .update(|state| {
+            state.trash_with_policy(&key, 1, true);
+            Ok(())
+        })
+        .unwrap();
+    let mut app = App::new(
+        Catalog::load(&paths, &NoTerminals).unwrap(),
+        "/fixture".into(),
+    );
+    assert_eq!(tree(&app), [("lead".into(), 0)]);
+    select(&mut app, "lead");
+    assert!(
+        matches!(app.selected(), Some(Row::Conversation { entry, .. }) if entry.child_count == 0)
+    );
+}
+
+#[test]
 fn subagent_preview_and_trash() {
     use serde_json::json;
 
