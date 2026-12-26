@@ -114,11 +114,13 @@ The title and folder filter runs locally. Hidden folders, Trash, and incognito a
 
 Open a row's menu and press the number for the action.
 
+A row's menu contains actions on that row's object (group, folder, conversation, subagent, or terminal). Program wide actions are in Manage, opened with `m`.
+
 | Menu | Choices |
 | --- | --- |
-| Conversation | **1** Open or resume · **2** Rename · **3** Move to Trash · **4** Manage |
+| Conversation | **1** Open or resume · **2** Rename · **3** Move to Trash |
 | Shell | **1** Focus terminal · **2** Close terminal after confirmation |
-| Folder | **1** New conversation · **2** Pin or unpin · **3** Hide · **4** Manage |
+| Folder | **1** New conversation · **2** Pin or unpin · **3** Hide |
 | New conversation | **1** Claude · **2** Codex · **3** Incognito Claude · **4** Incognito Codex · **5** Bash · **6** and later, other installed agents |
 | Subagent actions | **1** Move to Trash |
 | Manage | **1** Open a folder · **2** Hidden folders · **3** Trash · **4** Keyboard shortcuts · **5** Close idle conversations · **6** Settings |

@@ -330,7 +330,6 @@ pub mod text {
         CLOSE_SHELL_WARNING => "Running commands will stop", "執行中的指令將停止";
         SHELL_CLOSED => "Terminal closed", "終端機已關閉";
         MOVE_TO_TRASH => "Move to Trash", "移至垃圾桶";
-        MANAGE => "Manage", "管理";
         FOLDER_MENU => " Folder actions ", " 資料夾操作 ";
         NEW => "New conversation", "開新對話";
         UNPIN => "Unpin", "取消釘選";

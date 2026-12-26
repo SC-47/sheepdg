@@ -230,7 +230,6 @@ impl App {
             .option(text::HIDE.get(), |_| {
                 Some(Action::Folder(hidden, FolderAction::Hide))
             })
-            .option(text::MANAGE.get(), |app| app.open_menu(app.manage_menu()))
     }
 
     pub(super) fn new_menu(&self, folder: PathBuf) -> Menu {
@@ -358,7 +357,6 @@ fn conversation_menu(entry: &ListedConversation<'_>) -> Menu {
     menu.option(open.get(), |app| app.open_conversation(opened))
         .option(text::RENAME.get().trim(), |app| app.open_menu(rename))
         .option(text::MOVE_TO_TRASH.get(), |app| app.open_menu(trash))
-        .option(text::MANAGE.get(), |app| app.open_menu(app.manage_menu()))
 }
 
 fn confirm_deletion(

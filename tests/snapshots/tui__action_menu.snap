@@ -11,9 +11,9 @@ Search titles and folders
 │1  Resume conversation          ││Codex                                       │
 │2  Rename                       ││The draft is ready.                         │
 │3  Move to Trash                ││                                            │
-│4  Manage                       ││                                            │
 │0  Cancel                       ││                                            │
 └────────────────────────────────┘│                                            │
+│                                ││                                            │
 │                                ││                                            │
 └────────────────────────────────┘└────────────────────────────────────────────┘
 Number Select  0/Esc Cancel
