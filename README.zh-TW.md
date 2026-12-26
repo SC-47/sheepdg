@@ -169,9 +169,9 @@ sheepdg 只從預設資料夾讀取這些代理的紀錄，不會刪除。將對
 
 ## 使用額度
 
-主清單右下角空間足夠時會顯示剩餘額度。啟動時及每五分鐘更新一次。在「設定」關閉「顯示剩餘額度」即可停止自動讀取。
+主清單底部兩行快捷鍵提示的右側最多顯示兩個代理的額度，順序與額度明細相同。每個時段都有長條與百分比。空間不足時，該行先省略長條，再省略整組額度。剩餘量低於 25% 時長條變黃，低於 10% 時變紅。啟動時及每五分鐘更新一次。在「設定」關閉「顯示右下角額度」即可隱藏並停止自動讀取。
 
-在主清單按 `gu` 可查看 Claude 與 Codex 各項訂閱額度的剩餘量和重置時間。Fable 這類有獨立額度的模型會分開列出。按 Enter 或空白鍵切換「剩餘」與「已用」，sheepdg 會記住選擇。數字來自 `claude -p /usage` 和 `codex app-server`，使用這兩個指令目前登入的帳號，不會送出模型請求。
+在主清單按 `gu` 可查看 Claude 與 Codex 各項訂閱額度的剩餘量和重置時間。剩餘低於 25% 時，視窗名稱、長條與百分比會以粗體顯示，百分比後加上 ` !`；低於 10% 時加上 ` !!`。兩種狀態也會使用終端主題的黃色。空間不足而移除長條時仍會保留標記。Fable 這類有獨立額度的模型會分開列出。在額度明細按 Enter 或空白鍵，或在「設定」修改「額度顯示」，即可切換剩餘量與已使用量。兩處共用儲存的選擇，預設顯示剩餘量。數字來自 `claude -p /usage` 和 `codex app-server`，使用這兩個指令目前登入的帳號，不會送出模型請求。
 
 Codex 還有重置次數時，按 `3` 或點「使用一次重置」，可先查看各項額度已用多少，再確認是否重置。使用後無法復原。如果無法確認結果，在同一頁再試一次不會多用一次重置。成功讀到 Claude 的額度時，按 `2` 或點「開啟 Claude Code 的額度重置」，確認後會在右側開啟 `/limit-reset`。依你的方案，Claude Code 可能會立刻使用一次重置。
 
@@ -193,14 +193,14 @@ Codex 還有重置次數時，按 `3` 或點「使用一次重置」，可先查
 
 ## 設定與資料
 
-- 設定存在 `config.toml`，改名、資料夾偏好、群組及垃圾桶存在 `state.json`。
+- 設定存在 `config.toml`，額度顯示模式、改名、資料夾偏好、群組及垃圾桶存在 `state.json`。
 - Linux 的設定檔位於 `$XDG_CONFIG_HOME/sheepdg`（預設 `~/.config/sheepdg`），狀態檔位於 `$XDG_DATA_HOME/sheepdg`（預設 `~/.local/share/sheepdg`）。
 - macOS 的設定與資料都位於 `~/Library/Application Support/sheepdg`。
 - Claude Code 的對話紀錄來自 `~/.claude` 下的 `projects/`。可用 `CLAUDE_CONFIG_DIR` 指定其他根目錄。
 - `PI_CODING_AGENT_DIR`、`PRIME_AGENT_CODING_AGENT_DIR`、`QWEN_HOME`、`CODEBUDDY_CONFIG_DIR`、`QODER_CONFIG_DIR` 和 `QODERCN_CONFIG_DIR` 可指定各該代理的資料夾。
 - Codex 對話資訊來自最新的 `state_*.sqlite` 和 `session_index.jsonl`。對話紀錄來自 `sessions/`、`archived_sessions/`，以及資料庫列出的路徑。預設根目錄為 `~/.codex`，可用 `CODEX_HOME` 指定其他路徑。
 
-在「管理」選 **6 設定**，可修改語言、保持喚醒、剩餘額度顯示和自動清理數值。選取項目後按 Enter 修改，變更會立刻儲存到 `config.toml`。清空低記憶體門檻即可改用閒置時限。也可以手動修改設定檔最外層的 `language`，`"en"` 為英文（預設），`"zh-TW"` 為繁體中文。手動修改後會在下次執行 sheepdg 時生效。這項設定也適用於命令列說明與清理輸出。
+在「管理」選 **6 設定**，可修改語言、保持喚醒、右下角額度開關、額度顯示模式和自動清理數值。選取項目後按 Enter 修改，變更會立刻儲存。額度顯示模式存於 `state.json`，其他設定存於 `config.toml`。清空低記憶體門檻即可改用閒置時限。也可以手動修改設定檔最外層的 `language`，`"en"` 為英文（預設），`"zh-TW"` 為繁體中文。手動修改後會在下次執行 sheepdg 時生效。這項設定也適用於命令列說明與清理輸出。
 
 以下是預設值：
 

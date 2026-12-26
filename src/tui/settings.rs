@@ -12,7 +12,7 @@ pub(super) struct Settings;
 
 impl Page for Settings {
     fn len(&self, _: &App) -> usize {
-        7
+        8
     }
 
     fn key(&self, app: &mut App, shortcut: Shortcut, _: KeyCode) -> Option<Action> {
@@ -26,14 +26,15 @@ impl Page for Settings {
             }),
             1 => Setting::KeepAwake(!app.keep_awake),
             2 => Setting::UsageCorner(!app.usage_corner),
+            3 => return Some(app.toggle_usage_mode()),
             row => {
                 app.menu = Some(match row {
-                    3 => number(
+                    4 => number(
                         text::CLEANUP_IDLE_HOURS,
                         app.cleanup.idle_hours,
                         Setting::IdleHours,
                     ),
-                    4 => Menu::new(text::CLEANUP_LOW_MEMORY_MB)
+                    5 => Menu::new(text::CLEANUP_LOW_MEMORY_MB)
                         .note(text::CLEAR_LOW_MEMORY)
                         .input(
                             app.cleanup
@@ -52,12 +53,12 @@ impl Page for Settings {
                                 checked(app, value.map(|mb| Setting::LowMemoryMb(Some(mb))))
                             },
                         ),
-                    5 => number(
+                    6 => number(
                         text::CLEANUP_TRASH_DAYS,
                         app.cleanup.trash_days,
                         Setting::TrashDays,
                     ),
-                    6 => number(
+                    7 => number(
                         text::CLEANUP_CODEX_DAYS,
                         app.cleanup.codex_days,
                         Setting::CodexDays,
@@ -85,6 +86,11 @@ impl Page for Settings {
         } else {
             text::USAGE_CORNER_OFF
         };
+        let mode = if app.usage_shows_used() {
+            text::USAGE_SHOWS_USED
+        } else {
+            text::USAGE_SHOWS_REMAINING
+        };
         let label = |name: Translation<&str>, value: &str| format!("{}: {value}", name.get());
         let cleanup = app.cleanup;
         let memory = cleanup
@@ -94,6 +100,7 @@ impl Page for Settings {
             label(text::SETTING_LANGUAGE, Language::current().code()),
             awake.get().into(),
             corner.get().into(),
+            mode.get().into(),
             label(text::CLEANUP_IDLE_HOURS, &cleanup.idle_hours.to_string()),
             label(text::CLEANUP_LOW_MEMORY_MB, &memory),
             label(text::CLEANUP_TRASH_DAYS, &cleanup.trash_days.to_string()),

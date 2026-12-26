@@ -1,7 +1,6 @@
 //! The page with each agent's subscription limits.
 
 use std::{
-    fmt::Write as _,
     sync::mpsc::{Receiver, TryRecvError},
     time::{Duration, Instant},
 };
@@ -58,8 +57,7 @@ impl Page for Usage {
         match (shortcut, key) {
             (Shortcut::Reload, _) => return Some(Action::RefreshUsage),
             (Shortcut::Enter | Shortcut::Menu, _) => {
-                app.usage.show_used = !app.usage.show_used;
-                return Some(Action::SaveUsageMode(app.usage.show_used));
+                return Some(app.toggle_usage_mode());
             }
             (Shortcut::Number, KeyCode::Char('3')) => app.usage_reset_menu(Agent::Codex),
             (Shortcut::Number, KeyCode::Char('2')) => app.usage_reset_menu(Agent::Claude),
@@ -110,37 +108,136 @@ impl App {
         None
     }
 
-    pub(super) fn remaining_usage(&self) -> String {
-        let mut summary = String::new();
-        if !self.usage_corner {
-            return summary;
+    pub(super) fn usage_shows_used(&self) -> bool {
+        self.usage.show_used
+    }
+
+    pub(super) fn toggle_usage_mode(&mut self) -> Action {
+        self.usage.show_used = !self.usage.show_used;
+        Action::SaveUsageMode(self.usage.show_used)
+    }
+
+    pub(super) fn draw_usage_corner(&self, frame: &mut Frame<'_>, area: Rect, hints: [usize; 2]) {
+        let mut rows = self.usage.rows.iter().filter_map(|row| match &row.limits {
+            Ok(Some(limits)) if !limits.is_empty() => Some((row.agent, limits.as_slice())),
+            _ => None,
+        });
+        let Some(first) = rows.next() else {
+            return;
+        };
+        let second = rows.next();
+        let mode = if self.usage.show_used {
+            text::USAGE_MODE_USED
+        } else {
+            text::USAGE_MODE_REMAINING
+        };
+        let mode = Line::from(vec![Span::raw(mode.get()).dim(), Span::raw("  ")]);
+        let rooms = hints.map(|hint| usize::from(area.width).saturating_sub(hint + 2));
+        let mode_width = mode.width();
+        let first_room = rooms[0].saturating_sub(mode_width);
+        let fit = |(agent, limits), room, padding| {
+            if room == 0 {
+                return None;
+            }
+            [true, false]
+                .into_iter()
+                .map(|bars| self.usage_block(agent, limits, padding, bars))
+                .find(|block| block.width() <= room)
+        };
+
+        let blocks = match second {
+            Some(second) => {
+                let shared = first_room.min(rooms[1]);
+                let first_name = Span::raw(first.0.name()).width();
+                let second_name = Span::raw(second.0.name()).width();
+                match (
+                    fit(first, shared, second_name.saturating_sub(first_name)),
+                    fit(second, shared, first_name.saturating_sub(second_name)),
+                ) {
+                    (Some(first), Some(second)) => [Some(first), Some(second)],
+                    _ => match fit(first, first_room, 0) {
+                        Some(first) => [Some(first), None],
+                        None => [None, fit(second, rooms[1].saturating_sub(mode_width), 0)],
+                    },
+                }
+            }
+            None => [fit(first, first_room, 0), None],
+        };
+        let Some(width) = blocks.iter().flatten().map(Line::width).max() else {
+            return;
+        };
+        let x = area.right() - width as u16;
+        let y = area.bottom() - 2;
+        let mode_y = y + u16::from(blocks[0].is_none());
+        let mode_width = mode_width as u16;
+        frame.render_widget(mode, Rect::new(x - mode_width, mode_y, mode_width, 1));
+        for (offset, block) in blocks.into_iter().enumerate() {
+            if let Some(block) = block {
+                frame.render_widget(block, Rect::new(x, y + offset as u16, width as u16, 1));
+            }
         }
-        for row in &self.usage.rows {
-            let Ok(Some(limits)) = &row.limits else {
-                continue;
+    }
+
+    fn usage_block<'a>(
+        &self,
+        agent: Agent,
+        limits: &'a [Limit],
+        padding: usize,
+        bars: bool,
+    ) -> Line<'a> {
+        let spans_per_limit = if bars { 6 } else { 4 };
+        let mut spans =
+            Vec::with_capacity(1 + limits.len() * spans_per_limit + usize::from(padding > 0));
+        spans.push(Span::styled(agent.name(), Style::new().bold()));
+        if padding > 0 {
+            spans.push(Span::raw(" ".repeat(padding)));
+        }
+        for limit in limits {
+            let label = if let Some(model) = &limit.model {
+                Span::raw(model.as_str())
+            } else {
+                Span::raw(match limit.window {
+                    Window::Session => text::USAGE_SHORT_SESSION.get().into(),
+                    Window::Week => text::USAGE_SHORT_WEEK.get().into(),
+                    Window::Hours(hours) => text::usage_short_hours(hours).get(),
+                })
             };
-            if limits.is_empty() {
-                continue;
+            let (percent, remaining) = self.usage_shares(limit);
+            let warning = if remaining < 10 {
+                " !!"
+            } else if remaining < 25 {
+                " !"
+            } else {
+                ""
+            };
+            let low = !warning.is_empty();
+            spans.extend([Span::raw("  "), label]);
+            if bars {
+                spans.extend([Span::raw(" "), usage_bar(5, percent, low)]);
             }
-            if !summary.is_empty() {
-                summary.push_str("  ");
-            }
-            summary.push_str(row.agent.name());
-            for (index, limit) in limits.iter().enumerate() {
-                summary.push_str(if index == 0 { " " } else { " · " });
-                if let Some(model) = &limit.model {
-                    let _ = write!(summary, "{model} ");
-                }
-                let left = 100u8.saturating_sub(limit.used_percent);
-                match limit.window {
-                    Window::Session => summary.push_str(text::USAGE_SHORT_SESSION.get()),
-                    Window::Week => summary.push_str(text::USAGE_SHORT_WEEK.get()),
-                    Window::Hours(hours) => summary.push_str(&text::usage_short_hours(hours).get()),
-                }
-                let _ = write!(summary, " {left}%");
-            }
+            spans.push(Span::styled(
+                format!(" {percent}%{warning}"),
+                if low {
+                    Style::new().bold()
+                } else {
+                    Style::default()
+                },
+            ));
         }
-        summary
+        Line::from(spans)
+    }
+
+    fn usage_shares(&self, limit: &Limit) -> (u8, u8) {
+        let used = limit.used_percent.min(100);
+        let remaining = 100 - used;
+        (
+            if self.usage.show_used {
+                used
+            } else {
+                remaining
+            },
+            remaining,
+        )
     }
 
     pub fn usage_working(&self) -> bool {
@@ -295,7 +392,10 @@ impl App {
             if matches!(row.limits, Ok(None)) {
                 continue;
             }
-            lines.push(Line::from(row.agent.name()).bold());
+            lines.push(Line::from(Span::styled(
+                row.agent.name(),
+                Style::new().bold(),
+            )));
             let limits = match &row.limits {
                 Ok(limits) => limits.as_deref().unwrap_or_default(),
                 Err(error) => {
@@ -313,7 +413,7 @@ impl App {
             models.dedup();
             for model in models {
                 lines.push(Line::from(vec![
-                    Span::raw(format!("  {model}")).bold().magenta(),
+                    Span::styled(format!("  {model}"), Style::default()),
                     Span::raw(format!("  {}", text::USAGE_SEPARATE.get())).dim(),
                 ]));
                 lines.extend(
@@ -397,26 +497,41 @@ impl App {
     }
 
     fn limit_line(&self, limit: &Limit) -> Line<'static> {
-        let left = 100 - limit.used_percent;
-        let used = limit.used_percent;
-        let (percent, label) = if self.usage.show_used {
-            (used, text::usage_used(format_args!("{used:>3}")))
+        let (percent, remaining) = self.usage_shares(limit);
+        let padded = format_args!("{percent:>3}");
+        let label = if self.usage.show_used {
+            text::usage_used(padded)
         } else {
-            (left, text::usage_left(format_args!("{left:>3}")))
+            text::usage_left(padded)
         };
-        let color = match left {
-            0..=10 => Color::Red,
-            11..=30 => Color::Yellow,
-            _ => Color::Green,
-        };
-        let filled = (usize::from(percent) * BAR).div_ceil(100);
         let window = limit_window(limit);
         let padding = 10_usize.saturating_sub(Line::from(window.as_str()).width());
+        let warning = if remaining < 10 {
+            " !!"
+        } else if remaining < 25 {
+            " !"
+        } else {
+            ""
+        };
+        let low = !warning.is_empty();
         let mut spans = vec![
-            Span::raw(format!("    {window}{}", " ".repeat(padding))),
-            Span::styled("█".repeat(filled), Style::new().fg(color)),
-            Span::raw("░".repeat(BAR - filled)).dim(),
-            Span::styled(format!("  {}", label.get()), Style::new().fg(color)),
+            Span::styled(
+                format!("    {window}{}", " ".repeat(padding)),
+                if low {
+                    Style::new().bold()
+                } else {
+                    Style::default()
+                },
+            ),
+            usage_bar(BAR, percent, low),
+            Span::styled(
+                format!("  {}{warning}", label.get()),
+                if low {
+                    Style::new().bold()
+                } else {
+                    Style::default()
+                },
+            ),
         ];
         let resets = limit.resets.as_ref().map(|resets| match resets {
             Reset::Text(at) => at.clone(),
@@ -426,6 +541,27 @@ impl App {
             spans.push(Span::raw(format!("  {}", text::usage_resets(at).get())).dim());
         }
         Line::from(spans)
+    }
+}
+
+fn usage_bar(cells: usize, percent: u8, low: bool) -> Span<'static> {
+    const PARTIAL: [char; 8] = ['░', '▏', '▎', '▍', '▌', '▋', '▊', '▉'];
+    let eighths = (usize::from(percent) * cells * 8 + 50) / 100;
+    let bar: String = (0..cells)
+        .map(|cell| match eighths.saturating_sub(cell * 8) {
+            8.. => '█',
+            partial => PARTIAL[partial],
+        })
+        .collect();
+    let span = if low {
+        Span::raw(bar).fg(Color::Yellow)
+    } else {
+        Span::raw(bar)
+    };
+    if low {
+        span.bold()
+    } else {
+        span
     }
 }
 

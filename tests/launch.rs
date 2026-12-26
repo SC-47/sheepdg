@@ -216,10 +216,14 @@ printf '%s\n' "$*" >> "$HOME/codex.log"
     }
 
     fn start_with_title(&self, title: &str) -> Tui {
+        self.start_at_width(title, 100)
+    }
+
+    fn start_at_width(&self, title: &str, cols: u16) -> Tui {
         let pty = native_pty_system()
             .openpty(PtySize {
                 rows: 24,
-                cols: 100,
+                cols,
                 pixel_width: 0,
                 pixel_height: 0,
             })
@@ -272,7 +276,7 @@ printf '%s\n' "$*" >> "$HOME/codex.log"
             writer,
             output,
             pending: Vec::new(),
-            parser: vt100::Parser::new(vt100::Parser::DEFAULT_ROWS, 100.try_into().unwrap(), 0),
+            parser: vt100::Parser::new(vt100::Parser::DEFAULT_ROWS, cols.try_into().unwrap(), 0),
         };
         tui.expect_screen(title);
         tui
@@ -620,9 +624,14 @@ fn usage_opens_claude_reset_in_the_selected_folder() {
     )
     .unwrap();
     fs::set_permissions(claude, fs::Permissions::from_mode(0o700)).unwrap();
-    let mut tui = fixture.start();
-    tui.expect_screen("Claude 5h 89%");
+    let mut tui = fixture.start_at_width("Live Chat", 130);
+    tui.expect_screen("Remaining  Claude  Session ████▌ 89%");
+    tui.send("m6jjj\r");
+    tui.expect_screen("Usage shows: used");
+    tui.send("\x1b");
+    tui.expect_screen("Used  Claude  Session ▌░░░░ 11%");
     tui.send("gu");
+    tui.expect_screen("Usage limits: used");
     tui.expect_screen("2  Open Claude Code's limit reset");
     tui.send("2");
     tui.expect_screen("/limit-reset");
@@ -636,6 +645,12 @@ fn usage_opens_claude_reset_in_the_selected_folder() {
         .contains("Folders and conversations"));
     tui.back_to_list();
     tui.quit();
+    assert!(
+        sheepdg::Store::new(&fixture.paths)
+            .load()
+            .unwrap()
+            .usage_shows_used
+    );
     let calls = fixture.calls();
     let call = calls.iter().find(|call| call[0] == "run").unwrap();
     let id = &call[call.len() - 2];

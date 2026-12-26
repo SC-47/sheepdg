@@ -193,23 +193,19 @@ impl App {
             };
             lines.extend(key_hints(footer.get(), &self.keys));
         }
-        let corner = Line::from(if self.page.is_none() {
-            self.remaining_usage()
-        } else {
-            String::new()
-        });
-        let width = corner.width();
-        let fits = lines
-            .last()
-            .is_some_and(|hint| hint.width() + 2 + width <= usize::from(area.width));
-        let visible = lines.len() <= usize::from(area.height);
+        let hints = match lines.as_slice() {
+            [.., first, second]
+                if self.page.is_none()
+                    && self.usage_corner
+                    && lines.len() == usize::from(area.height) =>
+            {
+                Some([first.width(), second.width()])
+            }
+            _ => None,
+        };
         frame.render_widget(Paragraph::new(lines), area);
-        if width > 0 && fits && visible {
-            let width = width as u16;
-            frame.render_widget(
-                corner,
-                Rect::new(area.right() - width, area.bottom() - 1, width, 1),
-            );
+        if let Some(hints) = hints {
+            self.draw_usage_corner(frame, area, hints);
         }
     }
 

@@ -169,9 +169,9 @@ These agents are tested with sample files made from their source code or documen
 
 ## Usage limits
 
-The bottom right of the main list shows remaining usage when it fits. Usage refreshes at startup and every five minutes. Turn off **Show remaining usage** in Settings to stop automatic reads.
+The two hint lines at the bottom of the main list show usage for up to two agents, in the same order as the usage page. Each window shows a bar and a percentage. When less than 25% remains, the window is bold and ends in ` !`; below 10%, it ends in ` !!`. Both states also use the terminal theme's yellow. When space is tight, bars drop first while the markers remain. Usage refreshes at startup and every five minutes. Turn off **Show usage corner** in Settings to hide it and stop automatic reads.
 
-Press `gu` from the main list to see how much of each Claude and Codex subscription limit is left, and when it resets. A model with its own limit, such as Fable, is listed separately. Press Enter or Space to switch between what is left and what is used. sheepdg remembers the choice. The numbers come from `claude -p /usage` and `codex app-server`, which use the accounts those commands are signed in to and send no model requests.
+Press `gu` from the main list to see how much of each Claude and Codex subscription limit is left, and when it resets. A model with its own limit, such as Fable, is listed separately. Press Enter or Space on the usage page or change **Usage shows** in Settings to switch between remaining and used. Both views share the saved choice and default to remaining. The numbers come from `claude -p /usage` and `codex app-server`, which use the accounts those commands are signed in to and send no model requests.
 
 When Codex has a reset available, press `3` or click **Use a reset** to review how much of each limit is used before confirming. Using a reset cannot be undone. If sheepdg cannot confirm the result, retrying from the page will not use a second reset. When Claude's limits are available, press `2` or click its reset option to confirm opening `/limit-reset` in the right pane. Depending on your plan, Claude Code may use a reset right away.
 
@@ -193,14 +193,14 @@ Schedules lists your own systemd timers from `~/.config/systemd/user`, with thei
 
 ## Config and data
 
-- Settings are stored in `config.toml`. Renames, folder preferences, groups, and Trash are stored in `state.json`.
+- Settings are stored in `config.toml`. The usage mode, renames, folder preferences, groups, and Trash are stored in `state.json`.
 - On Linux, config is under `$XDG_CONFIG_HOME/sheepdg` (default `~/.config/sheepdg`) and state is under `$XDG_DATA_HOME/sheepdg` (default `~/.local/share/sheepdg`).
 - On macOS, config and data are under `~/Library/Application Support/sheepdg`.
 - Claude Code transcripts come from `projects/` under `~/.claude`. Override this root with `CLAUDE_CONFIG_DIR`.
 - Codex reads thread metadata from the latest `state_*.sqlite` and from `session_index.jsonl`. It reads transcripts from `sessions/`, `archived_sessions/`, and the paths listed in the database. The default root is `~/.codex`. Override it with `CODEX_HOME`.
 - `PI_CODING_AGENT_DIR`, `PRIME_AGENT_CODING_AGENT_DIR`, `QWEN_HOME`, `CODEBUDDY_CONFIG_DIR`, `QODER_CONFIG_DIR`, and `QODERCN_CONFIG_DIR` move the folders of those agents.
 
-Choose **6 Settings** in Manage to change the language, keep-awake behavior, remaining usage display, and cleanup values. Select a row and press Enter to change it. Changes are saved immediately to `config.toml`. Clear the low-memory threshold to return to the idle time limit. You can also set the top-level `language` to `"en"` for English (the default) or `"zh-TW"` for Traditional Chinese. Manual edits take effect the next time you run sheepdg. This setting also applies to command-line help and cleanup output.
+Choose **6 Settings** in Manage to change the language, keep-awake behavior, usage corner visibility, usage mode, and cleanup values. Select a row and press Enter to change it. Changes are saved immediately. The usage mode is stored in `state.json` and the other settings in `config.toml`. Clear the low-memory threshold to return to the idle time limit. You can also set the top-level `language` to `"en"` for English (the default) or `"zh-TW"` for Traditional Chinese. Manual edits take effect the next time you run sheepdg. This setting also applies to command-line help and cleanup output.
 
 These are the defaults:
 

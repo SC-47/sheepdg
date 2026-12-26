@@ -1743,56 +1743,109 @@ fn preview_pages_in_both_directions_and_resets_on_selection_change() {
 }
 
 #[test]
-fn remaining_usage_fits_after_the_bottom_hints() {
+fn usage_corner_fits_both_footer_hints_and_shares_the_saved_mode() {
     use sheepdg::usage::{Limit, Usage, Window};
 
-    let mut app = app(0, false, false);
-    let footer = |app: &mut App, width| screen(app, width, 12).lines().last().unwrap().to_owned();
-    let empty = footer(&mut app, 110);
-    let limit = |window, used_percent| Limit {
+    let mut app = app_with_state(
+        0,
+        false,
+        false,
+        State::default(),
+        Language::TraditionalChinese,
+    );
+    let footer = |app: &mut App, width| {
+        screen(app, width, 12)
+            .lines()
+            .skip(10)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let empty = footer(&mut app, 145);
+    let empty_narrow = footer(&mut app, 62);
+    let limit = |window, model: Option<&str>, used_percent| Limit {
         window,
-        model: None,
+        model: model.map(str::to_owned),
         used_percent,
         resets: None,
     };
+    let codex = || Usage {
+        agent: Agent::Codex,
+        limits: Ok(Some(vec![
+            limit(Window::Session, None, 79),
+            limit(Window::Week, None, 12),
+        ])),
+        reset_credits: None,
+    };
+    app.show_usage(codex());
+    assert!(footer(&mut app, 145)
+        .lines()
+        .next()
+        .unwrap()
+        .contains("剩餘  Codex"));
+    assert_eq!(footer(&mut app, 145).lines().last(), empty.lines().last());
     app.show_usage(Usage {
         agent: Agent::Claude,
         limits: Ok(Some(vec![
-            limit(Window::Session, 38),
-            limit(Window::Week, 20),
+            limit(Window::Session, None, 18),
+            limit(Window::Week, None, 93),
+            limit(Window::Week, Some("Fable"), 82),
         ])),
         reset_credits: None,
     });
     app.show_usage(Usage {
-        agent: Agent::Codex,
-        limits: Ok(Some(vec![limit(Window::Session, 9)])),
-        reset_credits: None,
+        agent: Agent::Gemini,
+        ..codex()
     });
-    insta::assert_snapshot!("usage_corner", footer(&mut app, 110));
-    assert_eq!(footer(&mut app, 62), empty);
-    app.show_usage(Usage {
-        agent: Agent::Codex,
-        limits: Err("offline".into()),
-        reset_credits: None,
-    });
-    assert!(footer(&mut app, 110).ends_with("Claude 5h 62% · 7d 80%"));
-    app.show_usage(Usage {
-        agent: Agent::Claude,
-        limits: Err("offline".into()),
-        reset_credits: None,
-    });
-    assert_eq!(footer(&mut app, 110), empty);
+    assert!(footer(&mut app, 145).contains("7% !!"));
+    assert!(footer(&mut app, 145).contains("18% !"));
+    insta::assert_snapshot!("usage_corner", footer(&mut app, 145));
+    insta::assert_snapshot!("usage_corner_narrow", footer(&mut app, 124));
+    let single = footer(&mut app, 88);
+    assert!(!single.lines().next().unwrap().contains("Claude"));
+    assert!(single
+        .lines()
+        .last()
+        .unwrap()
+        .ends_with("剩餘  Codex  階段 21% !  週 88%"));
+    assert_eq!(footer(&mut app, 62), empty_narrow);
+
+    press(
+        &mut app,
+        [
+            KeyCode::Char('m'),
+            KeyCode::Char('6'),
+            KeyCode::Down,
+            KeyCode::Down,
+            KeyCode::Down,
+        ],
+    );
+    assert_eq!(app.key(KeyCode::Enter), Some(Action::SaveUsageMode(true)));
+    assert!(screen(&mut app, 80, 14).contains("額度顯示：已使用"));
+    press(&mut app, [KeyCode::Esc]);
+    insta::assert_snapshot!("usage_corner_used", footer(&mut app, 145));
+
+    press(&mut app, [KeyCode::Char('g')]);
+    assert_eq!(app.key(KeyCode::Char('u')), Some(Action::RefreshUsage));
+    assert!(screen(&mut app, 80, 16).contains("使用額度：已用"));
+    assert_eq!(app.key(KeyCode::Enter), Some(Action::SaveUsageMode(false)));
+    press(&mut app, [KeyCode::Esc]);
+    assert!(footer(&mut app, 145).contains("剩餘  Claude"));
+
+    for agent in [Agent::Claude, Agent::Codex, Agent::Gemini] {
+        app.show_usage(Usage {
+            agent,
+            limits: Err("offline".into()),
+            reset_credits: None,
+        });
+    }
+    assert_eq!(footer(&mut app, 145), empty);
 
     let mut app = app.with_config(&Config {
         usage_corner: false,
         ..Config::default()
     });
-    app.show_usage(Usage {
-        agent: Agent::Claude,
-        limits: Ok(Some(vec![limit(Window::Session, 38)])),
-        reset_credits: None,
-    });
-    assert_eq!(footer(&mut app, 110), empty);
+    app.show_usage(codex());
+    assert_eq!(footer(&mut app, 145), empty);
 }
 
 #[test]
@@ -1800,7 +1853,7 @@ fn settings_page_shows_current_values() {
     let mut app = app(0, false, false);
     press(&mut app, [KeyCode::Char('m'), KeyCode::Char('6')]);
     insta::assert_snapshot!("settings_page", screen(&mut app, 80, 14));
-    assert!(screen(&mut app, 80, 14).contains("Show remaining usage: on"));
+    assert!(screen(&mut app, 80, 14).contains("Show usage corner: on"));
 }
 
 #[test]
@@ -1826,6 +1879,7 @@ fn settings_edits_save_individual_values_and_preserve_config_comments() {
         None
     );
     assert!(!app.usage_working());
+    press(&mut app, [KeyCode::Down]);
 
     press(
         &mut app,
@@ -1903,6 +1957,9 @@ fn usage_page_separates_model_limits_and_switches_between_left_and_used() {
         ])),
         reset_credits: None,
     });
+    let page = screen(&mut app, 80, 16);
+    assert!(page.contains("89% left"), "{page}");
+    assert!(page.contains("0% left !!"), "{page}");
     insta::assert_snapshot!("usage_left", screen(&mut app, 80, 16));
     assert_eq!(app.key(KeyCode::Enter), Some(Action::SaveUsageMode(true)));
     let used = screen(&mut app, 80, 16);
