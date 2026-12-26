@@ -22,6 +22,7 @@ pub enum Program {
 
 pub fn open(herdr: &impl Herdr, entry: &ListedConversation<'_>) -> Result<OpenedTerminal> {
     let session = entry.conversation;
+    crate::ensure!(!session.is_run(), text::RUN_READ_ONLY.diagnostic());
     let key = session.key();
     if let Some(terminal) = find_live(herdr.live_terminals()?, &key) {
         let mut opened = opened_live(terminal);
@@ -164,6 +165,7 @@ mod tests {
             transcript: None,
             parent: None,
             subagent: false,
+            run_active: false,
         };
         let live = serde_json::from_str::<HcTerminal>(
             r#"{"address":"t-live","name":"already-open","state":"live","labels":{"sheepdg":"1","agent":"codex","session_id":"old"}}"#,
@@ -218,6 +220,7 @@ mod tests {
             transcript: None,
             parent: None,
             subagent: false,
+            run_active: false,
         };
         let entry = ListedConversation::new(&session, None, None);
         for labels in [

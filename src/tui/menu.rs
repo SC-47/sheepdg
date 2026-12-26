@@ -313,12 +313,17 @@ impl App {
         if restore_only {
             return menu.note(text::SUBAGENT_TRASH_KEEPS_FILES);
         }
-        if !key.agent.deletes() {
+        let run = crate::runs::stem(&key.id).is_some();
+        if !run && !key.agent.deletes() {
             return menu.note(text::TRASH_KEEPS_FILES);
         }
         let confirm = confirm_deletion(
             text::CONFIRM_PURGE,
-            text::PURGE_WARNING,
+            if run {
+                text::PURGE_RUN_WARNING
+            } else {
+                text::PURGE_WARNING
+            },
             title,
             running,
             Action::Purge(key, running),
@@ -336,8 +341,9 @@ impl App {
 fn conversation_menu(entry: &ListedConversation<'_>) -> Menu {
     let key = entry.conversation.key();
     let title = row_title(entry).lines().next().unwrap_or_default();
-    let running = entry.running();
-    let restore_only = entry.conversation.subagent || entry.conversation.step_preview();
+    let running = entry.terminal.is_some();
+    let restore_only = !entry.conversation.is_run()
+        && (entry.conversation.subagent || entry.conversation.step_preview());
     let trash = confirm_deletion(
         text::CONFIRM_TRASH,
         text::TRASH_WARNING,

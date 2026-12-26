@@ -165,6 +165,8 @@ pub mod text {
         TREE_HINT => "←→ Children  ", "←→ 子對話  ";
         GROUP_TREE_HINT => "←→ Group  ", "←→ 群組  ";
         SUBAGENT => "Subagent", "子代理";
+        ORPHANED_RUN => "orphaned run record", "上層對話已不存在的執行紀錄";
+        RUN_READ_ONLY => "Press Space to move this run record to Trash.", "按空白鍵可將這筆執行紀錄移至垃圾桶。";
         SUBAGENT_READ_ONLY => "Open the conversation above to resume. Press Space to move this subagent to Trash.", "請開啟上層對話以接續。按空白鍵可將此子代理移至垃圾桶。";
         NARROW_LIST_HINT => "Enter Open  Space Menu  / Find  gs Schedules  gu Usage  r Refresh", "Enter 開啟　空白 選單　/ 搜尋　gs 排程　gu 額度　r 更新";
         FOCUS_HINT => "F12 Back to list", "F12 回清單";
@@ -354,6 +356,7 @@ pub mod text {
         CONFIRM_TRASH => " Confirm move to Trash ", " 確認移至垃圾桶 ";
         TRASH_WARNING => "You can restore it from Trash", "可從垃圾桶還原對話";
         CONFIRM_PURGE => " Confirm permanent deletion ", " 確認永久刪除 ";
+        PURGE_RUN_WARNING => "This run record will be permanently deleted.", "這筆執行紀錄將永久刪除。";
         PURGE_WARNING => "History will be lost forever.\nCodex also deletes its child conversations.", "將刪除對話紀錄，無法還原。\nCodex 也會一併刪除其子對話。";
         CLOSE_WARNING => "The terminal will close first", "確認後會先關閉終端機";
         CONFIRM => "Confirm", "確認";
@@ -412,8 +415,6 @@ pub mod text {
         CONVERSATION_RUNNING => "Conversation is running. Refresh the list and confirm closing the terminal.", "對話正在執行，請更新清單後確認關閉終端機";
         HISTORY_CHANGED => "history.jsonl changed during cleanup. Try again.", "history.jsonl 已在清理期間變更，請重試";
         NO_CLEANUP => "Nothing to clean up", "沒有需要清理的項目";
-        PRUNE_PARENT_LINKS_FAILED => "Could not clean up parents.jsonl", "無法清理 parents.jsonl";
-        PARENT_LINKS_CHANGED => "parents.jsonl changed during cleanup", "parents.jsonl 在清理期間有變更";
     }
 
     messages! {
@@ -460,10 +461,10 @@ pub mod text {
         codex_delete_failed(status, stderr) => "codex delete failed ({status}) {stderr}", "codex delete 執行失敗（{status}）{stderr}";
         close_idle_failed(address, error) => "Could not close idle terminal {address}: {error}", "關閉閒置終端機 {address} 失敗：{error}";
         purge_failed(target, id, error) => "Could not permanently delete {target} {id}: {error}", "永久刪除{target} {id} 失敗：{error}";
+        trashed_run(agent) => "trashed {agent} run record", "垃圾桶內的 {agent} 執行紀錄";
+        run_exit_code(code) => "exit code {code}", "結束代碼 {code}";
         close_idle(address) => "Would close idle terminal {address}", "將關閉閒置終端機 {address}";
         close_idle_done(address) => "Closed idle terminal {address}", "已關閉閒置終端機 {address}";
-        prune_parent_links(count) => "Would remove stale parent links ({count})", "將移除 {count} 筆失效的上層對話連結";
-        prune_parent_links_done(count) => "Removed stale parent links ({count})", "已移除 {count} 筆失效的上層對話連結";
         purge(target, id) => "Would permanently delete {target} {id}", "將永久刪除{target} {id}";
         purge_done(target, id) => "Permanently deleted {target} {id}", "已永久刪除{target} {id}";
         cleanup_failures(count) => "Cleanup failures: {count}", "{count} 個清理項目失敗";

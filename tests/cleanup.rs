@@ -39,7 +39,8 @@ impl Fixture {
             ("live-trash", Some(now - 40 * DAY)),
             ("ordinary-claude", None),
         ] {
-            fs::write(projects.join(format!("{id}.jsonl")), "{}\n").unwrap();
+            fs::write(projects.join(format!("{id}.jsonl")), format!("{}\n",
+                json!({"type":"user","sessionId":id,"cwd":"/work","message":{"content":"Check tests"}}))).unwrap();
             if let Some(deleted_at) = deleted_at {
                 Store::new(&paths)
                     .update(|state| {
@@ -315,28 +316,54 @@ fn cleanup_dry_run_and_apply_respect_default_retention() {
 }
 
 #[test]
-fn cleanup_prunes_only_links_with_missing_children() {
+fn cleanup_removes_orphaned_and_expired_run_records() {
     let fixture = Fixture::new();
-    let path = fixture.paths.data_dir.join("parents.jsonl");
-    let link = |agent: &str, id: &str| json!({"agent":agent,"id":id,"parent_agent":"claude","parent_id":"missing-parent"});
-    let kept = format!(
-        "{}\ninvalid JSON\n{}\n{}",
-        link("codex", "recent"),
-        link("unknown", "unrecognized"),
-        link("codex", "hidden-child"),
-    );
-    let original = format!("{}\n{kept}", link("claude", "recent"));
-    fs::write(&path, &original).unwrap();
-    let dry = fixture.run(true);
-    assert!(String::from_utf8(dry.stdout)
-        .unwrap()
-        .contains("Would remove stale parent links (1)"));
-    assert_eq!(fs::read_to_string(&path).unwrap(), original);
-    let applied = fixture.run(false);
-    assert!(String::from_utf8(applied.stdout)
-        .unwrap()
-        .contains("Removed stale parent links (1)"));
-    assert_eq!(fs::read_to_string(&path).unwrap(), kept);
+    let runs = fixture.paths.data_dir.join("runs");
+    fs::create_dir_all(&runs).unwrap();
+    let write_run = |id: &str, parent_agent: &str, parent_id: &str| {
+        let path = runs.join(format!("1798254000000-{id}.jsonl"));
+        fs::write(
+            &path,
+            format!(
+                "{}\n",
+                json!({"type":"sheepdg.run","agent":"codex",
+            "parent_agent":parent_agent,"parent_id":parent_id,"folder":"/elsewhere",
+            "started_at_ms":1798254000000_i64,"task":"Check tests"})
+            ),
+        )
+        .unwrap();
+        path
+    };
+    let orphan = write_run("orphan", "claude", "missing-parent");
+    let deleted_parent = write_run("deleted-parent", "claude", "expired-trash");
+    let expired = write_run("expired", "codex", "recent");
+    let retained = write_run("retained", "codex", "recent");
+    let recent = write_run("recent-trash", "codex", "recent");
+    let expired_key = key(Agent::Codex, "run:1798254000000-expired");
+    let recent_key = key(Agent::Codex, "run:1798254000000-recent-trash");
+    Store::new(&fixture.paths)
+        .update(|state| {
+            state.trash(&expired_key, now_ms() - 31 * DAY);
+            state.trash(&recent_key, now_ms() - DAY);
+            Ok(())
+        })
+        .unwrap();
+    for dry in [true, false] {
+        let output = String::from_utf8(fixture.run(dry).stdout).unwrap();
+        for (path, id) in [
+            (&orphan, "orphan"),
+            (&deleted_parent, "deleted-parent"),
+            (&expired, "expired"),
+        ] {
+            assert!(output.contains(&format!("1798254000000-{id}")), "{output}");
+            assert_eq!(path.exists(), dry);
+        }
+        assert!(retained.exists());
+        assert!(recent.exists());
+        let state = Store::new(&fixture.paths).load().unwrap();
+        assert_eq!(state.deleted_at(&expired_key).is_some(), dry);
+        assert!(state.deleted_at(&recent_key).is_some());
+    }
 }
 
 #[test]

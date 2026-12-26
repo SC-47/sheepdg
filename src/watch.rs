@@ -174,6 +174,7 @@ mod files {
             let (mut flat, nested) = crate::agent::watched_folders(paths);
             flat.extend(paths.config_file.parent().map(Path::to_owned));
             flat.push(paths.data_dir.clone());
+            flat.push(crate::runs::directory(paths));
             Self { flat, nested }
         }
 

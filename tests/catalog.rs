@@ -23,6 +23,7 @@ fn session(agent: Agent, id: &str, folder: &Path, at: i64) -> Conversation {
         transcript: None,
         parent: None,
         subagent: false,
+        run_active: false,
     }
 }
 
@@ -174,54 +175,6 @@ esac
         fs::read_to_string(paths.home.join("hc.log")).unwrap(),
         "ls --all --json\nget --json t1\nget --json t3\n"
     );
-
-    let fallback = |id: &str, parent_agent: &str, parent_id: &str| serde_json::json!({"agent":"codex","id":id,"parent_agent":parent_agent,"parent_id":parent_id});
-    for (id, folder, native_parent) in [
-        ("b", "/other", None),
-        ("unknown-agent", "/other", None),
-        ("missing-parent", "/other", None),
-        ("bad-line", "/other", None),
-        ("native", "/other", Some("b")),
-    ] {
-        let meta = serde_json::json!({"type":"session_meta","payload":{
-            "id":id,"cwd":folder,"parent_thread_id":native_parent
-        }});
-        fs::write(rollouts.join(format!("{id}.jsonl")), meta.to_string()).unwrap();
-    }
-    fs::remove_file(rollouts.join("rollout.jsonl")).unwrap();
-    fs::create_dir_all(&paths.data_dir).unwrap();
-    let links = paths.data_dir.join("parents.jsonl");
-    let mut contents = b"{not json}\n\xff\n".to_vec();
-    for link in [
-        fallback("unknown-agent", "unknown", "a"),
-        fallback("missing-parent", "codex", "a"),
-        fallback("native", "claude", "a"),
-        fallback("missing-child", "claude", "a"),
-        fallback("b", "claude", "a"),
-    ] {
-        contents.extend_from_slice(format!("{link}\n").as_bytes());
-    }
-    fs::write(&links, &contents).unwrap();
-    let catalog = Catalog::load(&paths, &HcClient::new(paths.home.join("hc"))).unwrap();
-    let groups = catalog.groups();
-    assert_eq!(groups[0].visible()[0].child_count, 1);
-    let other = groups
-        .iter()
-        .find(|group| group.folder == Path::new("/other"))
-        .unwrap();
-    assert_eq!(
-        other
-            .visible()
-            .iter()
-            .map(|row| row.conversation.id.as_str())
-            .collect::<Vec<_>>(),
-        ["bad-line", "missing-parent", "unknown-agent"]
-    );
-    assert!(other
-        .visible()
-        .iter()
-        .all(|row| row.conversation.parent.is_none()));
-    assert_eq!(fs::read(links).unwrap(), contents);
 }
 
 #[test]

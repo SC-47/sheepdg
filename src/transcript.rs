@@ -279,6 +279,7 @@ pub(crate) fn preview(
 #[derive(Default)]
 pub(crate) struct PreviewPage {
     pub entries: Vec<PreviewEntry>,
+    pub task: Option<String>,
     pub older: Option<u64>,
     pub newer: Option<u64>,
 }
@@ -305,6 +306,29 @@ pub(crate) fn preview_page(
     row: &Conversation,
     from: PreviewFrom,
 ) -> io::Result<PreviewPage> {
+    let detailed = row.step_preview();
+    file_page(path, detailed, from, |line, entries| {
+        let Ok(value) = serde_json::from_slice::<Value>(line) else {
+            return;
+        };
+        if detailed {
+            match row.agent {
+                crate::Agent::Claude => crate::claude::steps(&value, row, entries),
+                crate::Agent::Codex => crate::codex::steps(&value, row, entries),
+                _ => unreachable!(),
+            }
+        } else if let Some((form, message)) = (format.message)(&value, row) {
+            entries.push((form, PreviewEntry::Message(message)));
+        }
+    })
+}
+
+pub(crate) fn file_page(
+    path: &Path,
+    detailed: bool,
+    from: PreviewFrom,
+    mut decode: impl FnMut(&[u8], &mut Vec<(u8, PreviewEntry)>),
+) -> io::Result<PreviewPage> {
     let mut file = File::open(path)?;
     let size = file.metadata()?.len();
     let forward = matches!(from, PreviewFrom::After(_));
@@ -324,7 +348,6 @@ pub(crate) fn preview_page(
     file.seek(SeekFrom::Start(read_start))?;
     file.read_exact(&mut bytes)?;
 
-    let detailed = row.step_preview();
     let mut page = PreviewPage::default();
     let mut records = Vec::new();
     let mut offset = read_start;
@@ -340,19 +363,8 @@ pub(crate) fn preview_page(
         if at < start || (offset == end && end < size && !line.ends_with(b"\n")) {
             continue;
         }
-        let Ok(value) = serde_json::from_slice::<Value>(line) else {
-            continue;
-        };
         let mut entries = Vec::new();
-        if detailed {
-            match row.agent {
-                crate::Agent::Claude => crate::claude::steps(&value, row, &mut entries),
-                crate::Agent::Codex => crate::codex::steps(&value, row, &mut entries),
-                _ => unreachable!(),
-            }
-        } else if let Some((form, message)) = (format.message)(&value, row) {
-            entries.push((form, PreviewEntry::Message(message)));
-        }
+        decode(line, &mut entries);
         if !entries.is_empty() {
             records.push((at, offset, entries));
         }
@@ -451,9 +463,15 @@ pub(crate) fn tool_step(name: &str, input: &Value) -> (u8, PreviewEntry) {
                     .find_map(|prefix| line.strip_prefix(prefix))
             })
     });
+    (0, PreviewEntry::Tool(step_summary(name, argument)))
+}
+
+pub(crate) fn step_summary(name: &str, argument: Option<&str>) -> String {
     let mut summary = name.to_owned();
     if let Some(argument) = argument {
-        summary.push(' ');
+        if !summary.is_empty() {
+            summary.push(' ');
+        }
         let mut chars = argument.trim_start().chars();
         summary.extend(
             chars
@@ -465,7 +483,7 @@ pub(crate) fn tool_step(name: &str, input: &Value) -> (u8, PreviewEntry) {
             summary.push('…');
         }
     }
-    (0, PreviewEntry::Tool(summary))
+    summary
 }
 
 /// Visits each value of a file that may not exist.

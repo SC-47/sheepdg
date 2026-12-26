@@ -287,10 +287,10 @@ impl App {
                     }
                 }
                 if detailed {
-                    task = entry
-                        .conversation
-                        .first_message
+                    task = page
+                        .task
                         .as_deref()
+                        .or(entry.conversation.first_message.as_deref())
                         .map(|task| (task, page.older.is_none()));
                 }
                 let width = block.inner(area).width;
@@ -393,7 +393,7 @@ impl App {
                     (count, false) => format!("▸{count} "),
                 },
                 if entry.any_running() { "● " } else { "" },
-                if entry.conversation.subagent {
+                if entry.conversation.subagent && !entry.conversation.is_run() {
                     text::SUBAGENT.get()
                 } else {
                     entry.conversation.agent.name()

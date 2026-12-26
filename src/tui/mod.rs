@@ -666,8 +666,13 @@ impl App {
                     return self.open_conversation(entry.conversation.key());
                 }
                 Some(Row::Shell { terminal, .. }) => self.focus_terminal(shell_target(terminal)),
-                Some(Row::Conversation { .. }) => {
-                    self.status(text::SUBAGENT_READ_ONLY.get().into());
+                Some(Row::Conversation { entry, .. }) => {
+                    let message = if entry.conversation.is_run() {
+                        text::RUN_READ_ONLY
+                    } else {
+                        text::SUBAGENT_READ_ONLY
+                    };
+                    self.status(message.get().into());
                 }
                 _ => self.activate(),
             },
@@ -932,6 +937,7 @@ mod tests {
                     transcript: None,
                     parent: None,
                     subagent: false,
+                    run_active: false,
                 })
                 .collect();
             Catalog::new(&paths, State::default(), conversations, vec![])

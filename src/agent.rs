@@ -219,6 +219,9 @@ impl Agent {
         from: transcript::PreviewFrom,
     ) -> Option<transcript::PreviewPage> {
         let path = row.transcript.as_ref()?;
+        if row.is_run() {
+            return crate::runs::preview(path, from).ok();
+        }
         match &self.history()?.source {
             Source::Files { format, .. } => transcript::preview_page(path, format, row, from).ok(),
             Source::Database(queries) => queries.preview_page(path, &row.id, from).ok(),
@@ -228,6 +231,22 @@ impl Agent {
     /// The most recent messages, oldest first.
     pub(crate) fn preview(self, row: &Conversation) -> Option<Vec<Message>> {
         let path = row.transcript.as_ref()?;
+        if row.is_run() {
+            let page = crate::runs::preview(path, transcript::PreviewFrom::Latest).ok()?;
+            return Some(
+                page.task
+                    .into_iter()
+                    .map(|text| Message {
+                        role: crate::Role::User,
+                        text,
+                    })
+                    .chain(page.entries.into_iter().filter_map(|entry| match entry {
+                        transcript::PreviewEntry::Message(message) => Some(message),
+                        transcript::PreviewEntry::Tool(_) => None,
+                    }))
+                    .collect(),
+            );
+        }
         match &self.history()?.source {
             Source::Files { format, .. } => transcript::preview(path, format, row).ok(),
             Source::Database(queries) => queries.preview(path, &row.id).ok(),
@@ -235,7 +254,7 @@ impl Agent {
     }
 }
 
-/// Reads the conversations of all agents, ordered by agent and ID.
+/// Reads native conversations and run records, ordered by agent and ID.
 ///
 /// Only a failure of the main agents is an error. Another agent can change its
 /// files at any time, so it keeps its last rows and records the problem.
@@ -260,7 +279,11 @@ pub fn read_conversations(
         };
         rows.extend(known.last.iter().cloned());
     }
-    crate::parents::apply(paths, &mut rows);
+    let runs = crate::runs::list(paths, Some(crate::now_ms()))?;
+    if !runs.is_empty() {
+        rows.extend(runs);
+        rows.sort_unstable_by(|a, b| (a.agent, &a.id).cmp(&(b.agent, &b.id)));
+    }
     crate::catalog::release_scan_pages();
     Ok(rows)
 }

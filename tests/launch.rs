@@ -695,17 +695,20 @@ fn catalog_follows_session_files_and_panes_without_input() {
     .unwrap();
     tui.expect_screen_within("New Codex", timeout);
 
-    let links = fixture.paths.data_dir.join("parents.jsonl");
-    fs::create_dir_all(&fixture.paths.data_dir).unwrap();
+    let runs = fixture.paths.data_dir.join("runs");
+    fs::create_dir_all(&runs).unwrap();
+    let run = runs.join("1798254000000-test.jsonl");
     fs::write(
-        &links,
-        r#"{"agent":"codex","id":"added-codex","parent_agent":"claude","parent_id":"added"}"#,
-    )
-    .unwrap();
+        &run,
+        format!("{}\n", json!({"type":"sheepdg.run","agent":"codex","parent_agent":"claude",
+            "parent_id":"added","folder":fixture.work,"started_at_ms":1798254000000_i64,"task":"Delegated check"})),
+    ).unwrap();
+    tui.expect_screen_within("▸1 ● [Claude] Renamed conversation", timeout);
+    assert!(tui.parser.screen().contents().contains("New Codex"));
+    let mut run_file = fs::OpenOptions::new().append(true).open(&run).unwrap();
+    use std::io::Write as _;
+    writeln!(run_file, r#"{{"type":"turn.completed"}}"#).unwrap();
     tui.expect_screen_within("▸1 [Claude] Renamed conversation", timeout);
-    assert!(!tui.parser.screen().contents().contains("New Codex"));
-    fs::write(links, "").unwrap();
-    tui.expect_screen_within("New Codex", timeout);
 
     let shell = fixture.home.join("shell.json");
     let write_shell = |title| {

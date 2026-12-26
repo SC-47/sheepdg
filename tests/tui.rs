@@ -103,6 +103,7 @@ fn app_with_state(
             }),
             parent: None,
             subagent: false,
+            run_active: false,
         })
         .collect();
     if second_folder {
@@ -1301,6 +1302,7 @@ fn family(state: State, change: impl FnOnce(&mut Vec<Conversation>)) -> App {
             id: id.into(),
         }),
         subagent: false,
+        run_active: false,
     };
     let mut rows = vec![
         row("1", "farm", "Main", 1, None),
@@ -1463,7 +1465,7 @@ fn a_parent_cycle_keeps_every_conversation_reachable() {
 }
 
 #[test]
-fn linked_codex_run_shows_its_steps_under_claude() {
+fn recorded_codex_run_shows_its_steps_under_claude() {
     use serde_json::json;
 
     struct NoTerminals;
@@ -1481,8 +1483,8 @@ fn linked_codex_run_shows_its_steps_under_claude() {
     let home = fixture.path().canonicalize().unwrap();
     let paths = Paths::new(home.clone(), &home, &home);
     let claude = paths.agent_home(Agent::Claude).join("projects/work");
-    let codex = paths.agent_home(Agent::Codex).join("sessions");
-    for dir in [&claude, &codex, &paths.data_dir] {
+    let runs = paths.data_dir.join("runs");
+    for dir in [&claude, &runs] {
         fs::create_dir_all(dir).unwrap();
     }
     fs::write(
@@ -1494,26 +1496,59 @@ fn linked_codex_run_shows_its_steps_under_claude() {
         .to_string(),
     )
     .unwrap();
-    let rollout = [
-        json!({"type":"session_meta","payload":{"id":"run","cwd":"/fixture/checkout"}}),
-        json!({"type":"event_msg","payload":{"type":"user_message","message":"Check the tests"}}),
-        json!({"type":"response_item","payload":{"type":"function_call","name":"exec_command",
-            "arguments":{"cmd":"cargo test\n# second line"}}}),
-        json!({"type":"event_msg","payload":{"type":"agent_message","message":"All tests passed."}}),
+    let header = json!({"type":"sheepdg.run","agent":"codex","parent_agent":"claude",
+        "parent_id":"lead","folder":"/fixture/checkout","started_at_ms":1798254000000_i64,
+        "task":"Check the tests\nReport what you find"});
+    let record = runs.join("1798254000000-test.jsonl");
+    let events = [
+        header.clone(),
+        json!({"type":"item.completed","item":{"type":"command_execution",
+            "command":"/bin/bash -lc 'cargo test'","aggregated_output":"hidden output","exit_code":1}}),
+        json!({"type":"item.completed","item":{"type":"other_step","text":"Checked the fixture"}}),
+        json!({"type":"item.completed","item":{"type":"agent_message","text":"I found one failure.","phase":"commentary"}}),
+        json!({"type":"item.completed","item":{"type":"agent_message","text":"One test failed.","phase":"final_answer"}}),
+        json!({"type":"turn.completed"}),
     ];
+    let contents: String = events.iter().map(|event| format!("{event}\n")).collect();
+    fs::write(&record, &contents).unwrap();
+    let mut other = header.clone();
+    other["parent_id"] = json!("missing");
     fs::write(
-        codex.join("run.jsonl"),
-        rollout
-            .iter()
-            .map(|row| format!("{row}\n"))
-            .collect::<String>(),
+        runs.join("1798254000000-orphan.jsonl"),
+        format!("{other}\n"),
     )
     .unwrap();
+    other = header.clone();
+    other["agent"] = json!("unknown");
     fs::write(
-        paths.data_dir.join("parents.jsonl"),
-        r#"{"agent":"codex","id":"run","parent_agent":"claude","parent_id":"lead"}"#,
+        runs.join("1798254000000-unknown.jsonl"),
+        format!("{other}\n"),
     )
     .unwrap();
+    let id = "run:1798254000000-test";
+    let running = || {
+        let mut app = App::new(
+            Catalog::load(&paths, &NoTerminals).unwrap(),
+            "/fixture".into(),
+        );
+        select(&mut app, "lead");
+        press(&mut app, [KeyCode::Right]);
+        select(&mut app, id);
+        matches!(app.selected(), Some(Row::Conversation { entry, .. }) if entry.running())
+    };
+    fs::write(&record, format!("{header}\n")).unwrap();
+    assert!(running());
+    fs::File::options()
+        .write(true)
+        .open(&record)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(181))
+        .unwrap();
+    assert!(!running());
+    fs::write(&record, format!("{header}\n{{\"type\":\"turn.failed\"}}\n")).unwrap();
+    assert!(!running());
+    fs::write(&record, &contents).unwrap();
+    assert!(!running());
     let mut app = App::new(
         Catalog::load(&paths, &NoTerminals).unwrap(),
         "/fixture".into(),
@@ -1524,23 +1559,49 @@ fn linked_codex_run_shows_its_steps_under_claude() {
         matches!(app.selected(), Some(Row::Conversation { entry, .. }) if entry.child_count == 1)
     );
     press(&mut app, [KeyCode::Right]);
-    assert_eq!(tree(&app), [("lead".into(), 0), ("run".into(), 1)]);
+    assert_eq!(tree(&app), [("lead".into(), 0), (id.into(), 1)]);
     press(&mut app, [KeyCode::Left]);
     assert_eq!(tree(&app), [("lead".into(), 0)]);
     press(&mut app, [KeyCode::Right]);
-    select(&mut app, "run");
-    insta::assert_snapshot!("linked_codex_run", screen(&mut app, 100, 14));
-
-    press(&mut app, [KeyCode::Char(' '), KeyCode::Char('3')]);
-    let Some(Action::Trash(key, false, true)) = app.key(KeyCode::Char('1')) else {
-        panic!("expected a restore-only trash action");
+    select(&mut app, id);
+    let preview = screen(&mut app, 100, 14);
+    assert!(preview.contains("cargo test (exit code 1)"));
+    assert!(preview.contains("other_step Checked the fixture"));
+    assert!(preview.contains("One test failed."));
+    assert!(!preview.contains("hidden output"));
+    assert!(!preview.contains("/bin/bash -lc"));
+    insta::assert_snapshot!("recorded_codex_run", preview);
+    let mut paged = format!("{header}\n{}\n", events[1]);
+    let step =
+        json!({"type":"item.completed","item":{"type":"agent_message","text":"More progress"}});
+    paged.push_str(&format!("{step}\n").repeat(64));
+    paged.push_str(&format!("{}\n{}\n", events[4], events[5]));
+    fs::write(&record, paged).unwrap();
+    let mut longer = App::new(
+        Catalog::load(&paths, &NoTerminals).unwrap(),
+        "/fixture".into(),
+    );
+    select(&mut longer, "lead");
+    press(&mut longer, [KeyCode::Right]);
+    select(&mut longer, id);
+    let latest = screen(&mut longer, 100, 80);
+    assert!(latest.contains("One test failed.") && !latest.contains("cargo test"));
+    press(&mut longer, [KeyCode::Char('[')]);
+    let earlier = screen(&mut longer, 100, 80);
+    assert!(earlier.contains("cargo test") && !earlier.contains("One test failed."));
+    press(&mut longer, [KeyCode::Char(']')]);
+    assert_eq!(screen(&mut longer, 100, 80), latest);
+    assert!(app.key(KeyCode::Enter).is_none());
+    press(
+        &mut app,
+        [KeyCode::Esc, KeyCode::Char(' '), KeyCode::Char('1')],
+    );
+    let Some(Action::Trash(key, false, false)) = app.key(KeyCode::Char('1')) else {
+        panic!("expected a trash action for a run record");
     };
-    Store::new(&paths)
-        .update(|state| {
-            state.trash_with_policy(&key, 1, true);
-            Ok(())
-        })
-        .unwrap();
+    let store = Store::new(&paths);
+    sheepdg::trash::move_to_trash(&paths, &NoTerminals, &key, false, false).unwrap();
+    assert!(record.exists());
     let mut app = App::new(
         Catalog::load(&paths, &NoTerminals).unwrap(),
         "/fixture".into(),
@@ -1550,6 +1611,49 @@ fn linked_codex_run_shows_its_steps_under_claude() {
     assert!(
         matches!(app.selected(), Some(Row::Conversation { entry, .. }) if entry.child_count == 0)
     );
+    press(
+        &mut app,
+        [KeyCode::Char('m'), KeyCode::Char('3'), KeyCode::Enter],
+    );
+    assert_eq!(
+        app.key(KeyCode::Char('1')),
+        Some(Action::Restore(key.clone()))
+    );
+    store
+        .update(|state| {
+            assert!(state.deleted_at(&key).is_some());
+            state.restore(&key);
+            Ok(())
+        })
+        .unwrap();
+    let mut app = App::new(
+        Catalog::load(&paths, &NoTerminals).unwrap(),
+        "/fixture".into(),
+    );
+    select(&mut app, "lead");
+    press(&mut app, [KeyCode::Right]);
+    select(&mut app, id);
+    sheepdg::trash::move_to_trash(&paths, &NoTerminals, &key, false, false).unwrap();
+    let mut app = App::new(
+        Catalog::load(&paths, &NoTerminals).unwrap(),
+        "/fixture".into(),
+    );
+    press(
+        &mut app,
+        [
+            KeyCode::Char('m'),
+            KeyCode::Char('3'),
+            KeyCode::Enter,
+            KeyCode::Char('2'),
+        ],
+    );
+    assert_eq!(
+        app.key(KeyCode::Char('1')),
+        Some(Action::Purge(key.clone(), false))
+    );
+    sheepdg::trash::purge_trash(&paths, &NoTerminals, &key, false).unwrap();
+    assert!(!record.exists());
+    assert!(store.load().unwrap().deleted_at(&key).is_none());
 }
 
 #[test]

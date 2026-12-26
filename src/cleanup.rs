@@ -7,10 +7,10 @@ use std::{
 
 use crate::{ensure, error::Result};
 
-use crate::i18n::{explain, text, LocalizedContext};
+use crate::i18n::{explain, text};
 use crate::{
     trash::{live_terminals, purge},
-    Agent, CleanupConfig, HcTerminal, Herdr, Paths, Store,
+    Agent, CleanupConfig, HcTerminal, Herdr, Paths, SessionKey, Store,
 };
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
@@ -100,7 +100,10 @@ pub fn run(
     let trash = state
         .trashed_sessions()
         .filter(|(key, deleted_at)| {
-            key.agent.deletes() && !state.restore_only(key) && *deleted_at < trash_before
+            key.agent.deletes()
+                && crate::runs::stem(&key.id).is_none()
+                && !state.restore_only(key)
+                && *deleted_at < trash_before
         })
         .map(|(key, deleted_at)| (key, Some(deleted_at)));
     let codex_rows = Agent::Codex.conversations(paths, &mut Default::default())?;
@@ -123,28 +126,64 @@ pub fn run(
             }
         }
     }
+    let runs = crate::runs::list(paths, None)?;
+    let mut missing_parents: BTreeSet<_> =
+        runs.iter().filter_map(|row| row.parent.clone()).collect();
+    let agents: BTreeSet<_> = missing_parents.iter().map(|parent| parent.agent).collect();
+    for agent in agents {
+        let rows;
+        let rows = if agent == Agent::Codex {
+            &codex_rows
+        } else {
+            rows = agent.conversations(paths, &mut Default::default())?;
+            &rows
+        };
+        for row in rows {
+            missing_parents.remove(&row.key());
+        }
+    }
     let retention = codex_rows
-        .into_iter()
+        .iter()
         .filter(|row| row.updated_at_ms > 0 && row.updated_at_ms < codex_before)
         .map(|row| row.key())
         .filter(|key| state.deleted_at(key).is_none())
         .map(|key| (key, None));
-    for (key, deleted_at) in trash.chain(retention) {
-        if running.contains(&key) || kept.contains(&key) {
-            continue;
-        }
-        let name = key.agent.name();
-        let target = match deleted_at {
-            Some(_) => text::trashed(name),
-            None => text::expired(name),
-        }
-        .get();
+    let conversations = trash
+        .chain(retention)
+        .map(|(key, deleted_at)| (key, deleted_at, None));
+    let records = runs.iter().map(|row| {
+        let key = row.key();
+        let deleted_at = state.deleted_at(&key);
+        (key, deleted_at, row.parent.as_ref())
+    });
+    let mut removed = BTreeSet::new();
+    for (key, deleted_at, parent) in conversations.chain(records) {
+        let target = if let Some(parent) = parent {
+            if missing_parents.contains(parent) || parent_removed(parent, &parents, &removed) {
+                text::ORPHANED_RUN.get().into()
+            } else if deleted_at.is_some_and(|at| at < trash_before) {
+                text::trashed_run(key.agent.name()).get()
+            } else {
+                continue;
+            }
+        } else {
+            if running.contains(&key) || kept.contains(&key) {
+                continue;
+            }
+            let name = key.agent.name();
+            match deleted_at {
+                Some(_) => text::trashed(name),
+                None => text::expired(name),
+            }
+            .get()
+        };
         if !dry_run {
             let result = store.update(|state| {
                 if state.deleted_at(&key) != deleted_at
-                    || live_terminals(paths, hc)?
-                        .iter()
-                        .any(|terminal| terminal.session_key().as_ref() == Some(&key))
+                    || (parent.is_none()
+                        && live_terminals(paths, hc)?
+                            .iter()
+                            .any(|terminal| terminal.session_key().as_ref() == Some(&key)))
                 {
                     return Ok(false);
                 }
@@ -165,30 +204,41 @@ pub fn run(
                 }
             }
         }
+        if parent.is_none() {
+            removed.insert(key.clone());
+        }
         reported += 1;
+        let id = crate::runs::stem(&key.id).unwrap_or(&key.id);
         let message = if dry_run {
-            text::purge(&target, &key.id)
+            text::purge(&target, id)
         } else {
-            text::purge_done(&target, &key.id)
+            text::purge_done(&target, id)
         };
         writeln!(out, "{}", message.get())?;
     }
 
-    let pruned = crate::parents::prune(paths, dry_run)
-        .localized_context(|| text::PRUNE_PARENT_LINKS_FAILED)?;
-    if pruned != 0 {
-        let message = if dry_run {
-            text::prune_parent_links(pruned)
-        } else {
-            text::prune_parent_links_done(pruned)
-        };
-        writeln!(out, "{}", message.get())?;
-    }
-    if reported == 0 && failures == 0 && pruned == 0 {
+    if reported == 0 && failures == 0 {
         writeln!(out, "{}", text::NO_CLEANUP.get())?;
     }
     ensure!(failures == 0, text::cleanup_failures(failures).diagnostic());
     Ok(())
+}
+
+/// Codex deletes descendants along with their parent.
+fn parent_removed(
+    parent: &SessionKey,
+    parents: &BTreeMap<SessionKey, SessionKey>,
+    removed: &BTreeSet<SessionKey>,
+) -> bool {
+    let mut at = Some(parent);
+    for _ in 0..=parents.len() {
+        let Some(key) = at else { break };
+        if removed.contains(key) {
+            return true;
+        }
+        at = parents.get(key);
+    }
+    false
 }
 
 /// The memory that programs can still get without swapping.

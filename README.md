@@ -104,7 +104,7 @@ sheepdg shows two panes. The conversation list is on the left. The right pane sh
 
 In Rename, New group, and the folder browser's path prompt, type or paste text. Use ←/→ or Home/End to move the cursor, and Backspace/Delete to edit. Enter saves and Esc cancels. Clearing a conversation title restores the original title. Group names must be nonempty and unique.
 
-`▸3` marks a conversation with three collapsed children. A child is listed under its parent even if it worked in another folder, and a search opens the parents of every match. Select a Claude Code subagent to inspect it, or press Space to move it to Trash. A conversation without a recorded parent or a valid link in `parents.jsonl` stays at the top level.
+`▸3` marks a conversation with three collapsed children. A child is listed under its parent even if it worked in another folder, and a search opens the parents of every match. Select a Claude Code subagent to inspect it, or press Space to move it to Trash. Delegated run records also appear under their parent and can be previewed there.
 
 A conversation preview starts with its five latest messages. Claude Code subagents and nested Codex conversations show their task above a timeline of assistant text and tool calls. Scroll up to load earlier pages and down to return to newer ones. The preview marks whether there is earlier content or you have reached the start. Changing rows discards the page.
 
@@ -200,14 +200,6 @@ Schedules lists your own systemd timers from `~/.config/systemd/user`, with thei
 - Codex reads thread metadata from the latest `state_*.sqlite` and from `session_index.jsonl`. It reads transcripts from `sessions/`, `archived_sessions/`, and the paths listed in the database. The default root is `~/.codex`. Override it with `CODEX_HOME`.
 - `PI_CODING_AGENT_DIR`, `PRIME_AGENT_CODING_AGENT_DIR`, `QWEN_HOME`, `CODEBUDDY_CONFIG_DIR`, `QODER_CONFIG_DIR`, and `QODERCN_CONFIG_DIR` move the folders of those agents.
 
-A wrapper can append one JSON object per line to `parents.jsonl` next to `state.json` to link conversations across agents and folders. Use registered lowercase agent IDs and the agents' session IDs.
-
-```json
-{"agent":"codex","id":"019b5c1e-1111-7222-8333-444455556666","parent_agent":"claude","parent_id":"8d7c83ca-be4a-4526-b151-51cb4b00d793"}
-```
-
-A conversation's own parent takes precedence. Invalid lines and links to missing parents are ignored. Press `r` to reload the links manually.
-
 Choose **6 Settings** in Manage to change the language, keep-awake behavior, remaining usage display, and cleanup values. Select a row and press Enter to change it. Changes are saved immediately to `config.toml`. Clear the low-memory threshold to return to the idle time limit. You can also set the top-level `language` to `"en"` for English (the default) or `"zh-TW"` for Traditional Chinese. Manual edits take effect the next time you run sheepdg. This setting also applies to command-line help and cleanup output.
 
 These are the defaults:
@@ -239,11 +231,21 @@ The timer runs `sheepdg cleanup` hourly. Use `sheepdg cleanup --dry-run` to list
 - Closes live Herdr terminals with a `sheepdg` label whose agent can resume and that have reported `idle` or `done` for over 24 hours. This step keeps their conversation records for resuming later.
 - Permanently deletes eligible conversations that have been in Trash for over 30 days. Restore-only Trash entries are skipped.
 - Permanently deletes other Codex conversations last updated over 30 days ago. Claude Code's own `cleanupPeriodDays` setting governs age-based retention for Claude conversations outside Trash.
-- Removes lines from `parents.jsonl` whose child conversation no longer exists.
+- Removes run records whose parent conversation is gone, including parents deleted during cleanup.
 
 A closed conversation takes a few seconds to start again. To keep idle conversations open until memory runs short, set `low_memory_mb` in `[cleanup]`, for example `low_memory_mb = 1500`. On Linux, `idle_hours` is then ignored: while less memory than that is available, cleanup closes the conversations that have been idle longest, one at a time, until there is enough. It leaves those that finished in the last 10 minutes. Run the timer more often for this, for example with `OnCalendar=*:0/5`.
 
 Cleanup skips permanent deletion while sheepdg still sees a matching live terminal.
+
+### Run records
+
+A wrapper can record a delegated run in `runs/<unix-ms>-<random>.jsonl`, beside `state.json`. Use a unique suffix made of ASCII letters, digits, hyphens, or underscores. Write the first line with a newline before the run starts. Use registered lowercase agent IDs and the ID of the parent conversation.
+
+```json
+{"type":"sheepdg.run","agent":"codex","parent_agent":"claude","parent_id":"8d7c83ca-be4a-4526-b151-51cb4b00d793","folder":"/abs/working/dir","started_at_ms":1798254000000,"task":"The full task brief"}
+```
+
+Append the raw `codex exec --json` events as they arrive, one object per line. A `turn.completed` or failure event at the end marks the run finished. Otherwise the row shows as running for three minutes after the file's last modification. The row uses that modification time and the first line of the task. It appears below its parent across folders, with a preview of the task, steps, and final answer. Run records are read-only in the conversation view. Press Space to move it to Trash. Permanently deleting it from Trash removes the record file.
 
 ## Development
 

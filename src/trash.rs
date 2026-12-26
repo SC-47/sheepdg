@@ -40,6 +40,9 @@ pub fn purge_trash(paths: &Paths, hc: &impl Herdr, key: &SessionKey, close: bool
 }
 
 fn close_live(paths: &Paths, hc: &impl Herdr, key: &SessionKey, close: bool) -> Result<()> {
+    if crate::runs::stem(&key.id).is_some() {
+        return Ok(());
+    }
     let mut terminals = live_terminals(paths, hc)?;
     terminals.retain(|terminal| terminal.session_key().as_ref() == Some(key));
     if !terminals.is_empty() && !close {
@@ -72,17 +75,21 @@ pub(crate) fn purge(paths: &Paths, state: &mut State, key: &SessionKey) -> Resul
         !state.restore_only(key),
         text::SUBAGENT_TRASH_KEEPS_FILES.diagnostic()
     );
-    let delete = key.agent.history().and_then(|history| history.delete);
-    let delete = delete.localized_context(|| text::CANNOT_DELETE)?;
-    let id = key.id.as_bytes();
-    ensure!(
-        id.first().is_some_and(u8::is_ascii_alphanumeric)
-            && id
-                .iter()
-                .all(|c| c.is_ascii_alphanumeric() || *c == b'-' || *c == b'_'),
-        text::invalid_session_id(&key.id).diagnostic()
-    );
-    delete(paths.agent_home(key.agent), &key.id)?;
+    if let Some(name) = crate::runs::stem(&key.id) {
+        crate::runs::delete(paths, name)?;
+    } else {
+        let delete = key.agent.history().and_then(|history| history.delete);
+        let delete = delete.localized_context(|| text::CANNOT_DELETE)?;
+        let id = key.id.as_bytes();
+        ensure!(
+            id.first().is_some_and(u8::is_ascii_alphanumeric)
+                && id
+                    .iter()
+                    .all(|c| c.is_ascii_alphanumeric() || *c == b'-' || *c == b'_'),
+            text::invalid_session_id(&key.id).diagnostic()
+        );
+        delete(paths.agent_home(key.agent), &key.id)?;
+    }
     state.restore(key);
     state.rename(key, None);
     Ok(())

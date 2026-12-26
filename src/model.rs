@@ -40,6 +40,7 @@ pub struct Conversation {
     pub parent: Option<SessionKey>,
     /// Whether an agent runs it for its parent. It cannot be resumed on its own.
     pub subagent: bool,
+    pub run_active: bool,
 }
 
 impl Conversation {
@@ -56,6 +57,7 @@ impl Conversation {
             transcript: None,
             parent: None,
             subagent: false,
+            run_active: false,
         }
     }
 
@@ -66,9 +68,13 @@ impl Conversation {
         }
     }
 
-    /// The most recent messages, oldest first.
+    pub(crate) fn is_run(&self) -> bool {
+        crate::runs::stem(&self.id).is_some()
+    }
+
     pub(crate) fn step_preview(&self) -> bool {
-        (self.agent == Agent::Claude && self.subagent)
+        self.is_run()
+            || (self.agent == Agent::Claude && self.subagent)
             || (self.agent == Agent::Codex && self.parent.is_some())
     }
 

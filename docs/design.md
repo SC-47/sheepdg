@@ -28,10 +28,10 @@ sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code、Codex 和其他
 - 已關掉的對話也列出，選了就 resume。
 - 列出全部對話，不分是否在終端機互動過。
 - 由其他對話衍生的對話縮排在上層對話底下，預設收合並標示數量，用 →／← 展開、收合。每個資料夾的 5 筆只計算最上層；排序依整棵樹的最新活動。
-- 上層對話的來源：Claude 分支的 `forkedFrom`、背景對話與子程序的 `derived-from`、Claude 子代理的路徑 `<上層 id>/subagents/**/agent-*.jsonl`、Codex 的 `thread_spawn_edges`、`attached_thread_parent_id` 和 rollout 的 `session_meta`。沒有原生上層紀錄時，採用 `parents.jsonl` 中第一筆指向已存在上層對話的有效連結。兩種來源都沒有有效上層時留在最上層。
+- 上層對話的來源：Claude 分支的 `forkedFrom`、背景對話與子程序的 `derived-from`、Claude 子代理的路徑 `<上層 id>/subagents/**/agent-*.jsonl`、Codex 的 `thread_spawn_edges`、`attached_thread_parent_id` 和 rollout 的 `session_meta`。沒有有效上層的原生對話留在最上層。
 - Claude 子代理可預覽，也可按空白鍵移至垃圾桶。上層對話不在清單時也不列出。
 - 標題來源依序：使用者改的名字 → agent 產生的標題 → 第一句使用者訊息。
-- 對話預覽從最後五則訊息開始。Claude 子代理與巢狀 Codex 對話上方顯示首個任務提示，下方依序顯示助理文字和單行工具呼叫，最後顯示助理回報。執行中的對話直接顯示即時終端機畫面。
+- 對話預覽從最後五則訊息開始。Claude 子代理、巢狀 Codex 對話與委派執行紀錄上方顯示首個任務提示，下方依序顯示助理文字和單行工具呼叫，最後顯示助理回報。執行中的對話直接顯示即時終端機畫面。
 - 預覽捲到已載入內容的頂端後，再向上捲動會載入前一頁，並標示是否已到開頭。向下可回到較新的頁面。切換選取列時釋放頁面。JSONL 每次最多讀 256 KiB 加一個位元組供辨認換行邊界；過大的單筆 JSON 紀錄可能略過。SQLite 每頁取五則訊息，另查一則判斷是否還有上一頁。
 - 點一下畫面上看得到的網址或存在的檔案路徑，會用預設程式開啟。
 - 清單只讀每個紀錄檔的開頭（到第一句使用者訊息）和結尾 128 KB，之後只讀新增的部分。預覽在選到對話時才讀。
@@ -94,15 +94,26 @@ sheepdg 是一個在 herdr-core（`hc`）裡管理 Claude Code、Codex 和其他
 - 閒置超過 24 小時的對話終端機自動關掉（`hc kill`，對話紀錄保留，之後可 resume）。判斷方式：`hc get` 的 status 是 idle 或 done（做完但尚未查看），且 `status_ms` 超過 24 小時；hc 沒有最後輸入時間可查。只處理 sheepdg 開的終端機（有 `sheepdg` label）。
 - 垃圾桶超過 30 天且可永久刪除的項目真正刪除。
 - Codex 超過 30 天的舊對話刪除。Claude 靠它自己預設的 30 天（`cleanupPeriodDays`），sheepdg 不處理。
-- 安全重寫 `parents.jsonl`，移除子對話已不存在的連結。
+- 移除上層對話已不存在的委派執行紀錄，包含在本次清理中被刪除的上層對話。
 - 提供 `--dry-run`，列出會做什麼但不動手。
 
 ## 存放位置
 
 - 資料（改名、釘選、隱藏、群組、垃圾桶）：`~/.local/share/sheepdg/`（遵守 `XDG_DATA_HOME`）。
-- 外部腳本可在 `state.json` 旁的 `parents.jsonl` 每行附加一筆 `{"agent":"codex","id":"<子對話 id>","parent_agent":"claude","parent_id":"<上層對話 id>"}`。四個欄位皆為字串，代理識別碼須為 `src/agent.rs` 登錄的小寫名稱。清單在載入及重新整理時讀取此檔，Linux 亦會監看資料目錄。缺檔、無效行、未知代理與不存在的對話皆略過。
 - 設定：`~/.config/sheepdg/config.toml`（遵守 `XDG_CONFIG_HOME`）。
 - 語言使用設定檔最外層的 `language` 欄位，僅接受 `"en"`（預設的英文）和 `"zh-TW"`（繁體中文）。sheepdg 啟動時讀取設定，終端機介面、命令列說明、清理輸出和程式本身的錯誤訊息共用 `src/i18n.rs` 的翻譯表。對話內容和外部工具的輸出保留原文。
+
+## 委派執行紀錄
+
+外部腳本可在 `state.json` 旁的 `runs/<unix-ms>-<random>.jsonl` 記錄每次委派執行。檔名後半須唯一，可使用 ASCII 英文字母、數字、連字號或底線。開始執行前先寫入第一行並換行。請使用已登錄的小寫代理識別碼，以及上層對話的識別碼。
+
+```json
+{"type":"sheepdg.run","agent":"codex","parent_agent":"claude","parent_id":"8d7c83ca-be4a-4526-b151-51cb4b00d793","folder":"/abs/working/dir","started_at_ms":1798254000000,"task":"完整的任務說明"}
+```
+
+收到 `codex exec --json` 的原始事件時逐行附加，每行一個物件。結尾的 `turn.completed` 或失敗事件表示執行已結束。其餘紀錄在檔案最後修改後的三分鐘內顯示為執行中。清單使用檔案修改時間與任務首行，跨資料夾列在上層對話下方，並可預覽任務、步驟和最終回覆。按空白鍵可移至垃圾桶。從垃圾桶永久刪除時會移除紀錄檔。
+
+紀錄不能開啟或接續。找不到上層對話時略過，標頭有未知代理時也略過。清單只讀取第一行（最多 1 MiB），近期更新的檔案另讀取末尾 8 KiB 判斷是否收到結束事件。選取紀錄時才載入預覽頁面。每個 `item.completed` 顯示一筆步驟，指令移除 `/bin/bash -lc` 包裝，結束代碼非零才顯示；指令輸出不顯示。Linux 監看紀錄目錄，檔案新增或更新後會自動重新整理。
 
 ## hc 參考
 

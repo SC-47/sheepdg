@@ -58,7 +58,7 @@ impl<'a> ListedConversation<'a> {
     }
 
     pub fn running(&self) -> bool {
-        self.terminal.is_some()
+        self.terminal.is_some() || self.conversation.run_active
     }
 
     /// Whether this conversation or a collapsed one below it is running.
@@ -329,7 +329,7 @@ impl Catalog {
         Some(ListedConversation::new(
             conversation,
             conversation.title(self.state.rename_for(&key)),
-            self.live.get(&key),
+            self.live.get(&key).filter(|_| !conversation.is_run()),
         ))
     }
 
@@ -405,7 +405,7 @@ impl Catalog {
                 let running = self.live.contains_key(&key);
                 TrashedConversation {
                     restore_only: self.state.restore_only(&key)
-                        || conversation.is_some_and(|row| row.subagent),
+                        || conversation.is_some_and(|row| row.subagent && !row.is_run()),
                     key,
                     title,
                     deleted_at,
