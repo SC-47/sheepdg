@@ -149,7 +149,7 @@ fn run(paths: &Paths, herdr: &HcClient, config: Result<Config>) -> Result<()> {
             if catalog_changed {
                 app.sync_stream(&terminals, area);
             }
-            let work_done = app.poll_usage() | app.poll_search();
+            let work_done = app.poll_usage();
             if catalog_changed || stream_changed || work_done {
                 screen.0.draw(|frame| app.draw(frame))?;
             }
@@ -158,8 +158,8 @@ fn run(paths: &Paths, herdr: &HcClient, config: Result<Config>) -> Result<()> {
                 Poll::Ready(None) => return Ok(()),
                 Poll::Pending => {
                     // Input, live output and catalog delivery wake this thread.
-                    // Only usage and searches need periodic checks.
-                    let periodic = app.usage_working() || app.searching();
+                    // Usage needs periodic checks.
+                    let periodic = app.usage_working();
                     let wait = next_paint
                         .map(|at| at.saturating_duration_since(Instant::now()))
                         .or(periodic.then_some(FRAME));

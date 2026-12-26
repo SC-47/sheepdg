@@ -14,7 +14,6 @@ use crate::{
     agent::{History, Source, Spec},
     error::Result,
     i18n::{text::read_path, LocalizedContext},
-    search::Matcher,
     transcript::{content_text, Transcripts, PREVIEW_MESSAGES},
     Agent, Conversation, Message, Role, SessionKey,
 };
@@ -113,18 +112,6 @@ impl Queries {
             None::<()>
         })?;
         Ok(recent.into())
-    }
-
-    pub fn find(
-        &self,
-        path: &Path,
-        id: &str,
-        matcher: &Matcher,
-    ) -> rusqlite::Result<Option<String>> {
-        self.visit(path, id, |message| {
-            let mut lines = message.text.lines();
-            lines.find_map(|line| matcher.match_snippet(line))
-        })
     }
 
     /// Visits the messages until one gives an answer.

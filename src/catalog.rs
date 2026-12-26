@@ -212,17 +212,6 @@ impl Catalog {
         Ok(self)
     }
 
-    /// The listed conversations, most recent first.
-    pub(crate) fn searchable(&self) -> Vec<Arc<Conversation>> {
-        let listed = self.conversations.iter();
-        let mut rows: Vec<_> = listed
-            .filter(|row| self.listed(row).is_some())
-            .cloned()
-            .collect();
-        rows.sort_by_key(|row| Reverse(row.updated_at_ms));
-        rows
-    }
-
     pub fn new(
         paths: &Paths,
         state: State,
@@ -629,7 +618,6 @@ mod tests {
         for catalog in [live, closed] {
             let ids: Vec<_> = catalog.history().map(|row| &row.conversation.id).collect();
             assert_eq!(ids, ["public"]);
-            assert_eq!(catalog.searchable().len(), 1);
         }
     }
 

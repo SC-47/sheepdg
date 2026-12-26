@@ -2,8 +2,7 @@
 //! per line.
 //!
 //! These files grow to tens of megabytes, so the list is made from their start
-//! and end. The messages of a conversation are read when they are shown, and
-//! its full text when it is searched.
+//! and end. The messages of a conversation are read when they are shown.
 
 use std::{
     borrow::Cow,
@@ -21,7 +20,6 @@ use serde_json::Value;
 use crate::{
     error::Result,
     i18n::{text::read_path, LocalizedContext},
-    search::Matcher,
     Conversation, Message, Role,
 };
 
@@ -41,8 +39,6 @@ pub(crate) struct Format {
     /// The message that a row shows. If one is recorded in several forms, the
     /// highest number is the form to show.
     pub message: fn(&Value, &Conversation) -> Option<(u8, Message)>,
-    /// Text in a row that is searched but not shown, such as a tool's output.
-    pub hidden_text: fn(&Value, &Conversation) -> Vec<String>,
 }
 
 /// A conversation while its file is read.
@@ -278,52 +274,6 @@ pub(crate) fn preview(
     }
 }
 
-/// The first text in a conversation that matches, with some of its context.
-pub(crate) fn find(
-    path: &Path,
-    format: &Format,
-    row: &Conversation,
-    matcher: &Matcher,
-) -> io::Result<Option<String>> {
-    let mut file = File::open(path)?;
-    let mut block = Vec::new();
-    loop {
-        // Look for the query in many lines at once, and parse only its lines.
-        let rest = block.len();
-        let read = (&mut file).take(1 << 20).read_to_end(&mut block)?;
-        let complete = if read == 0 {
-            block.len()
-        } else {
-            match memchr::memrchr(b'\n', &block[rest..]) {
-                Some(newline) => rest + newline + 1,
-                None => continue,
-            }
-        };
-        let mut at = 0;
-        while let Some(hit) = matcher.find_raw(&block[at..complete]) {
-            let start = memchr::memrchr(b'\n', &block[..at + hit]).map_or(0, |newline| newline + 1);
-            let end = memchr::memchr(b'\n', &block[at + hit..complete])
-                .map_or(complete, |newline| at + hit + newline + 1);
-            if let Ok(value) = serde_json::from_slice(&block[start..end]) {
-                let shown = (format.message)(&value, row).map(|(_, message)| message.text);
-                let hidden = (format.hidden_text)(&value, row);
-                let found = shown.into_iter().chain(hidden);
-                if let Some(snippet) = found
-                    .filter_map(|text| text.lines().find_map(|line| matcher.match_snippet(line)))
-                    .next()
-                {
-                    return Ok(Some(snippet));
-                }
-            }
-            at = end;
-        }
-        if read == 0 {
-            return Ok(None);
-        }
-        block.drain(..complete);
-    }
-}
-
 /// Visits each value of a file that may not exist.
 pub(crate) fn values(path: &Path, mut visit: impl FnMut(Value)) -> io::Result<()> {
     let mut file = match File::open(path) {
@@ -402,25 +352,6 @@ pub(crate) fn timestamp(value: &Value) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(value.as_str()?)
         .ok()
         .map(|value| value.timestamp_millis())
-}
-
-/// Renders a structured tool input or output without escaping its strings.
-pub(crate) fn render_value(value: &Value) -> String {
-    match value {
-        Value::Null => String::new(),
-        Value::String(value) => value.clone(),
-        Value::Array(items) => {
-            let items: Vec<_> = items.iter().map(render_value).collect();
-            items.join("\n")
-        }
-        Value::Object(fields) => {
-            let fields = fields
-                .iter()
-                .map(|(key, value)| format!("{key}: {}", render_value(value)));
-            fields.collect::<Vec<_>>().join("\n")
-        }
-        value => value.to_string(),
-    }
 }
 
 #[cfg(test)]
@@ -507,33 +438,5 @@ mod tests {
         let third = read(&mut transcripts, &path);
         assert_eq!(third.first_message.as_deref(), Some("new"));
         assert_eq!(third.agent_title, None);
-    }
-
-    #[test]
-    fn searching_finds_the_first_line_with_context_in_any_letter_case() {
-        let dir = tempfile::tempdir_in(".").unwrap();
-        let path = dir.path().join("id.jsonl");
-        let long = format!("{}ÉCHEC\tsuite", "界".repeat(40));
-        let long_block = "界".repeat(600 << 10);
-        append(
-            &path,
-            &[
-                user(&long_block),
-                json!({"type": "needle", "message": {"content": "not a message"}}),
-                user(&format!("one\r\n{long}\r\néchec again")),
-                user("say \"two  words\" now"),
-            ],
-        );
-        let row = Conversation::new(Agent::Claude, "id");
-        for (query, expected) in [
-            ("échec", Some(format!("…{}ÉCHEC suite", "界".repeat(36)))),
-            ("AGAIN", Some("échec again".into())),
-            ("say \"two  words\"", Some("say \"two  words\" now".into())),
-            ("two words", None),
-            ("needle", None),
-        ] {
-            let found = find(&path, &claude::FORMAT, &row, &Matcher::new(query)).unwrap();
-            assert_eq!(found, expected, "{query:?}");
-        }
     }
 }

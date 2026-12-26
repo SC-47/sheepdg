@@ -20,8 +20,8 @@ use crate::{
         LocalizedContext,
     },
     transcript::{
-        content_text, entries, jsonl_files, newest, render_value, text, timestamp, values, Draft,
-        Format, Transcripts,
+        content_text, entries, jsonl_files, newest, text, timestamp, values, Draft, Format,
+        Transcripts,
     },
     Agent, Conversation, Message, Role, SessionKey,
 };
@@ -38,11 +38,7 @@ pub(crate) const SPEC: Spec = Spec {
         source: Source::Files {
             folders: FOLDERS,
             list,
-            format: Format {
-                fold,
-                message,
-                hidden_text,
-            },
+            format: Format { fold, message },
         },
         delete: Some(delete),
     }),
@@ -272,33 +268,6 @@ fn fold(value: &Value, draft: &mut Draft) {
             .filter(|(_, first)| first.role == Role::User)
             .map(|(_, first)| first.text);
     }
-}
-
-fn hidden_text(value: &Value, _: &Conversation) -> Vec<String> {
-    let payload = &value["payload"];
-    let fields: &[&str] = match (value["type"].as_str(), payload["type"].as_str()) {
-        (
-            Some("response_item"),
-            Some("function_call" | "custom_tool_call" | "local_shell_call" | "web_search_call"),
-        ) => &["name", "arguments", "input", "action"],
-        (Some("response_item"), Some("function_call_output" | "custom_tool_call_output")) => {
-            &["output"]
-        }
-        (Some("response_item"), Some("reasoning")) => &["summary", "content"],
-        (Some("event_msg"), Some("agent_reasoning" | "agent_reasoning_raw_content")) => &["text"],
-        (Some("event_msg"), Some("exec_command_end" | "mcp_tool_call_end")) => {
-            &["command", "aggregated_output", "stdout", "stderr", "result"]
-        }
-        _ => return Vec::new(),
-    };
-    let render = |field: &&str| {
-        let value = &payload[*field];
-        let decoded = (*field == "arguments")
-            .then(|| serde_json::from_str(value.as_str()?).ok())
-            .flatten();
-        render_value(decoded.as_ref().unwrap_or(value))
-    };
-    fields.iter().map(render).collect()
 }
 
 /// Codex records one message in up to three forms. The last one, what the model

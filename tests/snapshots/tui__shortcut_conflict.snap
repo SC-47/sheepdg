@@ -11,18 +11,18 @@ sheepdg
 │    G               Jump to the last row                                                          │
 │    Ctrl+D          Move down half a page                                                         │
 │    Ctrl+U          Move u┌ Shortcut conflict ─────────────────────────┐                          │
-│    Ctrl+E / ]      Scroll│"f" is already used by:                     │                          │
-│    Ctrl+Y / [      Scroll│Toggle full-text search                     │                          │
+│    Ctrl+E / ]      Scroll│"r" is already used by:                     │                          │
+│    Ctrl+Y / [      Scroll│Reload the list                             │                          │
 │    Enter           Open, │                                            │                          │
 │    Space           Open t│1  Choose another key                       │                          │
 │›   c               Open t│2  Move it here (unsets others)             │                          │
 │    /               Search│0  Cancel                                   │                          │
-│    f               Toggle└────────────────────────────────────────────┘                          │
-│    r               Reload the list                                                               │
+│    r               Reload└────────────────────────────────────────────┘                          │
 │    gs              Open the schedules from the main list                                         │
 │    gu              Open the subscription limits of Claude and Codex from the main list           │
 │    ? / g,          See or change the shortcuts                                                   │
 │    m               Open Manage                                                                   │
+│    1–9             Select a numbered menu option                                                 │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
 Number Select  0/Esc Cancel
 ? Shortcuts  q Quit

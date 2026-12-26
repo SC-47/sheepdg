@@ -3,7 +3,7 @@ source: tests/tui.rs
 expression: view
 ---
 sheepdg
-Search scope: Title / folder
+Search titles and folders
 ┌ Folders and conversations ─────────────┐┌ Preview ───────────────────────────────────────────────┐
 │  ~/farm                                ││You                                                     │
 ┌ Confirm move to Trash ─────────────────┐│Revise the draft                                        │

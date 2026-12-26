@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::{
     agent::{History, Source, Spec},
     error::Result,
-    transcript::{jsonl_files, newest, render_value, text, timestamp, Draft, Format, Transcripts},
+    transcript::{jsonl_files, newest, text, timestamp, Draft, Format, Transcripts},
     Agent, Conversation, Message, Role, SessionKey,
 };
 
@@ -23,11 +23,7 @@ pub(crate) const SPEC: Spec = Spec {
         source: Source::Files {
             folders: &["projects"],
             list,
-            format: Format {
-                fold,
-                message,
-                hidden_text,
-            },
+            format: Format { fold, message },
         },
         delete: None,
     }),
@@ -114,16 +110,4 @@ fn message(value: &Value, _: &Conversation) -> Option<(u8, Message)> {
         }
     };
     (!text.is_empty()).then_some((0, Message { role, text }))
-}
-
-fn hidden_text(value: &Value, _: &Conversation) -> Vec<String> {
-    let parts = value["message"]["parts"].as_array().into_iter().flatten();
-    let render = |part: &Value| {
-        let hidden = ["functionCall", "functionResponse"]
-            .into_iter()
-            .find_map(|kind| part.get(kind))
-            .or_else(|| part.get("text").filter(|_| part["thought"] == true))?;
-        Some(render_value(hidden))
-    };
-    parts.filter_map(render).collect()
 }

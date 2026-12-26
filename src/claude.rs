@@ -18,8 +18,7 @@ use crate::{
     i18n::{text as texts, LocalizedContext},
     store::replace_file,
     transcript::{
-        content_text, entries, jsonl_files, newest, render_value, text, timestamp, Draft, Format,
-        Transcripts,
+        content_text, entries, jsonl_files, newest, text, timestamp, Draft, Format, Transcripts,
     },
     Agent, Conversation, Message, Role, SessionKey,
 };
@@ -79,11 +78,7 @@ const fn history(
     }
 }
 
-pub(crate) const FORMAT: Format = Format {
-    fold,
-    message,
-    hidden_text,
-};
+pub(crate) const FORMAT: Format = Format { fold, message };
 
 pub(crate) fn list(
     agent: Agent,
@@ -211,25 +206,6 @@ fn message(value: &Value, row: &Conversation) -> Option<(u8, Message)> {
         Role::Assistant => content.into_owned(),
     };
     Some((0, Message { role, text }))
-}
-
-fn hidden_text(value: &Value, row: &Conversation) -> Vec<String> {
-    if internal(value) || foreign(value, row) {
-        return Vec::new();
-    }
-    let blocks = value["message"]["content"].as_array();
-    let blocks = blocks.into_iter().flatten();
-    let render = |block: &Value| match block["type"].as_str()? {
-        "thinking" => Some(render_value(&block["thinking"])),
-        kind if kind.ends_with("tool_use") => Some(format!(
-            "{} {}",
-            render_value(&block["name"]),
-            render_value(&block["input"])
-        )),
-        kind if kind.ends_with("tool_result") => Some(render_value(&block["content"])),
-        _ => None,
-    };
-    blocks.filter_map(render).collect()
 }
 
 /// What the user typed, without the notes that Claude Code adds around it.

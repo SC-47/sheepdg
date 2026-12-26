@@ -146,8 +146,6 @@ pub mod text {
     }
 
     strings! {
-        FULL_TEXT => "Full text", "全文";
-        TITLE_FOLDER => "Title / folder", "標題／資料夾";
         CONVERSATIONS => " Folders and conversations ", " 資料夾與對話 ";
         NO_CONVERSATIONS => "No conversations yet", "尚無對話";
         NO_MATCHES => "No matching conversations", "找不到符合的對話";
@@ -156,11 +154,11 @@ pub mod text {
         INPUT_HINT => "Enter Save  Esc Cancel", "Enter 儲存　Esc 取消";
         MENU_HINT => "Number Select  0/Esc Cancel", "數字 選擇　0／Esc 取消";
         VIEW_HINT => "↑↓ Move  Enter Select  r Refresh  Esc Back", "↑↓ 移動　Enter 選擇　r 更新　Esc 返回";
-        LIST_HINT => "↑↓ Move  Enter Open  Space Menu  c New  / Search  f Scope  gs Schedules  gu Usage  r Refresh", "↑↓ 移動  Enter 開啟  空白 選單  c 新建  / 搜尋  f 範圍  gs 排程  gu 額度  r 更新";
+        LIST_HINT => "↑↓ Move  Enter Open  Space Menu  c New  / Search  gs Schedules  gu Usage  r Refresh", "↑↓ 移動  Enter 開啟  空白 選單  c 新建  / 搜尋  gs 排程  gu 額度  r 更新";
         TREE_HINT => "←→ Children  ", "←→ 子對話  ";
         SUBAGENT => "Subagent", "子代理";
         SUBAGENT_READ_ONLY => "Subagents are preview only. Open the conversation above it instead.", "子代理只能預覽，請改開上層對話。";
-        NARROW_LIST_HINT => "Enter Open  Space Menu  / Find  gs Schedules  gu Usage", "Enter 開啟　空白 選單　/ 搜尋　gs 排程　gu 額度";
+        NARROW_LIST_HINT => "Enter Open  Space Menu  / Find  gs Schedules  gu Usage  r Refresh", "Enter 開啟　空白 選單　/ 搜尋　gs 排程　gu 額度　r 更新";
         FOCUS_HINT => "F12 Back to list", "F12 回清單";
         FOOTER_HINT => "F12 Back to list  ? Shortcuts  < > Resize  m Manage  q Quit", "F12 回清單  ? 快捷鍵  < > 調欄寬  m 管理  q 離開";
         PAGE_FOOTER_HINT => "? Shortcuts  q Quit", "? 快捷鍵　q 離開";
@@ -177,8 +175,7 @@ pub mod text {
         KEY_ENTER => "Open, select, or confirm text", "開啟、選取，或確認輸入";
         KEY_MENU => "Open the row menu or expand or collapse more rows", "開啟該列選單，或展開、收起更多列";
         KEY_NEW => "Open the new-conversation menu", "開啟新對話選單";
-        KEY_SEARCH => "Search titles and folders, or full text when enabled", "搜尋標題與資料夾，或在啟用全文搜尋時搜尋全文";
-        KEY_FULL_TEXT => "Toggle full-text search", "切換全文搜尋";
+        KEY_SEARCH => "Search titles and folders", "搜尋標題與資料夾";
         KEY_RELOAD => "Reload the list", "重新載入清單";
         KEY_SCHEDULES => "Open the schedules from the main list", "從主清單開啟排程";
         KEY_MANAGE => "Open Manage", "開啟管理";
@@ -290,7 +287,6 @@ pub mod text {
         EMPTY_TRASH => "Trash is empty", "垃圾桶是空的";
         UNKNOWN_DATE => "Unknown date", "日期不明";
         YOU => "You", "你";
-        SEARCH_MATCH => "Search match", "搜尋命中";
         NO_PREVIEW => "No messages to preview", "沒有可預覽的訊息";
         SELECT_CONVERSATION => "Select a conversation to see recent messages", "選取對話查看最近訊息";
         PREVIEW => " Preview ", " 預覽 ";
@@ -344,7 +340,6 @@ pub mod text {
         LANGUAGE_HELP => "Set language = \"en\" (default) or \"zh-TW\" in config.toml.", "在 config.toml 設定 language = \"en\"（預設）或 \"zh-TW\"。";
         MISSING_CONVERSATION => "Conversation not found", "找不到這筆對話";
         ALREADY_TRASHED => "Conversation is already in Trash", "對話已在垃圾桶";
-        SEARCHING => "Searching all conversations…", "正在搜尋所有對話…";
         PATH_REQUIRED => "Enter a folder path", "請輸入資料夾路徑";
         NOT_A_FOLDER => "The specified path is not a folder", "指定路徑不是資料夾";
         PINNED => "Folder pinned", "已釘選";
@@ -394,8 +389,6 @@ pub mod text {
         resets_left(count) => "Resets left: {count}", "重置次數：{count}";
         use_reset(count) => "3  Use a reset ({count} left)", "3  使用一次重置（剩 {count} 次）";
         use_reset_expiry(count, at) => "3  Use a reset ({count} left, first expires {at})", "3  使用一次重置（剩 {count} 次，最早 {at} 到期）";
-        search(scope, query, cursor) => "Search ({scope}) › {query}{cursor}", "搜尋（{scope}） › {query}{cursor}";
-        search_scope(scope) => "Search scope: {scope}", "搜尋範圍　{scope}";
         more(count) => "  More… ({count})", "  更多…（{count}）";
         connect_failed(error) => "Connection failed: {error}", "無法連接：{error}";
         terminal_ended(reason) => "Terminal ended ({reason})", "終端機已結束（{reason}）";

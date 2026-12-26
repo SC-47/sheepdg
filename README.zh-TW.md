@@ -92,7 +92,6 @@ sheepdg 分成左右兩欄。左欄是對話清單，右欄顯示所選對話：
 | `c` | 從資料夾或對話列開啟「開新對話」選單。 |
 | Ctrl+E 或 `]`、Ctrl+Y 或 `[` | 向下或向上捲動預覽一行。 |
 | `/` | 搜尋標題和資料夾路徑。可輸入或貼上關鍵字，Backspace 刪除最後一個字元。Enter 保留篩選並回到清單操作。Esc 清除搜尋。 |
-| `f` | 在主清單切換全文搜尋。輸入關鍵字後按 Enter，會一併比對使用者與助理訊息、工具呼叫與結果，以及思考內容。比對完整片語且不區分大小寫，預覽會顯示命中片段。 |
 | `r` | 更新清單，也適用於排程、垃圾桶和隱藏資料夾。 |
 | `gs` | 從主清單開啟「排程」。 |
 | `gu` | 從主清單開啟「使用額度」。 |
@@ -105,9 +104,9 @@ sheepdg 分成左右兩欄。左欄是對話清單，右欄顯示所選對話：
 
 在「改名」和資料夾瀏覽器的路徑輸入畫面中，可以輸入或貼上文字。用 ←／→ 或 Home／End 移動游標，用 Backspace／Delete 編輯。Enter 儲存，Esc 取消。清空名稱再儲存可恢復原本的標題。
 
-`▸3` 表示對話有 3 個收合的子對話。分支對話、子代理和其他由某段對話衍生的對話，都會列在該對話底下，即使工作資料夾不同也一樣。搜尋到子對話時，會自動展開上層對話。Claude Code 子代理無法單獨接續，只能預覽。背景對話的紀錄若沒有寫明上層對話，會留在最上層。
+`▸3` 表示對話有 3 個收合的子對話。分支對話、子代理和其他由某段對話衍生的對話，都會列在該對話底下，即使工作資料夾不同也一樣。符合標題篩選的子對話會自動展開上層對話。Claude Code 子代理無法單獨接續，只能預覽。背景對話的紀錄若沒有寫明上層對話，會留在最上層。
 
-搜尋都在本機執行。隱藏資料夾、垃圾桶與無痕對話不在搜尋範圍內。
+標題與資料夾篩選都在本機執行。隱藏資料夾、垃圾桶與無痕對話不會列出。
 
 ### 數字選單
 
@@ -139,9 +138,9 @@ sheepdg 分成左右兩欄。左欄是對話清單，右欄顯示所選對話：
 
 釘選的資料夾（◆）依釘選順序排在清單最前面。預設不釘選任何資料夾。沒有對話的資料夾只在釘選時列出。在「隱藏資料夾」選取資料夾後按 Enter，可取消隱藏。
 
-Herdr 中仍在執行的 bash、zsh、fish 和 sh 終端機，會以 ● 顯示在各自的工作資料夾。選取命令列項目即可監看，點選右側窗格或按 Enter 可將焦點移至終端機。標題與資料夾搜尋會比對終端機的標題、名稱和路徑。全文搜尋僅涵蓋對話。
+Herdr 中仍在執行的 bash、zsh、fish 和 sh 終端機，會以 ● 顯示在各自的工作資料夾。選取命令列項目即可監看，點選右側窗格或按 Enter 可將焦點移至終端機。標題與資料夾篩選會比對終端機的標題、名稱和路徑。
 
-無痕選項需要 Herdr 的 `PATH` 上有 `claude-incognito` 和 `codex-incognito`。它們固定在 sheepdg 狀態資料夾內的 `incognito` 啟動，sheepdg 會在需要時自動建立。sheepdg 會從主清單和搜尋結果隱藏該資料夾、其子資料夾和其中的對話與命令列終端機。agent 實際寫入哪些紀錄由無痕指令決定。
+無痕選項需要 Herdr 的 `PATH` 上有 `claude-incognito` 和 `codex-incognito`。它們固定在 sheepdg 狀態資料夾內的 `incognito` 啟動，sheepdg 會在需要時自動建立。sheepdg 會從主清單隱藏該資料夾、其子資料夾和其中的對話與命令列終端機。agent 實際寫入哪些紀錄由無痕指令決定。
 
 ## 其他代理
 
@@ -149,7 +148,7 @@ Herdr 中仍在執行的 bash、zsh、fish 和 sh 終端機，會以 ● 顯示�
 
 | 支援程度 | 代理 |
 | --- | --- |
-| 列出、預覽、搜尋和接續對話 | CodeBuddy、Devin、Kilo Code、MiMo Code、OMP、OpenCode、OpenCode 2、Pi、Prime Agent、Qoder、Qoder CN、Qwen Code、ZCode |
+| 列出、預覽和接續對話 | CodeBuddy、Devin、Kilo Code、MiMo Code、OMP、OpenCode、OpenCode 2、Pi、Prime Agent、Qoder、Qoder CN、Qwen Code、ZCode |
 | 啟動與監看 | Aider、Amp、Ante、Antigravity、Auggie、Autohand、Cline、Codebuff、Command Code、Continue、Crush、Cursor、Droid、DSH、Freebuff、Gemini、GitHub Copilot、Goose、Grok、Hermes、Jcode、Kimi、Kiro、MiniMax Code、Mistral Vibe、Muse、OpenClaude、OpenClaw、Reasonix、Rovo Dev、Trae |
 
 第二類代理執行時會以終端機列出，不會顯示過去的對話，所以 sheepdg 不會因閒置而關閉它的終端機。

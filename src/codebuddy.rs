@@ -5,7 +5,7 @@ use serde_json::Value;
 use crate::{
     agent::{History, Source, Spec},
     claude,
-    transcript::{content_text, render_value, text, Draft, Format},
+    transcript::{content_text, text, Draft, Format},
     Conversation, Message, Role,
 };
 
@@ -21,11 +21,7 @@ pub(crate) const SPEC: Spec = Spec {
         source: Source::Files {
             folders: &["projects"],
             list: claude::list,
-            format: Format {
-                fold,
-                message,
-                hidden_text,
-            },
+            format: Format { fold, message },
         },
         delete: None,
     }),
@@ -96,14 +92,4 @@ fn message(value: &Value, _: &Conversation) -> Option<(u8, Message)> {
         Role::Assistant => content.into_owned(),
     };
     Some((0, Message { role, text }))
-}
-
-fn hidden_text(value: &Value, _: &Conversation) -> Vec<String> {
-    let hidden = match value["type"].as_str() {
-        Some("function_call") => &value["arguments"],
-        Some("function_call_result") => &value["output"],
-        Some("reasoning") => &value["content"],
-        _ => return Vec::new(),
-    };
-    vec![render_value(hidden)]
 }

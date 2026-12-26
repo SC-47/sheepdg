@@ -3,7 +3,7 @@ source: tests/tui.rs
 expression: "screen(&mut app, 100, 16)"
 ---
 sheepdg
-Search scope: Title / folder
+Search titles and folders
 ┌ Folders and conversations ─────────────┐┌ Preview ───────────────────────────────────────────────┐
 │› ~/farm                                ││Select a conversation to see recent messages            │
 ┌ Folder actions ────────────────────────┐│                                                        │

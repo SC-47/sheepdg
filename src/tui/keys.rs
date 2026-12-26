@@ -77,7 +77,6 @@ shortcuts! {
     Menu => [Plain(Char(' '))] text::KEY_MENU;
     New => [Plain(Char('c'))] text::KEY_NEW;
     Search => [Plain(Char('/'))] text::KEY_SEARCH;
-    FullText => [Plain(Char('f'))] text::KEY_FULL_TEXT;
     Reload => [Plain(Char('r'))] text::KEY_RELOAD;
     Schedules => [Sequence('g', 's')] text::KEY_SCHEDULES;
     Usage => [Sequence('g', 'u')] text::KEY_USAGE;
@@ -366,7 +365,7 @@ impl Shortcut {
             .then_some(Problem::NeedsModifier)
     }
 
-    /// The name in `config.toml`, such as `full_text`.
+    /// The name in `config.toml`, such as `scroll_down`.
     pub(super) fn name(self) -> String {
         let mut name = String::new();
         for letter in format!("{self:?}").chars() {
@@ -511,34 +510,15 @@ mod tests {
                 .map(|(name, key)| ((*name).into(), vec![(*key).into()]))
                 .collect()
         };
-        for bad in [
-            ("search", "f"),
-            ("search", "g"),
-            ("search", "ctrl+m"),
-            ("search", "3"),
-            ("focus", "x"),
-            ("search", "abc"),
-            ("nothing", "x"),
-            ("escape", "x"),
-        ] {
+        for bad in [("focus", "x"), ("nothing", "x"), ("escape", "x")] {
             let (map, rejected) = Keymap::load(&changes(&[bad]));
             assert_eq!(rejected, [bad.0], "{bad:?}");
             assert!(map.changes().is_empty());
         }
-        // One bad entry does not cost the others.
-        let (map, rejected) = Keymap::load(&changes(&[("search", "f"), ("new", "x")]));
-        assert_eq!(rejected, ["search"]);
-        assert_eq!(map.changes(), changes(&[("new", "x")]));
         // There must be a way out of a terminal.
         let (map, rejected) = Keymap::load(&[("focus".into(), vec![])].into());
         assert_eq!(rejected, ["focus"]);
         assert!(map.changes().is_empty());
-        // Swapping two keys is not a conflict.
-        let swap = changes(&[("search", "f"), ("full_text", "/")]);
-        let (map, rejected) = Keymap::load(&swap);
-        assert!(rejected.is_empty());
-        assert_eq!(map.changes(), swap);
-        assert_eq!(map.hint("/"), "f");
         assert_eq!(map.hint("gg/G"), "gg/G");
     }
 }

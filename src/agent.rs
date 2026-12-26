@@ -15,7 +15,6 @@ use crate::{
     error::Result,
     i18n::{explain, text},
     pi, qwen,
-    search::Matcher,
     transcript::{self, Format, Transcripts},
     usage::Usage,
     Conversation, Message, Paths,
@@ -220,15 +219,6 @@ impl Agent {
         match &self.history()?.source {
             Source::Files { format, .. } => transcript::preview(path, format, row).ok(),
             Source::Database(queries) => queries.preview(path, &row.id).ok(),
-        }
-    }
-
-    /// The first text in a conversation that matches, with some of its context.
-    pub(crate) fn find(self, row: &Conversation, matcher: &Matcher) -> Option<String> {
-        let path = row.transcript.as_ref()?;
-        match &self.history()?.source {
-            Source::Files { format, .. } => transcript::find(path, format, row, matcher).ok()?,
-            Source::Database(queries) => queries.find(path, &row.id, matcher).ok()?,
         }
     }
 }

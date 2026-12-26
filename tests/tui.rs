@@ -152,21 +152,6 @@ fn draw_screen(app: &mut App, terminal: &mut Terminal<TestBackend>) -> String {
         .join("\n")
 }
 
-/// Types a query and waits for the search through whole conversations.
-fn search_all(app: &mut App, query: &str) {
-    press(app, [KeyCode::Char('/')]);
-    app.paste(query);
-    press(app, [KeyCode::Enter]);
-    finish_search(app);
-}
-
-fn finish_search(app: &mut App) {
-    while app.searching() {
-        app.poll_search();
-        std::thread::yield_now();
-    }
-}
-
 fn ctrl(app: &mut App, key: char) {
     assert_eq!(
         app.key_event(KeyEvent::new(KeyCode::Char(key), KeyModifiers::CONTROL)),
@@ -689,12 +674,7 @@ fn live_shells_share_folder_order_and_title_search() {
         assert_eq!(app.rows().len(), count, "{query}");
         press(&mut app, [KeyCode::Esc]);
     }
-    assert_eq!(app.key(KeyCode::Char('f')), None);
-    press(&mut app, [KeyCode::Char('/')]);
-    app.paste("Build logs");
-    press(&mut app, [KeyCode::Enter]);
-    assert!(app.rows().is_empty());
-    press(&mut app, [KeyCode::Esc, KeyCode::Char('f'), KeyCode::Down]);
+    press(&mut app, [KeyCode::Down]);
     Language::TraditionalChinese.show();
     press(&mut app, [KeyCode::Char(' ')]);
     app.sync_stream(
@@ -824,21 +804,16 @@ fn live_incognito_terminals_are_focusable_without_listing_their_conversations() 
         press(&mut app, [KeyCode::F(12)]);
     }
 
-    let assert_no_text_matches = |app: &mut App| {
-        press(app, [KeyCode::Char('f')]);
-        search_all(app, "secret needle");
-        assert!(app.rows().is_empty());
-        press(app, [KeyCode::Esc, KeyCode::Char('f')]);
-    };
-    assert_no_text_matches(&mut app);
-
     let mut finished = FakeHerdr(terminals);
     for terminal in &mut finished.0 {
         terminal.state = "finished".into();
     }
     app.replace_catalog(Catalog::load(&paths, &finished).unwrap());
     assert!(app.rows().is_empty());
-    assert_no_text_matches(&mut app);
+    press(&mut app, [KeyCode::Char('/')]);
+    app.paste("secret needle");
+    press(&mut app, [KeyCode::Enter]);
+    assert!(app.rows().is_empty());
 }
 
 #[test]
@@ -982,7 +957,7 @@ fn keymap_moves_cancels_and_searches() {
 }
 
 #[test]
-fn full_text_search_includes_message_text_and_title_search_does_not() {
+fn title_search_does_not_match_message_text() {
     let mut app = app_with_state(
         2,
         false,
@@ -1000,9 +975,6 @@ fn full_text_search_includes_message_text_and_title_search_does_not() {
         ],
     );
     assert!(app.rows().is_empty());
-    press(&mut app, [KeyCode::Char('f')]);
-    finish_search(&mut app);
-    assert_eq!(app.rows().len(), 3);
 }
 
 #[test]
@@ -1144,67 +1116,6 @@ impl TerminalStream for FixtureStream {
             .take()
             .map(|paint| Update::Paint(paint.as_bytes().to_vec())))
     }
-}
-
-#[test]
-fn full_text_groups_tool_and_thinking_matches_and_previews_the_hit() {
-    use sheepdg::{Herdr, OpenedTerminal, StartTerminal};
-    use std::fs;
-
-    struct NoHerdr;
-    impl Herdr for NoHerdr {
-        fn live_terminals(&self) -> sheepdg::error::Result<Vec<HcTerminal>> {
-            Ok(vec![])
-        }
-        fn start(&self, _: StartTerminal<'_>) -> sheepdg::error::Result<OpenedTerminal> {
-            unreachable!()
-        }
-    }
-
-    let home = tempfile::tempdir_in(".").unwrap();
-    let home = home.path().canonicalize().unwrap();
-    let paths = Paths::new(home.clone(), &home, &home);
-    let project = paths.agent_home(Agent::Claude).join("projects/fixture");
-    let sessions = paths.agent_home(Agent::Codex).join("sessions");
-    fs::create_dir_all(&project).unwrap();
-    fs::create_dir_all(&sessions).unwrap();
-    fs::write(project.join("claude.jsonl"), r#"
-{"type":"user","entrypoint":"cli","cwd":"/fixture","message":{"content":"Investigate the database"}}
-{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"Consider POOL Timeout behavior"},{"type":"tool_use","name":"Bash","input":{"command":"echo pool timeout"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":"Saw an exact pool timeout"}]}]}}
-"#).unwrap();
-    fs::write(sessions.join("rollout.jsonl"), r#"
-{"type":"session_meta","payload":{"id":"codex","cwd":"/fixture","source":"cli"}}
-{"type":"event_msg","payload":{"type":"user_message","message":"Investigate requests"}}
-{"type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"Reasoning on pool timeout"}]}}
-{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"detect pool timeout\"}"}}
-{"type":"response_item","payload":{"type":"function_call_output","output":"confirmed pool timeout in Codex"}}
-"#).unwrap();
-    let mut app = App::new(Catalog::load(&paths, &NoHerdr).unwrap(), home);
-    press(&mut app, [KeyCode::Char('f')]);
-    search_all(&mut app, "pool time");
-    press(&mut app, [KeyCode::Down]);
-    assert_eq!(app.rows().len(), 3);
-    insta::assert_snapshot!("full_text_hit", screen(&mut app, 100, 16));
-    press(&mut app, [KeyCode::Down]);
-    assert!(screen(&mut app, 100, 16).contains("Reasoning on pool timeout"));
-    for (query, expected) in [
-        ("saw an exact", "Saw an exact pool timeout"),
-        ("echo pool", "echo pool timeout"),
-        ("confirmed pool", "confirmed pool timeout"),
-        ("detect pool", "detect pool timeout"),
-    ] {
-        press(&mut app, [KeyCode::Esc]);
-        search_all(&mut app, query);
-        assert_eq!(app.rows().len(), 2, "{query}");
-        if matches!(app.selected(), Some(Row::Folder(_))) {
-            press(&mut app, [KeyCode::Down]);
-        }
-        assert!(screen(&mut app, 100, 16).contains(expected), "{query}");
-    }
-    press(&mut app, [KeyCode::Esc]);
-    search_all(&mut app, "timeout pool");
-    assert!(app.rows().is_empty());
 }
 
 fn family(state: State, change: impl FnOnce(&mut Vec<Conversation>)) -> App {
@@ -1544,19 +1455,23 @@ fn a_conflicting_shortcut_is_refused_until_the_user_decides() {
         [
             KeyCode::Enter,
             KeyCode::Char('1'),
-            KeyCode::Char('f'),
+            KeyCode::Char('r'),
             KeyCode::Enter,
         ],
     );
     insta::assert_snapshot!("shortcut_conflict", screen(&mut app, 100, 24));
     // Cancelling keeps both; moving the key leaves the other without one.
-    press(&mut app, [KeyCode::Esc, KeyCode::Enter, KeyCode::Char('1')]);
-    press(&mut app, [KeyCode::Char('f'), KeyCode::Enter]);
+    press(&mut app, [KeyCode::Esc]);
+    let shortcuts = screen(&mut app, 100, 24);
+    assert!(shortcuts.contains("c               Open the new-conversation menu"));
+    assert!(shortcuts.contains("r               Reload the list"));
+    press(&mut app, [KeyCode::Enter, KeyCode::Char('1')]);
+    press(&mut app, [KeyCode::Char('r'), KeyCode::Enter]);
     let Some(Action::SaveKeys(keys)) = app.key(KeyCode::Char('2')) else {
         panic!("not saved")
     };
-    assert_eq!(keys["new"], ["f"]);
-    assert!(keys["full_text"].is_empty());
+    assert_eq!(keys["new"], ["r"]);
+    assert!(keys["reload"].is_empty());
 
     // Fixed keys and the only way to quit cannot be taken.
     for key in ['3', 'q'] {
@@ -1625,7 +1540,7 @@ fn a_conflicting_shortcut_is_refused_until_the_user_decides() {
 
 #[test]
 fn invalid_saved_shortcuts_warn_and_use_the_defaults() {
-    let keys = [("search".to_owned(), vec!["f".to_owned()])].into();
+    let keys = [("search".to_owned(), vec!["r".to_owned()])].into();
     let mut app = app(1, false, false).with_config(&Config {
         keys,
         ..Config::default()

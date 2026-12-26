@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     path::{Path, PathBuf},
 };
 
@@ -8,7 +8,6 @@ use ratatui::{layout::Rect, widgets::ListState};
 
 use crate::i18n::{text, Language};
 use crate::schedules::{ScheduleChange, ScheduleKey};
-use crate::search::{Matcher, Progress, Search};
 use crate::{
     Agent, Catalog, Config, HcTerminal, ListedConversation, Message, OpenedTerminal, SessionKey,
 };
@@ -152,11 +151,7 @@ pub struct App {
     opened_trees: BTreeSet<SessionKey>,
     query: String,
     editing: bool,
-    full_text: bool,
-    /// What a search through whole conversations found.
-    matches: BTreeMap<SessionKey, String>,
-    search: Option<Search>,
-    matcher: Option<Matcher>,
+    matcher: Option<regex::Regex>,
     menu: Option<Menu>,
     selected: usize,
     browser: Option<FolderBrowser>,
@@ -200,9 +195,6 @@ impl App {
             opened_trees: BTreeSet::new(),
             query: String::new(),
             editing: false,
-            full_text: false,
-            matches: BTreeMap::new(),
-            search: None,
             matcher: None,
             menu: None,
             selected: 0,
@@ -247,33 +239,44 @@ impl App {
     pub fn rows(&self) -> Vec<Row<'_>> {
         let mut rows = Vec::new();
         let query_empty = self.query.trim().is_empty();
+        if query_empty {
+            return self.all_rows();
+        }
         let groups = self.catalog.groups_matching(
             |folder, entry| {
-                query_empty
-                    || self.matcher.as_ref().is_some_and(|matcher| {
-                        matcher.is_match(&folder.to_string_lossy())
-                            || entry.is_some_and(|row| self.matches_content(row, matcher))
-                    })
+                self.matcher.as_ref().is_some_and(|matcher| {
+                    matcher.is_match(&folder.to_string_lossy())
+                        || entry.is_some_and(|row| tree_matches(row, matcher))
+                })
             },
             |folder, terminal| {
-                query_empty
-                    || (!self.full_text
-                        && self.matcher.as_ref().is_some_and(|matcher| {
-                            matcher.is_match(&folder.to_string_lossy())
-                                || match terminal.live_incognito_agent() {
-                                    Some(agent) => matcher.is_match(agent),
-                                    None => [
-                                        terminal.title.as_deref(),
-                                        terminal.name.as_deref(),
-                                        terminal.agent.as_deref(),
-                                    ]
-                                    .into_iter()
-                                    .flatten()
-                                    .any(|label| matcher.is_match(label)),
-                                }
-                        }))
+                self.matcher.as_ref().is_some_and(|matcher| {
+                    matcher.is_match(&folder.to_string_lossy())
+                        || match terminal.live_incognito_agent() {
+                            Some(agent) => matcher.is_match(agent),
+                            None => [
+                                terminal.title.as_deref(),
+                                terminal.name.as_deref(),
+                                terminal.agent.as_deref(),
+                            ]
+                            .into_iter()
+                            .flatten()
+                            .any(|label| matcher.is_match(label)),
+                        }
+                })
             },
         );
+        self.push_groups(&mut rows, groups);
+        rows
+    }
+
+    fn all_rows(&self) -> Vec<Row<'_>> {
+        let mut rows = Vec::new();
+        self.push_groups(&mut rows, self.catalog.groups());
+        rows
+    }
+
+    fn push_groups<'a>(&self, rows: &mut Vec<Row<'a>>, groups: Vec<crate::FolderGroup<'a>>) {
         for group in groups {
             rows.push(Row::Folder(group.folder));
             rows.extend(group.shells.iter().map(|terminal| Row::Shell {
@@ -281,7 +284,7 @@ impl App {
                 terminal,
             }));
             for entry in group.visible() {
-                self.push_tree(&mut rows, entry.clone(), 0);
+                self.push_tree(rows, entry.clone(), 0);
             }
             if group.more_count() > 0 {
                 let expanded = self.expanded.contains(group.folder);
@@ -292,12 +295,11 @@ impl App {
                 });
                 if expanded {
                     for entry in group.more() {
-                        self.push_tree(&mut rows, entry.clone(), 0);
+                        self.push_tree(rows, entry.clone(), 0);
                     }
                 }
             }
         }
-        rows
     }
 
     fn push_tree<'a>(
@@ -313,7 +315,7 @@ impl App {
                     entry
                         .children
                         .iter()
-                        .any(|child| self.tree_matches(child, matcher))
+                        .any(|child| tree_matches(child, matcher))
                 }));
         // A collapsed row keeps its children to show whether one is running.
         let children = if entry.expanded {
@@ -325,19 +327,6 @@ impl App {
         for child in children {
             self.push_tree(rows, child, depth + 1);
         }
-    }
-
-    fn matches_content(&self, row: &ListedConversation<'_>, matcher: &Matcher) -> bool {
-        row.title.is_some_and(|title| matcher.is_match(title))
-            || self.matches.contains_key(&row.conversation.key())
-    }
-
-    fn tree_matches(&self, row: &ListedConversation<'_>, matcher: &Matcher) -> bool {
-        self.matches_content(row, matcher)
-            || row
-                .children
-                .iter()
-                .any(|child| self.tree_matches(child, matcher))
     }
 
     fn collapse_tree(&mut self) {
@@ -386,45 +375,6 @@ impl App {
         position
     }
 
-    fn matched_snippet(&self, row: &ListedConversation<'_>) -> Option<&str> {
-        let hit = self.matches.get(&row.conversation.key())?;
-        Some(hit)
-    }
-
-    /// Search whole conversations for the query, if that is turned on.
-    fn start_search(&mut self) {
-        if let Some(matcher) = self.matcher.as_ref().filter(|_| self.full_text) {
-            let rows = self.catalog.searchable();
-            self.search = Some(Search::start(matcher.clone(), rows));
-            self.status = Some(text::SEARCHING.get().into());
-        }
-    }
-
-    pub fn searching(&self) -> bool {
-        self.search.is_some()
-    }
-
-    /// Returns whether the search found something or ended.
-    pub fn poll_search(&mut self) -> bool {
-        let mut found = Vec::new();
-        let finished = loop {
-            match self.search.as_ref().map(Search::poll) {
-                Some(Progress::Found(key, hit)) => found.push((key, hit)),
-                Some(Progress::Finished) => break true,
-                Some(Progress::Waiting) | None => break false,
-            }
-        };
-        if finished {
-            self.search = None;
-            self.status = None;
-        }
-        let changed = finished || !found.is_empty();
-        if changed {
-            self.preserve_selection(|app| app.matches.extend(found));
-        }
-        changed
-    }
-
     pub fn selected(&self) -> Option<Row<'_>> {
         self.rows().into_iter().nth(self.selected)
     }
@@ -453,9 +403,12 @@ impl App {
         self.preserve_selection(|app| {
             update(app);
             let query = app.query.trim();
-            app.matcher = (!query.is_empty()).then(|| Matcher::new(query));
-            app.matches.clear();
-            app.search = None;
+            app.matcher = (!query.is_empty()).then(|| {
+                regex::RegexBuilder::new(&regex::escape(query))
+                    .case_insensitive(true)
+                    .build()
+                    .expect("escaped text is a valid expression")
+            });
         });
     }
 
@@ -612,18 +565,11 @@ impl App {
                 self.open_page(&usage::Usage);
                 return Some(Action::RefreshUsage);
             }
-            Shortcut::Reload => {
-                self.start_search();
-                return Some(Action::Refresh);
-            }
+            Shortcut::Reload => return Some(Action::Refresh),
             Shortcut::ScrollUp => self.preview_back = self.preview_back.saturating_add(1),
             Shortcut::ScrollDown => self.preview_back = self.preview_back.saturating_sub(1),
             Shortcut::Search => self.editing = true,
             Shortcut::Escape => self.update_search(|app| app.query.clear()),
-            Shortcut::FullText => {
-                self.update_search(|app| app.full_text = !app.full_text);
-                self.start_search();
-            }
             Shortcut::CursorLeft | Shortcut::Collapse => self.collapse_tree(),
             Shortcut::CursorRight | Shortcut::Expand => self.expand_tree(),
             Shortcut::Keys => self.open_page(&key_editor::Keys),
@@ -759,7 +705,6 @@ impl App {
         match shortcut {
             Some(Shortcut::Enter) => {
                 self.editing = false;
-                self.start_search();
             }
             Some(Shortcut::Escape) => self.update_search(|app| {
                 app.editing = false;
@@ -821,6 +766,14 @@ fn shell_target(terminal: &HcTerminal) -> OpenedTerminal {
         address: terminal.address.clone(),
         cwd: terminal.current_dir().map(Path::to_owned),
     }
+}
+
+fn tree_matches(row: &ListedConversation<'_>, matcher: &regex::Regex) -> bool {
+    row.title.is_some_and(|title| matcher.is_match(title))
+        || row
+            .children
+            .iter()
+            .any(|child| tree_matches(child, matcher))
 }
 
 fn row_title<'a>(row: &ListedConversation<'a>) -> &'a str {

@@ -3,7 +3,7 @@ source: tests/tui.rs
 expression: "screen(&mut app, 100, 14)"
 ---
 sheepdg
-Search scope: Title / folder
+Search titles and folders
 ┌ Folders and conversations ─────────────┐┌ Preview ───────────────────────────────────────────────┐
 │  ~/farm                                ││No messages to preview                                  │
 │    ▾2 [Claude] Main                    ││                                                        │
@@ -14,5 +14,5 @@ Search scope: Title / folder
 │                                        ││                                                        │
 │                                        ││                                                        │
 └────────────────────────────────────────┘└────────────────────────────────────────────────────────┘
-←→ Children  Enter Open  Space Menu  / Find  gs Schedules  gu Usage
+←→ Children  ↑↓ Move  Enter Open  Space Menu  c New  / Search  gs Schedules  gu Usage  r Refresh
 F12 Back to list  ? Shortcuts  < > Resize  m Manage  q Quit

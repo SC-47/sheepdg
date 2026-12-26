@@ -114,17 +114,14 @@ impl App {
     }
 
     fn draw_query(&self, frame: &mut Frame<'_>, area: Rect) {
-        let scope = if self.full_text {
-            text::FULL_TEXT.get()
-        } else {
-            text::TITLE_FOLDER.get()
-        };
+        let label = text::KEY_SEARCH.get();
+        let query = &self.query;
         let line = if self.editing {
-            Line::from(text::search(scope, &self.query, "▏").get()).yellow()
-        } else if self.query.is_empty() {
-            Line::from(text::search_scope(scope).get())
+            Line::from(format!("{label} › {query}▏")).yellow()
+        } else if query.is_empty() {
+            Line::from(label)
         } else {
-            Line::from(text::search(scope, &self.query, "").get())
+            Line::from(format!("{label} › {query}"))
         };
         frame.render_widget(line, area);
     }
@@ -213,14 +210,9 @@ impl App {
     }
 
     fn render_preview(&self, frame: &mut Frame<'_>, preview: Rect, row: Option<&Row<'_>>) -> usize {
-        let hit = match row {
-            Some(Row::Conversation { entry }) => self.matched_snippet(entry),
-            _ => None,
-        };
         let messages = self.preview.as_ref().map_or(&[][..], |(_, _, rows)| rows);
-        let text = match (hit, row) {
-            (Some(hit), _) => vec![Line::from(text::SEARCH_MATCH.get()).bold(), Line::from(hit)],
-            (None, Some(Row::Conversation { entry })) if !messages.is_empty() => {
+        let text = match row {
+            Some(Row::Conversation { entry }) if !messages.is_empty() => {
                 let mut lines = Vec::new();
                 for message in messages {
                     let role = match message.role {
@@ -234,9 +226,7 @@ impl App {
                 lines.pop();
                 lines
             }
-            (None, Some(Row::Conversation { .. })) => {
-                vec![Line::from(text::NO_PREVIEW.get())]
-            }
+            Some(Row::Conversation { .. }) => vec![Line::from(text::NO_PREVIEW.get())],
             _ => vec![Line::from(text::SELECT_CONVERSATION.get())],
         };
         let paragraph = Paragraph::new(text)

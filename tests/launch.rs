@@ -744,26 +744,13 @@ fn input_remains_responsive_during_a_slow_manual_refresh() {
 }
 
 #[test]
-fn full_text_search_without_rg_finds_messages_older_than_the_preview() {
+fn title_search_does_not_match_older_messages() {
     let fixture = Fixture::new();
     let mut tui = fixture.start();
     tui.send("/older-claude-needle\r");
     tui.expect_screen("No matching conversations");
-    tui.send("f");
-    tui.expect_screen("Claude Draft");
-    tui.send("j");
-    tui.expect_screen("Search match");
     tui.send("\x1b");
     tui.expect_screen("Live Chat");
-    tui.send("/OLDER-codex-needle\r");
-    // The list still shows every conversation until the search has begun.
-    let until = Instant::now() + Duration::from_secs(5);
-    let screen = |tui: &Tui| tui.parser.screen().contents();
-    while screen(&tui).contains("Live Chat") || !screen(&tui).contains("Codex Notes") {
-        tui.read_output(until, "the only match");
-    }
-    tui.send("j");
-    tui.expect_screen("OLDER-CODEX-NEEDLE");
     tui.quit();
 }
 
