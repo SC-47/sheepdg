@@ -7,6 +7,7 @@ use std::{
 
 use crate::error::Result;
 use serde::{Deserialize, Deserializer};
+use toml_edit::{value, DocumentMut, Item, Table, TableLike};
 
 use crate::{
     i18n::{text, Language, LocalizedContext},
@@ -89,16 +90,40 @@ fn base_dirs(home: &Path) -> (PathBuf, PathBuf) {
     )
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(default)]
 pub struct Config {
     pub language: Language,
     /// Keep the computer awake while an agent works.
     pub keep_awake: bool,
+    pub usage_corner: bool,
     pub cleanup: CleanupConfig,
     /// The changed shortcuts.
     #[serde(deserialize_with = "keys")]
     pub keys: KeyChanges,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            language: Language::default(),
+            keep_awake: false,
+            usage_corner: true,
+            cleanup: CleanupConfig::default(),
+            keys: KeyChanges::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Setting {
+    Language(Language),
+    KeepAwake(bool),
+    UsageCorner(bool),
+    IdleHours(u32),
+    LowMemoryMb(Option<u64>),
+    TrashDays(u32),
+    CodexDays(u32),
 }
 
 /// A shortcut that is not a list of keys stays as an unusable key, so that
@@ -147,21 +172,91 @@ impl Config {
     }
 
     pub fn save_language(paths: &Paths, language: Language) -> Result<()> {
-        Self::save(paths, "language", Some(toml::Value::try_from(language)?))
+        Self::save_setting(paths, Setting::Language(language))
     }
 
     pub fn save_keep_awake(paths: &Paths, on: bool) -> Result<()> {
-        Self::save(paths, "keep_awake", Some(on.into()))
+        Self::save_setting(paths, Setting::KeepAwake(on))
+    }
+
+    pub fn save_setting(paths: &Paths, setting: Setting) -> Result<()> {
+        Self::save(paths, |config| {
+            let (cleanup, key, item) = match setting {
+                Setting::Language(language) => (false, "language", value(language.code())),
+                Setting::KeepAwake(on) => (false, "keep_awake", value(on)),
+                Setting::UsageCorner(on) => (false, "usage_corner", value(on)),
+                Setting::IdleHours(hours) => (true, "idle_hours", value(i64::from(hours))),
+                Setting::LowMemoryMb(mb) => (
+                    true,
+                    "low_memory_mb",
+                    mb.map(|mb| i64::try_from(mb).map(value))
+                        .transpose()
+                        .localized_context(|| text::INVALID_SETTING_NUMBER)?
+                        .unwrap_or_default(),
+                ),
+                Setting::TrashDays(days) => (true, "trash_days", value(i64::from(days))),
+                Setting::CodexDays(days) => (true, "codex_days", value(i64::from(days))),
+            };
+            let table: &mut dyn TableLike = if cleanup {
+                config
+                    .as_table_mut()
+                    .entry("cleanup")
+                    .or_insert(Item::Table(Table::new()))
+                    .as_table_like_mut()
+                    .localized_context(|| text::INVALID_CLEANUP_TABLE)?
+            } else {
+                config.as_table_mut()
+            };
+            if let Item::Value(mut new) = item {
+                if let Some(old) = table.get_mut(key).and_then(Item::as_value_mut) {
+                    *new.decor_mut() = old.decor().clone();
+                    *old = new;
+                } else {
+                    table.insert(key, Item::Value(new));
+                }
+            } else if let Some((name, Item::Value(old))) = table.get_key_value(key) {
+                // Keep comments attached to an optional value when clearing it.
+                let mut comments = String::new();
+                for decor in [name.dotted_decor(), name.leaf_decor(), old.decor()] {
+                    for raw in [decor.prefix(), decor.suffix()].into_iter().flatten() {
+                        if let Some(raw) = raw.as_str() {
+                            for line in raw
+                                .lines()
+                                .map(str::trim_start)
+                                .filter(|line| line.starts_with('#'))
+                            {
+                                comments.push_str(line);
+                                comments.push('\n');
+                            }
+                        }
+                    }
+                }
+                table.remove(key);
+                if !comments.is_empty() {
+                    comments.push_str(config.trailing().as_str().unwrap_or_default());
+                    config.set_trailing(comments);
+                }
+            }
+            Ok(())
+        })
     }
 
     pub fn save_keys(paths: &Paths, keys: &KeyChanges) -> Result<()> {
-        let value = (!keys.is_empty())
-            .then(|| toml::Value::try_from(keys))
-            .transpose()?;
-        Self::save(paths, "keys", value)
+        Self::save(paths, |config| {
+            if keys.is_empty() {
+                config.remove("keys");
+            } else {
+                let table = keys.iter().map(|(name, keys)| {
+                    let array: toml_edit::Array = keys.iter().map(String::as_str).collect();
+                    (name, value(array))
+                });
+                config.insert("keys", Item::Table(table.collect()));
+            }
+            Ok(())
+        })
     }
 
-    fn save(paths: &Paths, name: &str, value: Option<toml::Value>) -> Result<()> {
+    fn save(paths: &Paths, edit: impl FnOnce(&mut DocumentMut) -> Result<()>) -> Result<()> {
         let path = match fs::canonicalize(&paths.config_file) {
             Ok(path) => path,
             Err(error) if error.kind() == ErrorKind::NotFound => paths.config_file.clone(),
@@ -170,18 +265,15 @@ impl Config {
                     .localized_context(|| text::read_path(paths.config_file.display()))
             }
         };
-        let mut config: toml::Table = match fs::read_to_string(&path) {
-            Ok(contents) => {
-                toml::from_str(&contents).localized_context(|| text::parse_path(path.display()))?
-            }
-            Err(error) if error.kind() == ErrorKind::NotFound => toml::Table::new(),
+        let mut config: DocumentMut = match fs::read_to_string(&path) {
+            Ok(contents) => contents
+                .parse()
+                .localized_context(|| text::parse_path(path.display()))?,
+            Err(error) if error.kind() == ErrorKind::NotFound => DocumentMut::new(),
             Err(error) => return Err(error).localized_context(|| text::read_path(path.display())),
         };
-        match value {
-            Some(value) => config.insert(name.into(), value),
-            None => config.remove(name),
-        };
-        let contents = toml::to_string_pretty(&config)?;
+        edit(&mut config)?;
+        let contents = config.to_string();
 
         let dir = path.parent().expect("config path includes a directory");
         fs::create_dir_all(dir).localized_context(|| text::create_path(dir.display()))?;

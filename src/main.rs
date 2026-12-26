@@ -150,6 +150,7 @@ fn run(paths: &Paths, herdr: &HcClient, config: Result<Config>) -> Result<()> {
                 app.sync_stream(&terminals, area);
             }
             let work_done = app.poll_usage();
+            let next_usage = app.refresh_usage_corner(paths, now);
             if catalog_changed || stream_changed || work_done {
                 screen.0.draw(|frame| app.draw(frame))?;
             }
@@ -158,11 +159,16 @@ fn run(paths: &Paths, herdr: &HcClient, config: Result<Config>) -> Result<()> {
                 Poll::Ready(None) => return Ok(()),
                 Poll::Pending => {
                     // Input, live output and catalog delivery wake this thread.
-                    // Usage needs periodic checks.
-                    let periodic = app.usage_working();
-                    let wait = next_paint
-                        .map(|at| at.saturating_duration_since(Instant::now()))
-                        .or(periodic.then_some(FRAME));
+                    // The usage worker is polled while it runs.
+                    let wait = [
+                        next_paint,
+                        next_usage,
+                        app.usage_working().then_some(now + FRAME),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .min()
+                    .map(|at| at.saturating_duration_since(Instant::now()));
                     match wait {
                         Some(wait) => drop(ready.recv_timeout(wait)),
                         None => ready.recv()?,
@@ -239,7 +245,7 @@ fn perform(
                 Ok(())
             })
         }
-        Action::SaveLanguage(language) => return Config::save_language(paths, language),
+        Action::SaveSetting(setting) => return app.save_setting(paths, setting),
         Action::OpenLink(target) => {
             links::open(&target);
             return Ok(());
@@ -287,9 +293,6 @@ fn perform(
         Action::Purge(key, close) => {
             purge_trash(paths, herdr, &key, close)?;
             return reload.request(AfterRefresh::Status(text::PURGED.get().into()));
-        }
-        Action::SaveKeepAwake(on) => {
-            return Config::save_keep_awake(paths, on);
         }
         Action::SaveKeys(keys) => return Config::save_keys(paths, &keys),
         Action::CloseIdle(addresses) => {

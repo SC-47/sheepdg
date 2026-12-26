@@ -1,6 +1,10 @@
 //! The page with each agent's subscription limits.
 
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::{
+    fmt::Write as _,
+    sync::mpsc::{Receiver, TryRecvError},
+    time::{Duration, Instant},
+};
 
 use crossterm::event::KeyCode;
 use ratatui::{
@@ -21,6 +25,7 @@ use crate::{
 };
 
 const BAR: usize = 20;
+const REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Default)]
 pub(super) struct Limits {
@@ -28,6 +33,7 @@ pub(super) struct Limits {
     show_used: bool,
     rows: Vec<AgentUsage>,
     loading: Option<Receiver<AgentUsage>>,
+    last_read: Option<Instant>,
     resetting: Option<(Receiver<ResetOutcome>, Paths)>,
     /// The key of a reset without a definite result, and how many were left.
     reset_key: Option<(String, u64)>,
@@ -82,8 +88,59 @@ impl App {
     pub fn start_usage(&mut self, paths: &Paths) {
         if !self.usage_working() {
             self.usage.reset_status = None;
-            self.usage.loading = Some(usage::start(paths));
+            self.read_usage(paths, Instant::now());
         }
+    }
+
+    fn read_usage(&mut self, paths: &Paths, now: Instant) {
+        self.usage.loading = Some(usage::start(paths));
+        self.usage.last_read = Some(now);
+    }
+
+    /// Starts a due refresh and returns the next time the idle UI should wake.
+    pub fn refresh_usage_corner(&mut self, paths: &Paths, now: Instant) -> Option<Instant> {
+        if !self.usage_corner || self.usage_working() {
+            return None;
+        }
+        let next = self.usage.last_read.map(|at| at + REFRESH_INTERVAL);
+        if next.is_some_and(|at| at > now) {
+            return next;
+        }
+        self.read_usage(paths, now);
+        None
+    }
+
+    pub(super) fn remaining_usage(&self) -> String {
+        let mut summary = String::new();
+        if !self.usage_corner {
+            return summary;
+        }
+        for row in &self.usage.rows {
+            let Ok(Some(limits)) = &row.limits else {
+                continue;
+            };
+            if limits.is_empty() {
+                continue;
+            }
+            if !summary.is_empty() {
+                summary.push_str("  ");
+            }
+            summary.push_str(row.agent.name());
+            for (index, limit) in limits.iter().enumerate() {
+                summary.push_str(if index == 0 { " " } else { " · " });
+                if let Some(model) = &limit.model {
+                    let _ = write!(summary, "{model} ");
+                }
+                let left = 100u8.saturating_sub(limit.used_percent);
+                match limit.window {
+                    Window::Session => summary.push_str(text::USAGE_SHORT_SESSION.get()),
+                    Window::Week => summary.push_str(text::USAGE_SHORT_WEEK.get()),
+                    Window::Hours(hours) => summary.push_str(&text::usage_short_hours(hours).get()),
+                }
+                let _ = write!(summary, " {left}%");
+            }
+        }
+        summary
     }
 
     pub fn usage_working(&self) -> bool {
@@ -125,6 +182,7 @@ impl App {
             }
             self.usage.reset_status = Some(outcome);
             self.usage.loading = Some(usage::start(paths));
+            self.usage.last_read = Some(Instant::now());
             self.usage.resetting = None;
             return true;
         }

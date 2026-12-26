@@ -13,7 +13,7 @@ use sheepdg::{
     stream::{Grid, StreamSource, TerminalStream, Update},
     tui::{Action, App, LaunchTarget, Program, Row},
     Agent, Catalog, Config, Conversation, HcTerminal, Herdr, Language, OpenedTerminal, Paths,
-    StartTerminal, State,
+    Setting, StartTerminal, State,
 };
 
 /// Writes messages into a file that lasts as long as the build folder.
@@ -479,23 +479,38 @@ fn focus_hint_survives_status_and_window_resize() {
     }
 }
 
+fn settings_paths() -> (tempfile::TempDir, Paths) {
+    let fixture = tempfile::tempdir_in(".").unwrap();
+    let home = fixture.path().canonicalize().unwrap();
+    let paths = Paths::new(home.clone(), &home, &home);
+    (fixture, paths)
+}
+
+fn change_setting(app: &mut App, paths: &Paths, setting: Setting) {
+    assert_eq!(app.key(KeyCode::Enter), Some(Action::SaveSetting(setting)));
+    app.save_setting(paths, setting).unwrap();
+}
+
 #[test]
 fn switching_the_language_updates_the_list_and_subsequent_menus() {
+    let (_fixture, paths) = settings_paths();
     let mut app = app(0, false, false);
-    press(&mut app, [KeyCode::Char('m')]);
-    assert!(screen(&mut app, 80, 16).contains("切換為繁體中文"));
-    assert_eq!(
-        app.key(KeyCode::Char('7')),
-        Some(Action::SaveLanguage(Language::TraditionalChinese))
+    press(&mut app, [KeyCode::Char('m'), KeyCode::Char('6')]);
+    change_setting(
+        &mut app,
+        &paths,
+        Setting::Language(Language::TraditionalChinese),
     );
-    let shown = screen(&mut app, 80, 16);
-    assert!(shown.contains("尚無對話") && shown.contains("已切換為繁體中文"));
-    press(&mut app, [KeyCode::Char('m')]);
-    assert!(screen(&mut app, 80, 16).contains("Switch to English"));
+    assert!(screen(&mut app, 80, 16).contains("語言: zh-TW"));
     assert_eq!(
-        app.key(KeyCode::Char('7')),
-        Some(Action::SaveLanguage(Language::English))
+        Config::load(&paths).unwrap().language,
+        Language::TraditionalChinese
     );
+    press(&mut app, [KeyCode::Esc]);
+    assert!(screen(&mut app, 80, 16).contains("尚無對話"));
+    press(&mut app, [KeyCode::Char('m'), KeyCode::Char('6')]);
+    change_setting(&mut app, &paths, Setting::Language(Language::English));
+    press(&mut app, [KeyCode::Esc]);
     assert!(screen(&mut app, 80, 16).contains("No conversations yet"));
 }
 
@@ -832,8 +847,14 @@ fn switching_the_language_retranslates_an_existing_connection_error() {
     app.sync_stream(&FailedConnection, ratatui::layout::Rect::new(0, 0, 80, 16));
     assert!(screen(&mut app, 80, 16).contains("Connection failed"));
 
-    press(&mut app, [KeyCode::Char('m')]);
-    app.key(KeyCode::Char('7'));
+    let (_fixture, paths) = settings_paths();
+    press(&mut app, [KeyCode::Char('m'), KeyCode::Char('6')]);
+    change_setting(
+        &mut app,
+        &paths,
+        Setting::Language(Language::TraditionalChinese),
+    );
+    press(&mut app, [KeyCode::Esc]);
     assert!(screen(&mut app, 80, 16).contains("無法連接：fixture"));
 }
 
@@ -1284,6 +1305,141 @@ fn subagents_are_preview_only() {
 }
 
 #[test]
+fn remaining_usage_fits_after_the_bottom_hints() {
+    use sheepdg::usage::{Limit, Usage, Window};
+
+    let mut app = app(0, false, false);
+    let footer = |app: &mut App, width| screen(app, width, 12).lines().last().unwrap().to_owned();
+    let empty = footer(&mut app, 110);
+    let limit = |window, used_percent| Limit {
+        window,
+        model: None,
+        used_percent,
+        resets: None,
+    };
+    app.show_usage(Usage {
+        agent: Agent::Claude,
+        limits: Ok(Some(vec![
+            limit(Window::Session, 38),
+            limit(Window::Week, 20),
+        ])),
+        reset_credits: None,
+    });
+    app.show_usage(Usage {
+        agent: Agent::Codex,
+        limits: Ok(Some(vec![limit(Window::Session, 9)])),
+        reset_credits: None,
+    });
+    insta::assert_snapshot!("usage_corner", footer(&mut app, 110));
+    assert_eq!(footer(&mut app, 62), empty);
+    app.show_usage(Usage {
+        agent: Agent::Codex,
+        limits: Err("offline".into()),
+        reset_credits: None,
+    });
+    assert!(footer(&mut app, 110).ends_with("Claude 5h 62% · 7d 80%"));
+    app.show_usage(Usage {
+        agent: Agent::Claude,
+        limits: Err("offline".into()),
+        reset_credits: None,
+    });
+    assert_eq!(footer(&mut app, 110), empty);
+
+    let mut app = app.with_config(&Config {
+        usage_corner: false,
+        ..Config::default()
+    });
+    app.show_usage(Usage {
+        agent: Agent::Claude,
+        limits: Ok(Some(vec![limit(Window::Session, 38)])),
+        reset_credits: None,
+    });
+    assert_eq!(footer(&mut app, 110), empty);
+}
+
+#[test]
+fn settings_page_shows_current_values() {
+    let mut app = app(0, false, false);
+    press(&mut app, [KeyCode::Char('m'), KeyCode::Char('6')]);
+    insta::assert_snapshot!("settings_page", screen(&mut app, 80, 14));
+    assert!(screen(&mut app, 80, 14).contains("Show remaining usage: on"));
+}
+
+#[test]
+fn settings_edits_save_individual_values_and_preserve_config_comments() {
+    let (_fixture, paths) = settings_paths();
+    let config = "# personal settings\nunknown = true\n\n[cleanup] # cleanup settings\nidle_hours = 24 # idle comment\n# memory comment\nlow_memory_mb = 512 # threshold comment\nfuture_key = 1\n";
+    fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
+    fs::write(&paths.config_file, config).unwrap();
+    let mut app = app(0, false, false).with_config(&Config::load(&paths).unwrap());
+    press(
+        &mut app,
+        [
+            KeyCode::Char('m'),
+            KeyCode::Char('6'),
+            KeyCode::Down,
+            KeyCode::Down,
+        ],
+    );
+    change_setting(&mut app, &paths, Setting::UsageCorner(false));
+    assert!(!Config::load(&paths).unwrap().usage_corner);
+    assert_eq!(
+        app.refresh_usage_corner(&paths, std::time::Instant::now()),
+        None
+    );
+    assert!(!app.usage_working());
+
+    press(
+        &mut app,
+        [
+            KeyCode::Down,
+            KeyCode::Enter,
+            KeyCode::Char('x'),
+            KeyCode::Enter,
+        ],
+    );
+    assert!(screen(&mut app, 80, 14).contains("Enter a whole number within range"));
+    assert_eq!(Config::load(&paths).unwrap().cleanup.idle_hours, 24);
+    press(
+        &mut app,
+        [
+            KeyCode::Enter,
+            KeyCode::Backspace,
+            KeyCode::Backspace,
+            KeyCode::Char('8'),
+        ],
+    );
+    change_setting(&mut app, &paths, Setting::IdleHours(8));
+
+    press(
+        &mut app,
+        [
+            KeyCode::Down,
+            KeyCode::Enter,
+            KeyCode::Backspace,
+            KeyCode::Backspace,
+            KeyCode::Backspace,
+        ],
+    );
+    change_setting(&mut app, &paths, Setting::LowMemoryMb(None));
+    let cleanup = Config::load(&paths).unwrap().cleanup;
+    assert_eq!(cleanup.idle_hours, 8);
+    assert_eq!(cleanup.low_memory_mb, None);
+    let saved = fs::read_to_string(&paths.config_file).unwrap();
+    for kept in [
+        "# personal settings",
+        "unknown = true",
+        "[cleanup] # cleanup settings",
+        "idle_hours = 8 # idle comment",
+        "# memory comment",
+        "# threshold comment",
+        "future_key = 1",
+    ] {
+        assert!(saved.contains(kept), "{saved}");
+    }
+}
+
+#[test]
 fn usage_page_separates_model_limits_and_switches_between_left_and_used() {
     use sheepdg::usage::{Limit, Reset, Usage, Window};
     let limit = |window, model: Option<&str>, used_percent| Limit {
@@ -1552,16 +1708,18 @@ fn invalid_saved_shortcuts_warn_and_use_the_defaults() {
 }
 
 #[test]
-fn staying_awake_is_off_until_turned_on_in_manage() {
+fn staying_awake_is_off_until_turned_on_in_settings() {
+    let (_fixture, paths) = settings_paths();
     let mut app = app(1, false, false);
     assert!(!app.wants_awake());
-    press(&mut app, [KeyCode::Char('m')]);
-    assert!(screen(&mut app, 100, 24).contains("Stay awake while agents work: off"));
-    assert_eq!(
-        app.key(KeyCode::Char('6')),
-        Some(Action::SaveKeepAwake(true))
+    press(
+        &mut app,
+        [KeyCode::Char('m'), KeyCode::Char('6'), KeyCode::Down],
     );
+    assert!(screen(&mut app, 100, 24).contains("Stay awake while agents work: off"));
+    change_setting(&mut app, &paths, Setting::KeepAwake(true));
     assert!(screen(&mut app, 100, 24).contains("Stay awake while agents work: on"));
+    assert!(Config::load(&paths).unwrap().keep_awake);
 }
 
 #[test]

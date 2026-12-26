@@ -118,7 +118,7 @@ Open a row's menu and press the number for the action.
 | Shell | **1** Focus terminal · **2** Close terminal after confirmation |
 | Folder | **1** New conversation · **2** Pin or unpin · **3** Hide · **4** Manage |
 | New conversation | **1** Claude · **2** Codex · **3** Incognito Claude · **4** Incognito Codex · **5** Bash · **6** and later, other installed agents |
-| Manage | **1** Open a folder · **2** Hidden folders · **3** Trash · **4** Keyboard shortcuts · **5** Close idle conversations · **6** Stay awake while agents work · **7** Switch the language |
+| Manage | **1** Open a folder · **2** Hidden folders · **3** Trash · **4** Keyboard shortcuts · **5** Close idle conversations · **6** Settings |
 
 The folder browser starts in the selected row's folder, or in your home directory if that folder is unavailable. It lists subdirectories and hides dot directories by default.
 
@@ -159,6 +159,8 @@ These agents are tested with sample files made from their source code or documen
 
 ## Usage limits
 
+The bottom right of the main list shows remaining usage when it fits. Usage refreshes at startup and every five minutes. Turn off **Show remaining usage** in Settings to stop automatic reads.
+
 Press `gu` from the main list to see how much of each Claude and Codex subscription limit is left, and when it resets. A model with its own limit, such as Fable, is listed separately. Press Enter or Space to switch between what is left and what is used. sheepdg remembers the choice. The numbers come from `claude -p /usage` and `codex app-server`, which use the accounts those commands are signed in to and send no model requests.
 
 When Codex has a reset available, press `3` or click **Use a reset** to review how much of each limit is used before confirming. Using a reset cannot be undone. If sheepdg cannot confirm the result, retrying from the page will not use a second reset. When Claude's limits are available, press `2` or click its reset option to confirm opening `/limit-reset` in the right pane. Depending on your plan, Claude Code may use a reset right away.
@@ -169,7 +171,7 @@ Press `?` or `g,` from the main list, or choose **Keyboard shortcuts** in Manage
 
 ## Running agents
 
-**Stay awake while agents work** in Manage keeps the computer from sleeping while any agent in the terminal list is working. It is off by default, and works only while sheepdg is open. On Linux it uses `systemd-inhibit`, on macOS `caffeinate`. In Try Omarchy on a Mac it also turns on Omarchy's Stay Awake, which keeps the Mac awake. The screen then does not lock by itself. sheepdg turns it off when the work ends, unless you turned it on yourself. It cannot prevent sleep when you close the Mac's lid.
+**Stay awake while agents work** in Settings keeps the computer from sleeping while any agent in the terminal list is working. It is off by default, and works only while sheepdg is open. On Linux it uses `systemd-inhibit`, on macOS `caffeinate`. In Try Omarchy on a Mac it also turns on Omarchy's Stay Awake, which keeps the Mac awake. The screen then does not lock by itself. sheepdg turns it off when the work ends, unless you turned it on yourself. It cannot prevent sleep when you close the Mac's lid.
 
 **Close idle conversations** in Manage ends every sheepdg terminal whose agent has finished its turn, except the one shown on the right. This frees their memory and stops their background commands. A conversation whose agent waits for a helper it started with `hc run` stays open. The conversations stay in the list and can be resumed. Incognito conversations are left open.
 
@@ -188,13 +190,14 @@ Schedules lists your own systemd timers from `~/.config/systemd/user`, with thei
 - Codex reads thread metadata from the latest `state_*.sqlite` and from `session_index.jsonl`. It reads transcripts from `sessions/`, `archived_sessions/`, and the paths listed in the database. The default root is `~/.codex`. Override it with `CODEX_HOME`.
 - `PI_CODING_AGENT_DIR`, `PRIME_AGENT_CODING_AGENT_DIR`, `QWEN_HOME`, `CODEBUDDY_CONFIG_DIR`, `QODER_CONFIG_DIR`, and `QODERCN_CONFIG_DIR` move the folders of those agents.
 
-Choose option **7** in Manage to switch between English and Traditional Chinese. The choice is saved to `config.toml`. You can also set the top-level `language` to `"en"` for English (the default) or `"zh-TW"` for Traditional Chinese. Manual edits take effect the next time you run sheepdg. This setting also applies to command-line help and cleanup output.
+Choose **6 Settings** in Manage to change the language, keep-awake behavior, remaining usage display, and cleanup values. Select a row and press Enter to change it. Changes are saved immediately to `config.toml`. Clear the low-memory threshold to return to the idle time limit. You can also set the top-level `language` to `"en"` for English (the default) or `"zh-TW"` for Traditional Chinese. Manual edits take effect the next time you run sheepdg. This setting also applies to command-line help and cleanup output.
 
 These are the defaults:
 
 ```toml
 language = "en"
 keep_awake = false
+usage_corner = true
 
 [cleanup]
 idle_hours = 24

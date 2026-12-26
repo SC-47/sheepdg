@@ -621,6 +621,7 @@ fn usage_opens_claude_reset_in_the_selected_folder() {
     .unwrap();
     fs::set_permissions(claude, fs::Permissions::from_mode(0o700)).unwrap();
     let mut tui = fixture.start();
+    tui.expect_screen("Claude 5h 89%");
     tui.send("gu");
     tui.expect_screen("2  Open Claude Code's limit reset");
     tui.send("2");
@@ -919,10 +920,9 @@ fn trash_permanent_codex_delete_invokes_the_fake_cli() {
     tui.send("m3\r21");
     tui.expect_screen("Trash is empty");
     tui.quit();
-    assert_eq!(
-        fs::read_to_string(fixture.home.join("codex.log")).unwrap(),
-        "delete --force codex-closed\n"
-    );
+    let log = fs::read_to_string(fixture.home.join("codex.log")).unwrap();
+    let calls: Vec<_> = log.lines().filter(|call| *call != "app-server").collect();
+    assert_eq!(calls, ["delete --force codex-closed"]);
 }
 
 #[test]
@@ -1072,15 +1072,17 @@ fn tui_switches_language_and_saves_it_for_the_next_launch() {
     let fixture = Fixture::new();
     let mut tui = fixture.start();
     tui.expect_screen("m Manage");
-    tui.send("m7");
+    tui.send("m6\r");
     tui.expect_screen("已切換為繁體中文");
+    tui.send("\x1b");
+    tui.expect_screen("資料夾與對話");
     tui.send("m1:nonexistent\r");
     tui.expect_screen("資料夾不存在或無法開啟");
     tui.quit();
 
     let mut tui = fixture.start();
     tui.expect_screen("資料夾與對話");
-    tui.send("m7");
+    tui.send("m6\r");
     tui.expect_screen("Switched to English");
     tui.quit();
     assert_eq!(

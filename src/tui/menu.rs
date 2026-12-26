@@ -21,7 +21,7 @@ use super::{
     row_title, shell_target, Action, App, FolderAction, LaunchTarget, Row,
 };
 use crate::{
-    i18n::{text, Language, Translation},
+    i18n::{text, Translation},
     Agent, ListedConversation, OpenedTerminal, SessionKey,
 };
 
@@ -255,11 +255,6 @@ impl App {
     }
 
     pub(super) fn manage_menu(&self) -> Menu {
-        let awake = if self.keep_awake {
-            text::KEEP_AWAKE_ON
-        } else {
-            text::KEEP_AWAKE_OFF
-        };
         let page = |view: &'static dyn Page| {
             move |app: &mut App| {
                 app.open_page(view);
@@ -281,20 +276,10 @@ impl App {
                 app.confirm_close_idle();
                 None
             })
-            .option(awake.get(), |app| {
-                app.keep_awake = !app.keep_awake;
-                app.menu = Some(app.manage_menu());
-                Some(Action::SaveKeepAwake(app.keep_awake))
-            })
-            .option(text::OTHER_LANGUAGE.get(), |app| {
-                let language = match Language::current() {
-                    Language::English => Language::TraditionalChinese,
-                    Language::TraditionalChinese => Language::English,
-                };
-                language.show();
-                app.status(text::LANGUAGE_SWITCHED.get().into());
-                Some(Action::SaveLanguage(language))
-            })
+            .option(
+                text::SETTINGS.get().trim(),
+                page(&super::settings::Settings),
+            )
     }
 
     fn confirm_close_idle(&mut self) {

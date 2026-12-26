@@ -173,7 +173,24 @@ impl App {
             };
             lines.extend(key_hints(footer.get(), &self.keys));
         }
+        let corner = Line::from(if self.page.is_none() {
+            self.remaining_usage()
+        } else {
+            String::new()
+        });
+        let width = corner.width();
+        let fits = lines
+            .last()
+            .is_some_and(|hint| hint.width() + 2 + width <= usize::from(area.width));
+        let visible = lines.len() <= usize::from(area.height);
         frame.render_widget(Paragraph::new(lines), area);
+        if width > 0 && fits && visible {
+            let width = width as u16;
+            frame.render_widget(
+                corner,
+                Rect::new(area.right() - width, area.bottom() - 1, width, 1),
+            );
+        }
     }
 
     /// What the keys do now.
@@ -202,10 +219,19 @@ impl App {
             ""
         };
         let long = format!("{tree}{}", text::LIST_HINT.get());
-        if usize::from(width) >= 75.max(Line::from(long.as_str()).width()) {
-            long
+        let fits = |hint: &str| {
+            key_hints(hint, &self.keys)
+                .first()
+                .is_some_and(|line| line.width() <= usize::from(width))
+        };
+        if width >= 75 && fits(&long) {
+            return long;
+        }
+        let narrow = format!("{tree}{}", text::NARROW_LIST_HINT.get());
+        if fits(&narrow) {
+            narrow
         } else {
-            format!("{tree}{}", text::NARROW_LIST_HINT.get())
+            narrow.replace(text::NARROW_USAGE_KEY_HINT.get(), "")
         }
     }
 

@@ -1,0 +1,5 @@
+---
+source: tests/tui.rs
+expression: "footer(&mut app, 110)"
+---
+F12 Back to list  ? Shortcuts  < > Resize  m Manage  q Quit               Claude 5h 62% · 7d 80%  Codex 5h 91%

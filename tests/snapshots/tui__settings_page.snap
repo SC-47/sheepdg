@@ -1,0 +1,18 @@
+---
+source: tests/tui.rs
+expression: "screen(&mut app, 80, 14)"
+---
+sheepdg
+
+┌ Settings ────────────────────────────────────────────────────────────────────┐
+│› Language: en                                                                │
+│  Stay awake while agents work: off                                           │
+│  Show remaining usage: on                                                    │
+│  Close idle sessions after (hours): 24                                       │
+│  Low memory threshold (MB): unset                                            │
+│  Keep trash for (days): 30                                                   │
+│  Keep old Codex sessions for (days): 30                                      │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+↑↓ Move  Enter Change  Esc Back
+? Shortcuts  q Quit

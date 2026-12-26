@@ -77,6 +77,13 @@ thread_local! {
 }
 
 impl Language {
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::English => "en",
+            Self::TraditionalChinese => "zh-TW",
+        }
+    }
+
     pub fn current() -> Self {
         LANGUAGE.get()
     }
@@ -223,7 +230,19 @@ pub mod text {
         RESET_KEYS_CONFIRM => "Restore", "還原";
         KEEP_AWAKE_ON => "Stay awake while agents work: on", "執行中不要睡眠：開";
         KEEP_AWAKE_OFF => "Stay awake while agents work: off", "執行中不要睡眠：關";
-        OTHER_LANGUAGE => "切換為繁體中文", "Switch to English";
+        SETTINGS => " Settings ", " 設定 ";
+        SETTINGS_HINT => "↑↓ Move  Enter Change  Esc Back", "↑↓ 移動　Enter 修改　Esc 返回";
+        SETTING_LANGUAGE => "Language", "語言";
+        USAGE_CORNER_ON => "Show remaining usage: on", "顯示剩餘額度：開";
+        USAGE_CORNER_OFF => "Show remaining usage: off", "顯示剩餘額度：關";
+        CLEANUP_IDLE_HOURS => "Close idle sessions after (hours)", "關閉閒置對話的時限（小時）";
+        CLEANUP_LOW_MEMORY_MB => "Low memory threshold (MB)", "低記憶體門檻（MB）";
+        CLEANUP_TRASH_DAYS => "Keep trash for (days)", "垃圾桶保留天數";
+        CLEANUP_CODEX_DAYS => "Keep old Codex sessions for (days)", "舊 Codex 對話保留天數";
+        SETTING_UNSET => "unset", "未設定";
+        CLEAR_LOW_MEMORY => "Clear to use the idle time limit", "清空以使用閒置時限";
+        INVALID_SETTING_NUMBER => "Enter a whole number within range", "請輸入範圍內的整數";
+        INVALID_CLEANUP_TABLE => "Cleanup settings must be a TOML table", "清理設定必須是 TOML 表格";
         KEEP_AWAKE_FAILED => "Could not keep the computer awake", "無法讓電腦保持喚醒";
         CONFIRM_CLOSE_IDLE => " Close idle conversations ", " 關閉閒置對話 ";
         CLOSE_IDLE_NOTE => "Frees their memory. You can resume them later.\nTheir background commands stop.", "釋放記憶體，之後可以接續對話。\n對話中的背景指令會停止。";
@@ -232,6 +251,9 @@ pub mod text {
         USAGE_LEFT_TITLE => " Usage limits: left ", " 使用額度：剩餘 ";
         USAGE_USED_TITLE => " Usage limits: used ", " 使用額度：已用 ";
         USAGE_HINT => "Enter/Space Switch left/used  r Refresh  Esc Back", "Enter／空白 切換剩餘／已用　r 更新　Esc 返回";
+        NARROW_USAGE_KEY_HINT => "gu Usage  ", "gu 額度　";
+        USAGE_SHORT_SESSION => "5h", "5小時";
+        USAGE_SHORT_WEEK => "7d", "7天";
         USAGE_SESSION => "5 hours", "5 小時";
         USAGE_WEEK => "Week", "本週";
         USAGE_SEPARATE => "counted separately", "獨立計算";
@@ -384,6 +406,7 @@ pub mod text {
         invalid_schedule_time(time) => "systemd does not accept the time \"{time}\"", "systemd 不接受時間「{time}」";
         usage_left(percent) => "{percent}% left", "剩 {percent}%";
         usage_used(percent) => "{percent}% used", "已用 {percent}%";
+        usage_short_hours(hours) => "{hours}h", "{hours}小時";
         usage_hours(hours) => "{hours} hours", "{hours} 小時";
         usage_resets(at) => "resets {at}", "{at} 重置";
         resets_left(count) => "Resets left: {count}", "重置次數：{count}";

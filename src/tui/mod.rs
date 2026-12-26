@@ -6,10 +6,11 @@ use std::{
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{layout::Rect, widgets::ListState};
 
-use crate::i18n::{text, Language};
+use crate::i18n::text;
 use crate::schedules::{ScheduleChange, ScheduleKey};
 use crate::{
-    Agent, Catalog, Config, HcTerminal, ListedConversation, Message, OpenedTerminal, SessionKey,
+    Agent, Catalog, CleanupConfig, Config, HcTerminal, ListedConversation, Message, OpenedTerminal,
+    SessionKey, Setting,
 };
 use browser::FolderBrowser;
 pub use keys::KeyChanges;
@@ -28,6 +29,7 @@ mod menu;
 mod page;
 mod schedules;
 mod screen;
+mod settings;
 mod usage;
 
 #[derive(Debug, Eq, PartialEq)]
@@ -40,7 +42,7 @@ pub enum Action {
     Restore(SessionKey),
     Purge(SessionKey, bool),
     SaveWidth(u16),
-    SaveLanguage(Language),
+    SaveSetting(Setting),
     OpenLink(String),
     Refresh,
     RefreshSchedules,
@@ -49,7 +51,6 @@ pub enum Action {
     /// Whether to show what is used instead of what is left.
     SaveUsageMode(bool),
     SaveKeys(KeyChanges),
-    SaveKeepAwake(bool),
     /// Closes these idle terminals. Their conversations can be resumed.
     CloseIdle(Vec<String>),
     ChangeSchedule(ScheduleKey, ScheduleChange),
@@ -165,6 +166,8 @@ pub struct App {
     schedules: schedules::ScheduleRows,
     usage: usage::Limits,
     keep_awake: bool,
+    usage_corner: bool,
+    cleanup: CleanupConfig,
     keys: Keymap,
     capture: Option<key_editor::Capture>,
     list: ListState,
@@ -205,6 +208,8 @@ impl App {
             page_area: Rect::default(),
             schedules: Default::default(),
             keep_awake: false,
+            usage_corner: true,
+            cleanup: CleanupConfig::default(),
             keys: Keymap::default(),
             capture: None,
             list: ListState::default(),
@@ -223,6 +228,8 @@ impl App {
     /// or conflict with another.
     pub fn with_config(mut self, config: &Config) -> Self {
         self.keep_awake = config.keep_awake;
+        self.usage_corner = config.usage_corner;
+        self.cleanup = config.cleanup;
         let (keys, rejected) = Keymap::load(&config.keys);
         self.keys = keys;
         if !rejected.is_empty() {
