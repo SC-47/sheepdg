@@ -340,7 +340,7 @@ pub mod text {
         CLOSED => "closed", "連線已關閉";
         USAGE => "Usage: sheepdg [--version | cleanup [--dry-run]]", "用法：sheepdg [--version | cleanup [--dry-run]]";
         CLEANUP_USAGE => "Usage: sheepdg cleanup [--dry-run]", "用法：sheepdg cleanup [--dry-run]";
-        CLEANUP_HELP => "Settings in [cleanup]: idle_hours = 24, trash_days = 30, codex_days = 30", "設定 [cleanup]：idle_hours = 24、trash_days = 30、codex_days = 30";
+        CLEANUP_HELP => "Settings in [cleanup]: idle_hours = 24, trash_days = 30, codex_days = 30\nlow_memory_mb = 1500 closes idle conversations only when memory is low", "設定 [cleanup]：idle_hours = 24、trash_days = 30、codex_days = 30\nlow_memory_mb = 1500：記憶體不足時才關閉閒置對話";
         LANGUAGE_HELP => "Set language = \"en\" (default) or \"zh-TW\" in config.toml.", "在 config.toml 設定 language = \"en\"（預設）或 \"zh-TW\"。";
         MISSING_CONVERSATION => "Conversation not found", "找不到這筆對話";
         ALREADY_TRASHED => "Conversation is already in Trash", "對話已在垃圾桶";

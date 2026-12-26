@@ -117,6 +117,9 @@ fn keys<'de, D: Deserializer<'de>>(config: D) -> std::result::Result<KeyChanges,
 #[serde(default)]
 pub struct CleanupConfig {
     pub idle_hours: u32,
+    /// Close idle conversations only while less memory than this is available,
+    /// instead of after `idle_hours`.
+    pub low_memory_mb: Option<u64>,
     pub trash_days: u32,
     pub codex_days: u32,
 }
@@ -125,6 +128,7 @@ impl Default for CleanupConfig {
     fn default() -> Self {
         Self {
             idle_hours: 24,
+            low_memory_mb: None,
             trash_days: 30,
             codex_days: 30,
         }

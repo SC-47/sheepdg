@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fs,
     io::Write,
     thread,
 };
@@ -14,6 +15,8 @@ use crate::{
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
 const DAY_MS: i64 = 24 * HOUR_MS;
+/// Low memory does not close a conversation that was used this recently.
+const IN_USE_MS: i64 = 10 * 60 * 1000;
 
 pub fn run(
     paths: &Paths,
@@ -29,12 +32,25 @@ pub fn run(
     let mut failures = 0;
     let mut reported = 0;
 
-    let idle_before = now.saturating_sub(i64::from(config.idle_hours) * HOUR_MS);
-    let mut closed = BTreeSet::new();
-    for terminal in terminals
+    // Where the memory cannot be read, the hours decide.
+    let low_memory = config
+        .low_memory_mb
+        .filter(|_| available_memory_mb().is_some());
+    let idle_ms = match low_memory {
+        Some(_) => IN_USE_MS,
+        None => i64::from(config.idle_hours) * HOUR_MS,
+    };
+    let idle_before = now.saturating_sub(idle_ms);
+    let mut idle: Vec<_> = terminals
         .iter()
         .filter(|terminal| terminal.idle(&terminals) && idle_since(terminal, idle_before))
-    {
+        .collect();
+    idle.sort_by_key(|terminal| terminal.status_ms);
+    let mut closed = BTreeSet::new();
+    for terminal in idle {
+        if low_memory.is_some_and(|low| available_memory_mb().is_some_and(|now| now >= low)) {
+            break;
+        }
         if !dry_run {
             let result = hc.live_terminal(&terminal.address).and_then(|live| {
                 if live.is_some_and(|live| live.idle(&[]) && idle_since(&live, idle_before)) {
@@ -161,6 +177,16 @@ pub fn run(
     }
     ensure!(failures == 0, text::cleanup_failures(failures).diagnostic());
     Ok(())
+}
+
+/// The memory that programs can still get without swapping.
+fn available_memory_mb() -> Option<u64> {
+    let memory = fs::read_to_string("/proc/meminfo").ok()?;
+    let line = memory
+        .lines()
+        .find_map(|line| line.strip_prefix("MemAvailable:"))?;
+    let kilobytes: u64 = line.split_whitespace().next()?.parse().ok()?;
+    Some(kilobytes / 1024)
 }
 
 /// Closes terminals that are still idle, and all it can even if one fails.

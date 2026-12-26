@@ -324,3 +324,22 @@ fn config_can_override_each_cleanup_threshold() {
         .unwrap()
         .contains("沒有需要清理的項目"));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn low_memory_decides_instead_of_the_hours() {
+    let fixture = Fixture::new();
+    fs::create_dir_all(fixture.paths.config_file.parent().unwrap()).unwrap();
+    let closed = |low_memory_mb: u64| {
+        let config = format!("[cleanup]\nidle_hours = 1\nlow_memory_mb = {low_memory_mb}\n");
+        fs::write(&fixture.paths.config_file, config).unwrap();
+        fixture.run(false);
+        fs::read_to_string(fixture.paths.home.join("hc-kill.log")).unwrap_or_default()
+    };
+    assert_eq!(closed(1), "");
+    // The one that has been idle longest goes first.
+    assert_eq!(
+        closed(1 << 40),
+        "kill --json t1\nkill --json t7\nkill --json t4\n"
+    );
+}

@@ -220,6 +220,8 @@ The timer runs `sheepdg cleanup` hourly. Use `sheepdg cleanup --dry-run` to list
 - Permanently deletes conversations that have been in Trash for over 30 days.
 - Permanently deletes other Codex conversations last updated over 30 days ago. Claude Code's own `cleanupPeriodDays` setting governs age-based retention for Claude conversations outside Trash.
 
+A closed conversation takes a few seconds to start again. To keep idle conversations open until memory runs short, set `low_memory_mb` in `[cleanup]`, for example `low_memory_mb = 1500`. On Linux, `idle_hours` is then ignored: while less memory than that is available, cleanup closes the conversations that have been idle longest, one at a time, until there is enough. It leaves those that finished in the last 10 minutes. Run the timer more often for this, for example with `OnCalendar=*:0/5`.
+
 Cleanup skips permanent deletion while sheepdg still sees a matching live terminal.
 
 ## Development
