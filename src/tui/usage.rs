@@ -204,16 +204,14 @@ impl App {
             let (warning, accent) = usage_warning(remaining);
             let label_padding = label_width.saturating_sub(label.width());
             spans.extend([Span::raw("  "), label, Span::raw(" ".repeat(label_padding))]);
-            spans.push(Span::styled(format!("{percent:>4}%"), Style::default()));
+            let style = match accent {
+                Some(color) => Style::new().fg(color).bold(),
+                None => Style::default(),
+            };
+            spans.push(Span::styled(format!("{percent:>4}%"), style));
             // The last marker is not padded, so that the line ends at its text.
             let width = if index + 1 == limits.len() { 0 } else { 3 };
-            spans.push(Span::styled(
-                format!("{warning:<width$}"),
-                match accent {
-                    Some(color) => Style::new().fg(color).bold(),
-                    None => Style::default(),
-                },
-            ));
+            spans.push(Span::styled(format!("{warning:<width$}"), style));
         }
         Line::from(spans)
     }
@@ -523,10 +521,9 @@ impl App {
             usage_bar(BAR, percent, accent),
             Span::styled(
                 format!("  {}{warning}", label.get()),
-                if low {
-                    Style::new().bold()
-                } else {
-                    Style::default()
+                match accent {
+                    Some(color) => Style::new().fg(color).bold(),
+                    None => Style::default(),
                 },
             ),
         ];
