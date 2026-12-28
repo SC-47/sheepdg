@@ -431,7 +431,7 @@ pub mod text {
         closed_idle(count) => "Closed {count} idle conversations", "已關閉 {count} 個閒置對話";
         systemd_failed(detail) => "systemd reported: {detail}", "systemd 回報：{detail}";
         invalid_schedule_time(time) => "systemd does not accept the time \"{time}\"", "systemd 不接受時間「{time}」";
-        usage_left(percent) => "{percent}% left", "剩 {percent}%";
+        usage_left(percent) => "{percent}% left", "剩餘 {percent}%";
         usage_used(percent) => "{percent}% used", "已用 {percent}%";
         usage_short_hours(hours) => "{hours}h", "{hours}小時";
         usage_hours(hours) => "{hours} hours", "{hours} 小時";

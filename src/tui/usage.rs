@@ -439,12 +439,21 @@ impl App {
 
     fn limit_line(&self, limit: &Limit) -> Line<'static> {
         let (percent, warning, accent) = self.usage_display(limit.used_percent);
-        let padded = format_args!("{percent:>3}");
-        let label = if self.usage.show_used {
-            text::usage_used(padded)
+        // Align the text on each side of the number independently so both the
+        // percentage and the reset text stay in place when the mode changes.
+        const FIELD: char = '\0';
+        let left = text::usage_left(FIELD).get();
+        let used = text::usage_used(FIELD).get();
+        let remaining = left.split_once(FIELD).expect("remaining percentage field");
+        let used = used.split_once(FIELD).expect("used percentage field");
+        let (prefix, suffix) = if self.usage.show_used {
+            used
         } else {
-            text::usage_left(padded)
+            remaining
         };
+        let width = |part| Span::raw(part).width();
+        let before = width(remaining.0).max(width(used.0)) - width(prefix);
+        let after = width(remaining.1).max(width(used.1)) - width(suffix);
         let window = limit_window(limit);
         let padding = 10_usize.saturating_sub(Line::from(window.as_str()).width());
         let low = accent.is_some();
@@ -459,7 +468,11 @@ impl App {
             ),
             usage_bar(BAR, percent, accent),
             Span::styled(
-                format!("  {}{warning}", label.get()),
+                format!(
+                    "  {}{prefix}{percent:>3}{suffix}{warning}{}",
+                    " ".repeat(before),
+                    " ".repeat(after)
+                ),
                 match accent {
                     Some(color) => Style::new().fg(color).bold(),
                     None => Style::default(),
@@ -520,6 +533,37 @@ mod tests {
     use crate::{Catalog, Config, State};
     use ratatui::{backend::TestBackend, Terminal};
     use std::{fs, os::unix::fs::PermissionsExt, sync::mpsc};
+
+    #[test]
+    fn usage_detail_keeps_percentage_and_reset_columns_on_toggle() {
+        use crate::i18n::Language;
+        use unicode_width::UnicodeWidthStr;
+
+        let home = std::path::PathBuf::from("/fixture");
+        let paths = Paths::new(home.clone(), &home, &home);
+        let mut app = App::new(Catalog::new(&paths, State::default(), vec![], vec![]), home);
+        let limit = Limit {
+            window: Window::Session,
+            model: None,
+            used_percent: 42,
+            resets: Some(Reset::Text("10:00".into())),
+        };
+        for language in [Language::English, Language::TraditionalChinese] {
+            language.show();
+            let columns = |app: &App, percent: &str| {
+                let line = app.limit_line(&limit);
+                let rendered = line.to_string();
+                let percentage = rendered.split_once(percent).unwrap().0.width();
+                let reset = line.spans[..3].iter().map(Span::width).sum::<usize>() + 2;
+                assert!(line.spans[3].content.contains("10:00"));
+                (percentage, reset)
+            };
+            app.usage.show_used = false;
+            let remaining = columns(&app, "58%");
+            app.usage.show_used = true;
+            assert_eq!(remaining, columns(&app, "42%"), "{language:?}");
+        }
+    }
 
     fn corner_app(paths: &Paths, enabled: bool) -> App {
         let mut app = App::new(
