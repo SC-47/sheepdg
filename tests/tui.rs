@@ -1806,7 +1806,7 @@ fn usage_corner_fits_both_footer_hints_and_shares_the_saved_mode() {
         .lines()
         .last()
         .unwrap()
-        .ends_with("剩餘  Codex  階段 21% !  週 88%"));
+        .ends_with("剩餘  Codex   階段  21% !   週  88%"));
     assert_eq!(footer(&mut app, 62), empty_narrow);
 
     press(

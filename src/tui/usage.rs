@@ -135,33 +135,37 @@ impl App {
         let rooms = hints.map(|hint| usize::from(area.width).saturating_sub(hint + 2));
         let mode_width = mode.width();
         let first_room = rooms[0].saturating_sub(mode_width);
-        let fit = |(agent, limits), room, padding| {
-            if room == 0 {
-                return None;
-            }
-            [true, false]
-                .into_iter()
-                .map(|bars| self.usage_block(agent, limits, padding, bars))
-                .find(|block| block.width() <= room)
-        };
-
         let blocks = match second {
             Some(second) => {
-                let shared = first_room.min(rooms[1]);
-                let first_name = Span::raw(first.0.name()).width();
-                let second_name = Span::raw(second.0.name()).width();
-                match (
-                    fit(first, shared, second_name.saturating_sub(first_name)),
-                    fit(second, shared, first_name.saturating_sub(second_name)),
-                ) {
-                    (Some(first), Some(second)) => [Some(first), Some(second)],
-                    _ => match fit(first, first_room, 0) {
-                        Some(first) => [Some(first), None],
-                        None => [None, fit(second, rooms[1].saturating_sub(mode_width), 0)],
-                    },
+                let name_width = Span::raw(first.0.name())
+                    .width()
+                    .max(Span::raw(second.0.name()).width());
+                let label_widths = (0..first.1.len().max(second.1.len()))
+                    .map(|index| {
+                        [first.1.get(index), second.1.get(index)]
+                            .into_iter()
+                            .flatten()
+                            .map(|limit| self.usage_label(limit).width())
+                            .max()
+                            .unwrap_or(0)
+                    })
+                    .collect::<Vec<_>>();
+                let first_block = self.usage_block(first.0, first.1, name_width, &label_widths);
+                let second_block = self.usage_block(second.0, second.1, name_width, &label_widths);
+                if first_block.width() <= first_room && second_block.width() <= rooms[1] {
+                    [Some(first_block), Some(second_block)]
+                } else if first_block.width() <= first_room {
+                    [Some(first_block), None]
+                } else if second_block.width() <= rooms[1].saturating_sub(mode_width) {
+                    [None, Some(second_block)]
+                } else {
+                    [None, None]
                 }
             }
-            None => [fit(first, first_room, 0), None],
+            None => {
+                let block = self.usage_block(first.0, first.1, 0, &[]);
+                [((block.width() <= first_room).then_some(block)), None]
+            }
         };
         let Some(width) = blocks.iter().flatten().map(Line::width).max() else {
             return;
@@ -182,26 +186,20 @@ impl App {
         &self,
         agent: Agent,
         limits: &'a [Limit],
-        padding: usize,
-        bars: bool,
+        name_width: usize,
+        label_widths: &[usize],
     ) -> Line<'a> {
-        let spans_per_limit = if bars { 6 } else { 4 };
-        let mut spans =
-            Vec::with_capacity(1 + limits.len() * spans_per_limit + usize::from(padding > 0));
+        let mut spans = Vec::with_capacity(1 + limits.len() * 4);
         spans.push(Span::styled(agent.name(), Style::new().bold()));
-        if padding > 0 {
-            spans.push(Span::raw(" ".repeat(padding)));
-        }
-        for limit in limits {
-            let label = if let Some(model) = &limit.model {
-                Span::raw(model.as_str())
-            } else {
-                Span::raw(match limit.window {
-                    Window::Session => text::USAGE_SHORT_SESSION.get().into(),
-                    Window::Week => text::USAGE_SHORT_WEEK.get().into(),
-                    Window::Hours(hours) => text::usage_short_hours(hours).get(),
-                })
-            };
+        spans.push(Span::raw(" ".repeat(
+            name_width.saturating_sub(Span::raw(agent.name()).width()),
+        )));
+        for (index, limit) in limits.iter().enumerate() {
+            let label = self.usage_label(limit);
+            let label_width = label_widths
+                .get(index)
+                .copied()
+                .unwrap_or_else(|| label.width());
             let (percent, remaining) = self.usage_shares(limit);
             let warning = if remaining < 10 {
                 " !!"
@@ -211,20 +209,33 @@ impl App {
                 ""
             };
             let low = !warning.is_empty();
-            spans.extend([Span::raw("  "), label]);
-            if bars {
-                spans.extend([Span::raw(" "), usage_bar(5, percent, low)]);
-            }
+            let label_padding = label_width.saturating_sub(label.width());
+            spans.extend([Span::raw("  "), label, Span::raw(" ".repeat(label_padding))]);
+            spans.push(Span::styled(format!("{percent:>4}%"), Style::default()));
+            // The last marker is not padded, so that the line ends at its text.
+            let width = if index + 1 == limits.len() { 0 } else { 3 };
             spans.push(Span::styled(
-                format!(" {percent}%{warning}"),
+                format!("{warning:<width$}"),
                 if low {
-                    Style::new().bold()
+                    Style::new().fg(Color::Yellow).bold()
                 } else {
                     Style::default()
                 },
             ));
         }
         Line::from(spans)
+    }
+
+    fn usage_label<'a>(&self, limit: &'a Limit) -> Span<'a> {
+        if let Some(model) = &limit.model {
+            Span::raw(model.as_str())
+        } else {
+            Span::raw(match limit.window {
+                Window::Session => text::USAGE_SHORT_SESSION.get().into(),
+                Window::Week => text::USAGE_SHORT_WEEK.get().into(),
+                Window::Hours(hours) => text::usage_short_hours(hours).get(),
+            })
+        }
     }
 
     fn usage_shares(&self, limit: &Limit) -> (u8, u8) {

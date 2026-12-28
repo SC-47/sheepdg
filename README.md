@@ -169,7 +169,7 @@ These agents are tested with sample files made from their source code or documen
 
 ## Usage limits
 
-The two hint lines at the bottom of the main list show usage for up to two agents, in the same order as the usage page. Each window shows a bar and a percentage. When less than 25% remains, the window is bold and ends in ` !`; below 10%, it ends in ` !!`. Both states also use the terminal theme's yellow. When space is tight, bars drop first while the markers remain. Usage refreshes at startup and every five minutes. Turn off **Show usage corner** in Settings to hide it and stop automatic reads.
+The two hint lines at the bottom of the main list show usage for up to two agents, in the same order as the usage page. Each window shows its percentage in an aligned field. When less than 25% remains, the marker is bold and yellow, ending in ` !`; below 10%, it ends in ` !!`. When space is tight, a whole block is omitted if it does not fit beside the key hints. Usage refreshes at startup and every five minutes. Turn off **Show usage corner** in Settings to hide it and stop automatic reads.
 
 Press `gu` from the main list to see how much of each Claude and Codex subscription limit is left, and when it resets. A model with its own limit, such as Fable, is listed separately. Press Enter or Space on the usage page or change **Usage shows** in Settings to switch between remaining and used. Both views share the saved choice and default to remaining. The numbers come from `claude -p /usage` and `codex app-server`, which use the accounts those commands are signed in to and send no model requests.
 

@@ -625,11 +625,11 @@ fn usage_opens_claude_reset_in_the_selected_folder() {
     .unwrap();
     fs::set_permissions(claude, fs::Permissions::from_mode(0o700)).unwrap();
     let mut tui = fixture.start_at_width("Live Chat", 130);
-    tui.expect_screen("Remaining  Claude  Session ████▌ 89%");
+    tui.expect_screen("Remaining  Claude  Session  89%");
     tui.send("m6jjj\r");
     tui.expect_screen("Usage shows: used");
     tui.send("\x1b");
-    tui.expect_screen("Used  Claude  Session ▌░░░░ 11%");
+    tui.expect_screen("Used  Claude  Session  11%");
     tui.send("gu");
     tui.expect_screen("Usage limits: used");
     tui.expect_screen("2  Open Claude Code's limit reset");
