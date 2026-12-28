@@ -201,14 +201,7 @@ impl App {
                 .copied()
                 .unwrap_or_else(|| label.width());
             let (percent, remaining) = self.usage_shares(limit);
-            let warning = if remaining < 10 {
-                " !!"
-            } else if remaining < 25 {
-                " !"
-            } else {
-                ""
-            };
-            let low = !warning.is_empty();
+            let (warning, accent) = usage_warning(remaining);
             let label_padding = label_width.saturating_sub(label.width());
             spans.extend([Span::raw("  "), label, Span::raw(" ".repeat(label_padding))]);
             spans.push(Span::styled(format!("{percent:>4}%"), Style::default()));
@@ -216,10 +209,9 @@ impl App {
             let width = if index + 1 == limits.len() { 0 } else { 3 };
             spans.push(Span::styled(
                 format!("{warning:<width$}"),
-                if low {
-                    Style::new().fg(Color::Yellow).bold()
-                } else {
-                    Style::default()
+                match accent {
+                    Some(color) => Style::new().fg(color).bold(),
+                    None => Style::default(),
                 },
             ));
         }
@@ -517,14 +509,8 @@ impl App {
         };
         let window = limit_window(limit);
         let padding = 10_usize.saturating_sub(Line::from(window.as_str()).width());
-        let warning = if remaining < 10 {
-            " !!"
-        } else if remaining < 25 {
-            " !"
-        } else {
-            ""
-        };
-        let low = !warning.is_empty();
+        let (warning, accent) = usage_warning(remaining);
+        let low = accent.is_some();
         let mut spans = vec![
             Span::styled(
                 format!("    {window}{}", " ".repeat(padding)),
@@ -534,7 +520,7 @@ impl App {
                     Style::default()
                 },
             ),
-            usage_bar(BAR, percent, low),
+            usage_bar(BAR, percent, accent),
             Span::styled(
                 format!("  {}{warning}", label.get()),
                 if low {
@@ -555,7 +541,7 @@ impl App {
     }
 }
 
-fn usage_bar(cells: usize, percent: u8, low: bool) -> Span<'static> {
+fn usage_bar(cells: usize, percent: u8, accent: Option<Color>) -> Span<'static> {
     const PARTIAL: [char; 8] = ['░', '▏', '▎', '▍', '▌', '▋', '▊', '▉'];
     let eighths = (usize::from(percent) * cells * 8 + 50) / 100;
     let bar: String = (0..cells)
@@ -564,15 +550,21 @@ fn usage_bar(cells: usize, percent: u8, low: bool) -> Span<'static> {
             partial => PARTIAL[partial],
         })
         .collect();
-    let span = if low {
-        Span::raw(bar).fg(Color::Yellow)
-    } else {
-        Span::raw(bar)
-    };
-    if low {
-        span.bold()
-    } else {
-        span
+    match accent {
+        Some(color) => Span::raw(bar).fg(color).bold(),
+        None => Span::raw(bar),
+    }
+}
+
+/// The marker after a window that is running out, and the colour that goes
+/// with it: yellow while some is left, red once none is. The marker and the
+/// number say the same without colour.
+fn usage_warning(remaining: u8) -> (&'static str, Option<Color>) {
+    match remaining {
+        0 => (" !!", Some(Color::Red)),
+        1..10 => (" !!", Some(Color::Yellow)),
+        10..25 => (" !", Some(Color::Yellow)),
+        _ => ("", None),
     }
 }
 
@@ -614,5 +606,18 @@ mod tests {
         app.show_usage(codex(Some(1)));
         assert!(app.usage.reset_key.is_none());
         assert_eq!(app.usage.reset_status, Some(ResetOutcome::Reset));
+    }
+}
+
+#[cfg(test)]
+mod warning_tests {
+    use super::*;
+
+    #[test]
+    fn yellow_warns_and_red_means_none_left() {
+        assert_eq!(usage_warning(25), ("", None));
+        assert_eq!(usage_warning(24), (" !", Some(Color::Yellow)));
+        assert_eq!(usage_warning(9), (" !!", Some(Color::Yellow)));
+        assert_eq!(usage_warning(0), (" !!", Some(Color::Red)));
     }
 }
