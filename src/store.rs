@@ -173,12 +173,23 @@ impl Store {
 
 /// Writes a file so that a reader, or a crash, never sees half of it.
 pub(crate) fn replace_file(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Result<()> {
+    let permissions = match fs::metadata(path) {
+        Ok(metadata) => Some(metadata.permissions()),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    replace_file_with_permissions(path, permissions, write)
+}
+
+pub(crate) fn replace_file_with_permissions(
+    path: &Path,
+    permissions: Option<fs::Permissions>,
+    write: impl FnOnce(&mut File) -> Result<()>,
+) -> Result<()> {
     let dir = path.parent().expect("the path includes a folder");
     let mut file = NamedTempFile::new_in(dir)?;
-    match fs::metadata(path) {
-        Ok(metadata) => file.as_file().set_permissions(metadata.permissions())?,
-        Err(error) if error.kind() == ErrorKind::NotFound => (),
-        Err(error) => return Err(error.into()),
+    if let Some(permissions) = permissions {
+        file.as_file().set_permissions(permissions)?;
     }
     write(file.as_file_mut())?;
     file.as_file().sync_all()?;

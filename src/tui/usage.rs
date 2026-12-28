@@ -23,6 +23,8 @@ use crate::{
     Agent, Paths,
 };
 
+mod corner;
+
 const BAR: usize = 20;
 const REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
@@ -31,7 +33,8 @@ pub(super) struct Limits {
     /// Whether to show what is used instead of what is left.
     show_used: bool,
     rows: Vec<AgentUsage>,
-    loading: Option<Receiver<AgentUsage>>,
+    loading: Option<Loading>,
+    corner: corner::Corner,
     last_read: Option<Instant>,
     resetting: Option<(Receiver<ResetOutcome>, Paths)>,
     /// The key of a reset without a definite result, and how many were left.
@@ -47,6 +50,11 @@ impl Limits {
             ..Self::default()
         }
     }
+}
+
+struct Loading {
+    receiver: Receiver<AgentUsage>,
+    received: Vec<Agent>,
 }
 
 /// The page itself.
@@ -83,6 +91,21 @@ impl Page for Usage {
 }
 
 impl App {
+    /// Set up the footer before the first frame, after applying settings.
+    pub fn initialize_usage_corner(&mut self, paths: &Paths, path: &std::ffi::OsStr) {
+        if self.usage_corner {
+            self.usage.corner = corner::Corner::new(paths, path, true);
+        }
+    }
+
+    pub(super) fn set_usage_corner(&mut self, paths: &Paths, on: bool) {
+        self.usage_corner = on;
+        if on && !self.usage.corner.is_initialized() {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            self.usage.corner = corner::Corner::new(paths, &path, false);
+        }
+    }
+
     pub fn start_usage(&mut self, paths: &Paths) {
         if !self.usage_working() {
             self.usage.reset_status = None;
@@ -91,7 +114,14 @@ impl App {
     }
 
     fn read_usage(&mut self, paths: &Paths, now: Instant) {
-        self.usage.loading = Some(usage::start(paths));
+        self.begin_usage(usage::start(paths), now);
+    }
+
+    fn begin_usage(&mut self, receiver: Receiver<AgentUsage>, now: Instant) {
+        self.usage.loading = Some(Loading {
+            receiver,
+            received: Vec::new(),
+        });
         self.usage.last_read = Some(now);
     }
 
@@ -117,118 +147,8 @@ impl App {
         Action::SaveUsageMode(self.usage.show_used)
     }
 
-    pub(super) fn draw_usage_corner(&self, frame: &mut Frame<'_>, area: Rect, hints: [usize; 2]) {
-        let mut rows = self.usage.rows.iter().filter_map(|row| match &row.limits {
-            Ok(Some(limits)) if !limits.is_empty() => Some((row.agent, limits.as_slice())),
-            _ => None,
-        });
-        let Some(first) = rows.next() else {
-            return;
-        };
-        let second = rows.next();
-        let mode = if self.usage.show_used {
-            text::USAGE_MODE_USED
-        } else {
-            text::USAGE_MODE_REMAINING
-        };
-        let mode = Line::from(vec![Span::raw(mode.get()).dim(), Span::raw("  ")]);
-        let rooms = hints.map(|hint| usize::from(area.width).saturating_sub(hint + 2));
-        let mode_width = mode.width();
-        let first_room = rooms[0].saturating_sub(mode_width);
-        let blocks = match second {
-            Some(second) => {
-                let name_width = Span::raw(first.0.name())
-                    .width()
-                    .max(Span::raw(second.0.name()).width());
-                let label_widths = (0..first.1.len().max(second.1.len()))
-                    .map(|index| {
-                        [first.1.get(index), second.1.get(index)]
-                            .into_iter()
-                            .flatten()
-                            .map(|limit| self.usage_label(limit).width())
-                            .max()
-                            .unwrap_or(0)
-                    })
-                    .collect::<Vec<_>>();
-                let first_block = self.usage_block(first.0, first.1, name_width, &label_widths);
-                let second_block = self.usage_block(second.0, second.1, name_width, &label_widths);
-                if first_block.width() <= first_room && second_block.width() <= rooms[1] {
-                    [Some(first_block), Some(second_block)]
-                } else if first_block.width() <= first_room {
-                    [Some(first_block), None]
-                } else if second_block.width() <= rooms[1].saturating_sub(mode_width) {
-                    [None, Some(second_block)]
-                } else {
-                    [None, None]
-                }
-            }
-            None => {
-                let block = self.usage_block(first.0, first.1, 0, &[]);
-                [((block.width() <= first_room).then_some(block)), None]
-            }
-        };
-        let Some(width) = blocks.iter().flatten().map(Line::width).max() else {
-            return;
-        };
-        let x = area.right() - width as u16;
-        let y = area.bottom() - 2;
-        let mode_y = y + u16::from(blocks[0].is_none());
-        let mode_width = mode_width as u16;
-        frame.render_widget(mode, Rect::new(x - mode_width, mode_y, mode_width, 1));
-        for (offset, block) in blocks.into_iter().enumerate() {
-            if let Some(block) = block {
-                frame.render_widget(block, Rect::new(x, y + offset as u16, width as u16, 1));
-            }
-        }
-    }
-
-    fn usage_block<'a>(
-        &self,
-        agent: Agent,
-        limits: &'a [Limit],
-        name_width: usize,
-        label_widths: &[usize],
-    ) -> Line<'a> {
-        let mut spans = Vec::with_capacity(1 + limits.len() * 4);
-        spans.push(Span::styled(agent.name(), Style::new().bold()));
-        spans.push(Span::raw(" ".repeat(
-            name_width.saturating_sub(Span::raw(agent.name()).width()),
-        )));
-        for (index, limit) in limits.iter().enumerate() {
-            let label = self.usage_label(limit);
-            let label_width = label_widths
-                .get(index)
-                .copied()
-                .unwrap_or_else(|| label.width());
-            let (percent, warning, accent) = self.usage_display(limit);
-            let label_padding = label_width.saturating_sub(label.width());
-            spans.extend([Span::raw("  "), label, Span::raw(" ".repeat(label_padding))]);
-            let style = match accent {
-                Some(color) => Style::new().fg(color).bold(),
-                None => Style::default(),
-            };
-            spans.push(Span::styled(format!("{percent:>4}%"), style));
-            // The last marker is not padded, so that the line ends at its text.
-            let width = if index + 1 == limits.len() { 0 } else { 3 };
-            spans.push(Span::styled(format!("{warning:<width$}"), style));
-        }
-        Line::from(spans)
-    }
-
-    fn usage_label<'a>(&self, limit: &'a Limit) -> Span<'a> {
-        if let Some(model) = &limit.model {
-            Span::raw(model.as_str())
-        } else {
-            Span::raw(match limit.window {
-                Window::Session => text::USAGE_SHORT_SESSION.get().into(),
-                Window::Week => text::USAGE_SHORT_WEEK.get().into(),
-                Window::Hours(hours) => text::usage_short_hours(hours).get(),
-            })
-        }
-    }
-
-    fn usage_display(&self, limit: &Limit) -> (u8, &'static str, Option<Color>) {
-        let used = limit.used_percent.min(100);
+    fn usage_display(&self, used: u8) -> (u8, &'static str, Option<Color>) {
+        let used = used.min(100);
         let percent = if self.usage.show_used {
             used
         } else {
@@ -277,23 +197,45 @@ impl App {
                 }
             }
             self.usage.reset_status = Some(outcome);
-            self.usage.loading = Some(usage::start(paths));
-            self.usage.last_read = Some(Instant::now());
+            let receiver = usage::start(paths);
+            self.begin_usage(receiver, Instant::now());
             self.usage.resetting = None;
             return true;
         }
         let Some(loading) = &self.usage.loading else {
             return false;
         };
-        match loading.try_recv() {
+        match loading.receiver.try_recv() {
             Ok(row) => self.show_usage(row),
             Err(TryRecvError::Empty) => return false,
-            Err(TryRecvError::Disconnected) => self.usage.loading = None,
+            Err(TryRecvError::Disconnected) => {
+                let loading = self.usage.loading.take().expect("a read was running");
+                if self.usage_corner {
+                    let now = crate::now_ms() / 1000;
+                    let mut changed = false;
+                    for row in &self.usage.rows {
+                        if loading.received.contains(&row.agent) {
+                            changed |= self.usage.corner.record(row, now);
+                        }
+                    }
+                    if changed {
+                        // The footer can still show the new values if the optional cache fails.
+                        let _ = self.usage.corner.save();
+                    }
+                }
+            }
         }
         true
     }
 
     pub fn show_usage(&mut self, row: AgentUsage) {
+        if self.usage_corner {
+            if let Some(loading) = &mut self.usage.loading {
+                loading.received.push(row.agent);
+            } else {
+                self.usage.corner.record(&row, crate::now_ms() / 1000);
+            }
+        }
         self.usage.rows.retain(|old| old.agent != row.agent);
         self.usage.rows.push(row);
         self.usage.rows.sort_by_key(|row| row.agent);
@@ -496,7 +438,7 @@ impl App {
     }
 
     fn limit_line(&self, limit: &Limit) -> Line<'static> {
-        let (percent, warning, accent) = self.usage_display(limit);
+        let (percent, warning, accent) = self.usage_display(limit.used_percent);
         let padded = format_args!("{percent:>3}");
         let label = if self.usage.show_used {
             text::usage_used(padded)
@@ -575,7 +517,157 @@ fn limit_window(limit: &Limit) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Catalog, State};
+    use crate::{Catalog, Config, State};
+    use ratatui::{backend::TestBackend, Terminal};
+    use std::{fs, os::unix::fs::PermissionsExt, sync::mpsc};
+
+    fn corner_app(paths: &Paths, enabled: bool) -> App {
+        let mut app = App::new(
+            Catalog::new(paths, State::default(), vec![], vec![]),
+            paths.home.clone(),
+        )
+        .with_config(&Config {
+            usage_corner: enabled,
+            ..Config::default()
+        });
+        app.initialize_usage_corner(paths, paths.home.as_os_str());
+        app
+    }
+
+    fn footer(app: &mut App) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(145, 12)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (10..12)
+            .map(|y| {
+                (0..145)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn corner_refresh(app: &mut App, rows: impl IntoIterator<Item = AgentUsage>) {
+        let (sender, receiver) = mpsc::channel();
+        app.begin_usage(receiver, Instant::now());
+        for row in rows {
+            sender.send(row).unwrap();
+            assert!(app.poll_usage());
+        }
+        drop(sender);
+        assert!(app.poll_usage());
+    }
+
+    #[test]
+    fn usage_corner_starts_in_place_and_remembers_successful_reads() {
+        let dir = tempfile::tempdir_in(".").unwrap();
+        let home = dir.path().to_path_buf();
+        let paths = Paths::new(home.clone(), &home, &home);
+        for binary in ["claude", "codex"] {
+            fs::File::create(home.join(binary))
+                .unwrap()
+                .set_permissions(fs::Permissions::from_mode(0o700))
+                .unwrap();
+        }
+        let cache = paths.data_dir.join("usage-corner.json");
+        let now = crate::now_ms() / 1000;
+        let success = |agent, resets_at| AgentUsage {
+            agent,
+            limits: Ok(Some(vec![
+                Limit {
+                    window: Window::Session,
+                    model: None,
+                    used_percent: 92,
+                    resets: Some(Reset::At(resets_at)),
+                },
+                Limit {
+                    window: Window::Week,
+                    model: None,
+                    used_percent: 20,
+                    resets: Some(Reset::At(now + 120)),
+                },
+            ])),
+            reset_credits: None,
+        };
+        let mut app = corner_app(&paths, true);
+        let placeholder = footer(&mut app);
+        assert_eq!(placeholder.matches("--%").count(), 4);
+        assert!(!cache.exists());
+
+        let (sender, receiver) = mpsc::channel();
+        app.begin_usage(receiver, Instant::now());
+        sender.send(success(Agent::Codex, now + 60)).unwrap();
+        assert!(app.poll_usage());
+        assert_eq!(footer(&mut app), placeholder);
+        sender.send(success(Agent::Claude, now + 60)).unwrap();
+        drop(sender);
+        while app.usage_working() {
+            assert!(app.poll_usage());
+        }
+        let filled = footer(&mut app);
+        assert_eq!(filled.matches("8% !!").count(), 2);
+        assert_eq!(filled.matches("80%").count(), 2);
+        for label in ["Claude", "Codex", "%"] {
+            assert_eq!(
+                placeholder
+                    .match_indices(label)
+                    .map(|(x, _)| x)
+                    .collect::<Vec<_>>(),
+                filled
+                    .match_indices(label)
+                    .map(|(x, _)| x)
+                    .collect::<Vec<_>>(),
+            );
+        }
+        assert_eq!(
+            fs::metadata(&cache).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        let mut app = corner_app(&paths, true);
+        assert_eq!(footer(&mut app), filled);
+        // A sentinel distinguishes leaving the file alone from rewriting it.
+        fs::set_permissions(&cache, fs::Permissions::from_mode(0o640)).unwrap();
+        corner_refresh(
+            &mut app,
+            [
+                AgentUsage {
+                    agent: Agent::Claude,
+                    limits: Err("offline".into()),
+                    reset_credits: None,
+                },
+                success(Agent::Codex, now + 60),
+            ],
+        );
+        assert_eq!(footer(&mut app), filled);
+        assert_eq!(
+            fs::metadata(&cache).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+
+        let mut disabled = corner_app(&paths, false);
+        assert!(!footer(&mut disabled).contains("Claude"));
+        assert_eq!(disabled.refresh_usage_corner(&paths, Instant::now()), None);
+        assert!(!disabled.usage_working());
+        corner_refresh(&mut disabled, [success(Agent::Claude, now - 60)]);
+        assert_eq!(
+            fs::metadata(&cache).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        assert_eq!(footer(&mut corner_app(&paths, true)), filled);
+
+        corner_refresh(&mut app, [success(Agent::Claude, now - 60)]);
+        assert_eq!(
+            fs::metadata(&cache).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let stale = footer(&mut corner_app(&paths, true));
+        assert_eq!(stale.matches("--%").count(), 1);
+        assert_eq!(stale.matches("80%").count(), 2);
+        fs::write(cache, "bad json").unwrap();
+        assert_eq!(footer(&mut corner_app(&paths, true)), placeholder);
+    }
 
     #[test]
     fn an_unconfirmed_reset_keeps_its_key_until_the_count_drops() {

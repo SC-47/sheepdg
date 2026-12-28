@@ -114,11 +114,13 @@ fn run(paths: &Paths, herdr: &HcClient, config: Result<Config>) -> Result<()> {
         pending: VecDeque::new(),
     };
     let mut app = App::new(catalog, paths.home.clone());
-    app.agents = Agent::installed(&env::var_os("PATH").unwrap_or_default());
+    let path = env::var_os("PATH").unwrap_or_default();
+    app.agents = Agent::installed(&path);
     match config {
         Ok(config) => app = app.with_config(&config),
         Err(error) => app.status(explain(&error)),
     }
+    app.initialize_usage_corner(paths, &path);
     let mut awake = Awake::new(&paths.data_dir);
     let mut screen = Screen::new()?;
     let mut events = EventStream::new();

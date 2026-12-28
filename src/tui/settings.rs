@@ -138,7 +138,7 @@ impl App {
                 self.status(text::LANGUAGE_SWITCHED.get().into());
             }
             Setting::KeepAwake(on) => self.keep_awake = on,
-            Setting::UsageCorner(on) => self.usage_corner = on,
+            Setting::UsageCorner(on) => self.set_usage_corner(paths, on),
             Setting::UsageYellowPercent(percent) => self.usage_yellow_percent = percent,
             Setting::UsageRedPercent(percent) => self.usage_red_percent = percent,
             Setting::IdleHours(hours) => self.cleanup.idle_hours = hours,

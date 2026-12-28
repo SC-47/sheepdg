@@ -20,7 +20,7 @@ use crate::{
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum Window {
     Session,
     Week,

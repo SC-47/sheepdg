@@ -1831,6 +1831,7 @@ fn usage_corner_fits_both_footer_hints_and_shares_the_saved_mode() {
     press(&mut app, [KeyCode::Esc]);
     assert!(footer(&mut app, 145).contains("剩餘  Claude"));
 
+    let before_failure = footer(&mut app, 145);
     for agent in [Agent::Claude, Agent::Codex, Agent::Gemini] {
         app.show_usage(Usage {
             agent,
@@ -1838,7 +1839,7 @@ fn usage_corner_fits_both_footer_hints_and_shares_the_saved_mode() {
             reset_credits: None,
         });
     }
-    assert_eq!(footer(&mut app, 145), empty);
+    assert_eq!(footer(&mut app, 145), before_failure);
 
     let mut app = app.with_config(&Config {
         usage_corner: false,
