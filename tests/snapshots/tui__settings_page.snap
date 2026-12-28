@@ -1,6 +1,6 @@
 ---
 source: tests/tui.rs
-expression: "screen(&mut app, 80, 14)"
+expression: "screen(&mut app, 80, 16)"
 ---
 sheepdg
 
@@ -9,6 +9,8 @@ sheepdg
 │  Stay awake while agents work: off                                           │
 │  Show usage corner: on                                                       │
 │  Usage shows: remaining                                                      │
+│  Usage turns yellow at (% used): 75                                          │
+│  Usage turns red at (% used): 90                                             │
 │  Close idle sessions after (hours): 24                                       │
 │  Low memory threshold (MB): unset                                            │
 │  Keep trash for (days): 30                                                   │

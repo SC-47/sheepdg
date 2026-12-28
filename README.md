@@ -169,9 +169,9 @@ These agents are tested with sample files made from their source code or documen
 
 ## Usage limits
 
-The two hint lines at the bottom of the main list show usage for up to two agents, in the same order as the usage page. Each window shows its percentage in an aligned field. When less than 25% remains, the marker is bold and yellow, ending in ` !`; below 10%, it ends in ` !!`. When nothing remains, it turns red. When space is tight, a whole block is omitted if it does not fit beside the key hints. Usage refreshes at startup and every five minutes. Turn off **Show usage corner** in Settings to hide it and stop automatic reads.
+The two hint lines at the bottom of the main list show usage for up to two agents, in the same order as the usage page. Each window shows its percentage in an aligned field. By default, the percentage is bold and yellow with ` !` from 75% used, and bold and red with ` !!` from 90% used. Both thresholds are adjustable in Settings. When space is tight, a whole block is omitted if it does not fit beside the key hints. Usage refreshes at startup and every five minutes. Turn off **Show usage corner** in Settings to hide it and stop automatic reads.
 
-Press `gu` from the main list to see how much of each Claude and Codex subscription limit is left, and when it resets. A model with its own limit, such as Fable, is listed separately. Press Enter or Space on the usage page or change **Usage shows** in Settings to switch between remaining and used. Both views share the saved choice and default to remaining. The numbers come from `claude -p /usage` and `codex app-server`, which use the accounts those commands are signed in to and send no model requests.
+Press `gu` from the main list to see how much of each Claude and Codex subscription limit is left, and when it resets. A model with its own limit, such as Fable, is listed separately. Press Enter or Space on the usage page or change **Usage shows** in Settings to switch between remaining and used. Both views share the saved choice and default to remaining. Both display modes apply warnings based on the percentage used. The numbers come from `claude -p /usage` and `codex app-server`, which use the accounts those commands are signed in to and send no model requests.
 
 When Codex has a reset available, press `3` or click **Use a reset** to review how much of each limit is used before confirming. Using a reset cannot be undone. If sheepdg cannot confirm the result, retrying from the page will not use a second reset. When Claude's limits are available, press `2` or click its reset option to confirm opening `/limit-reset` in the right pane. Depending on your plan, Claude Code may use a reset right away.
 
@@ -200,7 +200,9 @@ Schedules lists your own systemd timers from `~/.config/systemd/user`, with thei
 - Codex reads thread metadata from the latest `state_*.sqlite` and from `session_index.jsonl`. It reads transcripts from `sessions/`, `archived_sessions/`, and the paths listed in the database. The default root is `~/.codex`. Override it with `CODEX_HOME`.
 - `PI_CODING_AGENT_DIR`, `PRIME_AGENT_CODING_AGENT_DIR`, `QWEN_HOME`, `CODEBUDDY_CONFIG_DIR`, `QODER_CONFIG_DIR`, and `QODERCN_CONFIG_DIR` move the folders of those agents.
 
-Choose **6 Settings** in Manage to change the language, keep-awake behavior, usage corner visibility, usage mode, and cleanup values. Select a row and press Enter to change it. Changes are saved immediately. The usage mode is stored in `state.json` and the other settings in `config.toml`. Clear the low-memory threshold to return to the idle time limit. You can also set the top-level `language` to `"en"` for English (the default) or `"zh-TW"` for Traditional Chinese. Manual edits take effect the next time you run sheepdg. This setting also applies to command-line help and cleanup output.
+Choose **6 Settings** in Manage to change the language, keep-awake behavior, usage corner visibility, usage mode, usage warning thresholds, and cleanup values. Select a row and press Enter to change it. Changes are saved immediately. The usage mode is stored in `state.json` and the other settings in `config.toml`. Clear the low-memory threshold to return to the idle time limit. You can also set the top-level `language` to `"en"` for English (the default) or `"zh-TW"` for Traditional Chinese. Manual edits take effect the next time you run sheepdg. This setting also applies to command-line help and cleanup output.
+
+The top-level `usage_yellow_percent` and `usage_red_percent` keys each accept a whole number from 1 to 100. If the yellow threshold is higher than the red threshold, both take effect at the red threshold and the warning is red.
 
 These are the defaults:
 
@@ -208,6 +210,8 @@ These are the defaults:
 language = "en"
 keep_awake = false
 usage_corner = true
+usage_yellow_percent = 75
+usage_red_percent = 90
 
 [cleanup]
 idle_hours = 24

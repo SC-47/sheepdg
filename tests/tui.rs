@@ -1852,8 +1852,43 @@ fn usage_corner_fits_both_footer_hints_and_shares_the_saved_mode() {
 fn settings_page_shows_current_values() {
     let mut app = app(0, false, false);
     press(&mut app, [KeyCode::Char('m'), KeyCode::Char('6')]);
-    insta::assert_snapshot!("settings_page", screen(&mut app, 80, 14));
-    assert!(screen(&mut app, 80, 14).contains("Show usage corner: on"));
+    insta::assert_snapshot!("settings_page", screen(&mut app, 80, 16));
+    assert!(screen(&mut app, 80, 16).contains("Show usage corner: on"));
+}
+
+#[test]
+fn settings_edits_usage_thresholds_with_range_validation() {
+    let (_fixture, paths) = settings_paths();
+    let mut app = app(0, false, false);
+    press(&mut app, [KeyCode::Char('m'), KeyCode::Char('6')]);
+    for _ in 0..4 {
+        press(&mut app, [KeyCode::Down]);
+    }
+    let replace_number = |app: &mut App, digit| {
+        press(
+            app,
+            [
+                KeyCode::Enter,
+                KeyCode::Backspace,
+                KeyCode::Backspace,
+                KeyCode::Char(digit),
+            ],
+        );
+    };
+    replace_number(&mut app, '0');
+    assert_eq!(app.key(KeyCode::Enter), None);
+    assert!(screen(&mut app, 80, 14).contains("Enter a whole number within range"));
+    assert!(!paths.config_file.exists());
+    replace_number(&mut app, '4');
+    press(&mut app, [KeyCode::Char('0')]);
+    change_setting(&mut app, &paths, Setting::UsageYellowPercent(40));
+    press(&mut app, [KeyCode::Down]);
+    replace_number(&mut app, '6');
+    press(&mut app, [KeyCode::Char('0')]);
+    change_setting(&mut app, &paths, Setting::UsageRedPercent(60));
+    let page = screen(&mut app, 80, 14);
+    assert!(page.contains("Usage turns yellow at (% used): 40"));
+    assert!(page.contains("Usage turns red at (% used): 60"));
 }
 
 #[test]
@@ -1879,7 +1914,7 @@ fn settings_edits_save_individual_values_and_preserve_config_comments() {
         None
     );
     assert!(!app.usage_working());
-    press(&mut app, [KeyCode::Down]);
+    press(&mut app, [KeyCode::Down, KeyCode::Down, KeyCode::Down]);
 
     press(
         &mut app,
@@ -1959,12 +1994,13 @@ fn usage_page_separates_model_limits_and_switches_between_left_and_used() {
     });
     let page = screen(&mut app, 80, 16);
     assert!(page.contains("89% left"), "{page}");
+    assert!(page.contains("25% left !"), "{page}");
     assert!(page.contains("0% left !!"), "{page}");
     insta::assert_snapshot!("usage_left", screen(&mut app, 80, 16));
     assert_eq!(app.key(KeyCode::Enter), Some(Action::SaveUsageMode(true)));
     let used = screen(&mut app, 80, 16);
     assert!(
-        used.contains(" 11% used") && used.contains("100% used"),
+        used.contains(" 11% used") && used.contains("75% used !") && used.contains("100% used !!"),
         "{used}"
     );
     assert_eq!(

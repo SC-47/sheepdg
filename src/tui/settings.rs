@@ -5,6 +5,7 @@ use super::{keys::Shortcut, menu::Menu, page::Page, Action, App};
 use crate::{
     error::Result,
     i18n::{text, Language, Translation},
+    settings::valid_usage_percent,
     Config, Paths, Setting,
 };
 
@@ -12,7 +13,7 @@ pub(super) struct Settings;
 
 impl Page for Settings {
     fn len(&self, _: &App) -> usize {
-        8
+        10
     }
 
     fn key(&self, app: &mut App, shortcut: Shortcut, _: KeyCode) -> Option<Action> {
@@ -29,12 +30,22 @@ impl Page for Settings {
             3 => return Some(app.toggle_usage_mode()),
             row => {
                 app.menu = Some(match row {
-                    4 => number(
+                    4 => percent(
+                        text::USAGE_YELLOW_PERCENT,
+                        app.usage_yellow_percent,
+                        Setting::UsageYellowPercent,
+                    ),
+                    5 => percent(
+                        text::USAGE_RED_PERCENT,
+                        app.usage_red_percent,
+                        Setting::UsageRedPercent,
+                    ),
+                    6 => number(
                         text::CLEANUP_IDLE_HOURS,
                         app.cleanup.idle_hours,
                         Setting::IdleHours,
                     ),
-                    5 => Menu::new(text::CLEANUP_LOW_MEMORY_MB)
+                    7 => Menu::new(text::CLEANUP_LOW_MEMORY_MB)
                         .note(text::CLEAR_LOW_MEMORY)
                         .input(
                             app.cleanup
@@ -53,12 +64,12 @@ impl Page for Settings {
                                 checked(app, value.map(|mb| Setting::LowMemoryMb(Some(mb))))
                             },
                         ),
-                    6 => number(
+                    8 => number(
                         text::CLEANUP_TRASH_DAYS,
                         app.cleanup.trash_days,
                         Setting::TrashDays,
                     ),
-                    7 => number(
+                    9 => number(
                         text::CLEANUP_CODEX_DAYS,
                         app.cleanup.codex_days,
                         Setting::CodexDays,
@@ -101,6 +112,11 @@ impl Page for Settings {
             awake.get().into(),
             corner.get().into(),
             mode.get().into(),
+            label(
+                text::USAGE_YELLOW_PERCENT,
+                &app.usage_yellow_percent.to_string(),
+            ),
+            label(text::USAGE_RED_PERCENT, &app.usage_red_percent.to_string()),
             label(text::CLEANUP_IDLE_HOURS, &cleanup.idle_hours.to_string()),
             label(text::CLEANUP_LOW_MEMORY_MB, &memory),
             label(text::CLEANUP_TRASH_DAYS, &cleanup.trash_days.to_string()),
@@ -123,6 +139,8 @@ impl App {
             }
             Setting::KeepAwake(on) => self.keep_awake = on,
             Setting::UsageCorner(on) => self.usage_corner = on,
+            Setting::UsageYellowPercent(percent) => self.usage_yellow_percent = percent,
+            Setting::UsageRedPercent(percent) => self.usage_red_percent = percent,
             Setting::IdleHours(hours) => self.cleanup.idle_hours = hours,
             Setting::LowMemoryMb(mb) => self.cleanup.low_memory_mb = mb,
             Setting::TrashDays(days) => self.cleanup.trash_days = days,
@@ -135,6 +153,13 @@ impl App {
 fn number(label: Translation<&'static str>, value: u32, setting: fn(u32) -> Setting) -> Menu {
     Menu::new(label).input(value.to_string(), move |app, input| {
         checked(app, input.trim().parse().ok().map(setting))
+    })
+}
+
+fn percent(label: Translation<&'static str>, value: u8, setting: fn(u8) -> Setting) -> Menu {
+    Menu::new(label).input(value.to_string(), move |app, input| {
+        let value = input.trim().parse().ok().filter(valid_usage_percent);
+        checked(app, value.map(setting))
     })
 }
 

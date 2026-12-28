@@ -97,6 +97,10 @@ pub struct Config {
     /// Keep the computer awake while an agent works.
     pub keep_awake: bool,
     pub usage_corner: bool,
+    #[serde(deserialize_with = "usage_percent")]
+    pub usage_yellow_percent: u8,
+    #[serde(deserialize_with = "usage_percent")]
+    pub usage_red_percent: u8,
     pub cleanup: CleanupConfig,
     /// The changed shortcuts.
     #[serde(deserialize_with = "keys")]
@@ -109,6 +113,8 @@ impl Default for Config {
             language: Language::default(),
             keep_awake: false,
             usage_corner: true,
+            usage_yellow_percent: 75,
+            usage_red_percent: 90,
             cleanup: CleanupConfig::default(),
             keys: KeyChanges::default(),
         }
@@ -120,10 +126,23 @@ pub enum Setting {
     Language(Language),
     KeepAwake(bool),
     UsageCorner(bool),
+    UsageYellowPercent(u8),
+    UsageRedPercent(u8),
     IdleHours(u32),
     LowMemoryMb(Option<u64>),
     TrashDays(u32),
     CodexDays(u32),
+}
+
+pub(crate) fn valid_usage_percent(percent: &u8) -> bool {
+    (1..=100).contains(percent)
+}
+
+fn usage_percent<'de, D: Deserializer<'de>>(config: D) -> std::result::Result<u8, D::Error> {
+    let percent = u8::deserialize(config)?;
+    Some(percent)
+        .filter(valid_usage_percent)
+        .ok_or_else(|| serde::de::Error::custom("usage threshold must be between 1 and 100"))
 }
 
 /// A shortcut that is not a list of keys stays as an unusable key, so that
@@ -181,10 +200,22 @@ impl Config {
 
     pub fn save_setting(paths: &Paths, setting: Setting) -> Result<()> {
         Self::save(paths, |config| {
+            let percent_value = |percent| {
+                Some(percent)
+                    .filter(valid_usage_percent)
+                    .map(|percent| value(i64::from(percent)))
+                    .localized_context(|| text::INVALID_SETTING_NUMBER)
+            };
             let (cleanup, key, item) = match setting {
                 Setting::Language(language) => (false, "language", value(language.code())),
                 Setting::KeepAwake(on) => (false, "keep_awake", value(on)),
                 Setting::UsageCorner(on) => (false, "usage_corner", value(on)),
+                Setting::UsageYellowPercent(percent) => {
+                    (false, "usage_yellow_percent", percent_value(percent)?)
+                }
+                Setting::UsageRedPercent(percent) => {
+                    (false, "usage_red_percent", percent_value(percent)?)
+                }
                 Setting::IdleHours(hours) => (true, "idle_hours", value(i64::from(hours))),
                 Setting::LowMemoryMb(mb) => (
                     true,

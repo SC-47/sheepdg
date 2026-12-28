@@ -200,8 +200,7 @@ impl App {
                 .get(index)
                 .copied()
                 .unwrap_or_else(|| label.width());
-            let (percent, remaining) = self.usage_shares(limit);
-            let (warning, accent) = usage_warning(remaining);
+            let (percent, warning, accent) = self.usage_display(limit);
             let label_padding = label_width.saturating_sub(label.width());
             spans.extend([Span::raw("  "), label, Span::raw(" ".repeat(label_padding))]);
             let style = match accent {
@@ -228,17 +227,16 @@ impl App {
         }
     }
 
-    fn usage_shares(&self, limit: &Limit) -> (u8, u8) {
+    fn usage_display(&self, limit: &Limit) -> (u8, &'static str, Option<Color>) {
         let used = limit.used_percent.min(100);
-        let remaining = 100 - used;
-        (
-            if self.usage.show_used {
-                used
-            } else {
-                remaining
-            },
-            remaining,
-        )
+        let percent = if self.usage.show_used {
+            used
+        } else {
+            100 - used
+        };
+        let (warning, accent) =
+            usage_warning(used, self.usage_yellow_percent, self.usage_red_percent);
+        (percent, warning, accent)
     }
 
     pub fn usage_working(&self) -> bool {
@@ -498,7 +496,7 @@ impl App {
     }
 
     fn limit_line(&self, limit: &Limit) -> Line<'static> {
-        let (percent, remaining) = self.usage_shares(limit);
+        let (percent, warning, accent) = self.usage_display(limit);
         let padded = format_args!("{percent:>3}");
         let label = if self.usage.show_used {
             text::usage_used(padded)
@@ -507,7 +505,6 @@ impl App {
         };
         let window = limit_window(limit);
         let padding = 10_usize.saturating_sub(Line::from(window.as_str()).width());
-        let (warning, accent) = usage_warning(remaining);
         let low = accent.is_some();
         let mut spans = vec![
             Span::styled(
@@ -553,15 +550,13 @@ fn usage_bar(cells: usize, percent: u8, accent: Option<Color>) -> Span<'static> 
     }
 }
 
-/// The marker after a window that is running out, and the colour that goes
-/// with it: yellow while some is left, red once none is. The marker and the
-/// number say the same without colour.
-fn usage_warning(remaining: u8) -> (&'static str, Option<Color>) {
-    match remaining {
-        0 => (" !!", Some(Color::Red)),
-        1..10 => (" !!", Some(Color::Yellow)),
-        10..25 => (" !", Some(Color::Yellow)),
-        _ => ("", None),
+fn usage_warning(used: u8, yellow: u8, red: u8) -> (&'static str, Option<Color>) {
+    if used >= red {
+        (" !!", Some(Color::Red))
+    } else if used >= yellow {
+        (" !", Some(Color::Yellow))
+    } else {
+        ("", None)
     }
 }
 
@@ -611,10 +606,23 @@ mod warning_tests {
     use super::*;
 
     #[test]
-    fn yellow_warns_and_red_means_none_left() {
-        assert_eq!(usage_warning(25), ("", None));
-        assert_eq!(usage_warning(24), (" !", Some(Color::Yellow)));
-        assert_eq!(usage_warning(9), (" !!", Some(Color::Yellow)));
-        assert_eq!(usage_warning(0), (" !!", Some(Color::Red)));
+    fn default_warning_thresholds_are_inclusive() {
+        let config = crate::Config::default();
+        let warning =
+            |used| usage_warning(used, config.usage_yellow_percent, config.usage_red_percent);
+        assert_eq!(warning(74), ("", None));
+        assert_eq!(warning(75), (" !", Some(Color::Yellow)));
+        assert_eq!(warning(89), (" !", Some(Color::Yellow)));
+        assert_eq!(warning(90), (" !!", Some(Color::Red)));
+        assert_eq!(warning(100), (" !!", Some(Color::Red)));
+    }
+
+    #[test]
+    fn custom_thresholds_apply_with_red_taking_precedence() {
+        assert_eq!(usage_warning(39, 40, 60), ("", None));
+        assert_eq!(usage_warning(40, 40, 60), (" !", Some(Color::Yellow)));
+        assert_eq!(usage_warning(60, 40, 60), (" !!", Some(Color::Red)));
+        assert_eq!(usage_warning(59, 80, 60), ("", None));
+        assert_eq!(usage_warning(60, 80, 60), (" !!", Some(Color::Red)));
     }
 }

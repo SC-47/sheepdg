@@ -198,6 +198,8 @@ pub struct App {
     usage: usage::Limits,
     keep_awake: bool,
     usage_corner: bool,
+    usage_yellow_percent: u8,
+    usage_red_percent: u8,
     cleanup: CleanupConfig,
     keys: Keymap,
     capture: Option<key_editor::Capture>,
@@ -219,6 +221,7 @@ pub struct App {
 
 impl App {
     pub fn new(catalog: Catalog, home: PathBuf) -> Self {
+        let config = Config::default();
         Self {
             list_percent: catalog.list_width_percent(),
             usage: usage::Limits::new(catalog.usage_shows_used()),
@@ -241,9 +244,11 @@ impl App {
             page_list: ListState::default(),
             page_area: Rect::default(),
             schedules: Default::default(),
-            keep_awake: false,
-            usage_corner: true,
-            cleanup: CleanupConfig::default(),
+            keep_awake: config.keep_awake,
+            usage_corner: config.usage_corner,
+            usage_yellow_percent: config.usage_yellow_percent,
+            usage_red_percent: config.usage_red_percent,
+            cleanup: config.cleanup,
             keys: Keymap::default(),
             capture: None,
             list: ListState::default(),
@@ -264,6 +269,8 @@ impl App {
     pub fn with_config(mut self, config: &Config) -> Self {
         self.keep_awake = config.keep_awake;
         self.usage_corner = config.usage_corner;
+        self.usage_yellow_percent = config.usage_yellow_percent;
+        self.usage_red_percent = config.usage_red_percent;
         self.cleanup = config.cleanup;
         let (keys, rejected) = Keymap::load(&config.keys);
         self.keys = keys;

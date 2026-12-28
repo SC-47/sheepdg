@@ -2,7 +2,7 @@ mod common;
 
 use std::{env, fs, path::PathBuf, process::Command};
 
-use sheepdg::{Agent, Config, Language, Paths};
+use sheepdg::{Agent, Config, Language, Paths, Setting};
 
 fn cli(home: &std::path::Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_sheepdg"))
@@ -107,6 +107,44 @@ fn language_defaults_to_english_and_accepts_only_the_documented_values() {
     }
     fs::write(&paths.config_file, r#"language = "fr""#).unwrap();
     assert!(Config::load(&paths).is_err());
+}
+
+#[test]
+fn usage_thresholds_default_load_and_save_as_top_level_percentages() {
+    let fixture = tempfile::tempdir_in(".").unwrap();
+    let home = fixture.path().canonicalize().unwrap();
+    let paths = Paths::new(home.clone(), &home, &home);
+    let thresholds = |config: Config| (config.usage_yellow_percent, config.usage_red_percent);
+    assert_eq!(thresholds(Config::load(&paths).unwrap()), (75, 90));
+
+    fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
+    fs::write(&paths.config_file, "[cleanup]\nidle_hours = 12\n").unwrap();
+    assert_eq!(thresholds(Config::load(&paths).unwrap()), (75, 90));
+
+    let contents =
+        "usage_yellow_percent = 80 # warning\nusage_red_percent = 60\n\n[cleanup]\nidle_hours = 12\n";
+    fs::write(&paths.config_file, contents).unwrap();
+    assert_eq!(thresholds(Config::load(&paths).unwrap()), (80, 60));
+    assert_eq!(fs::read_to_string(&paths.config_file).unwrap(), contents);
+
+    Config::save_setting(&paths, Setting::UsageYellowPercent(1)).unwrap();
+    Config::save_setting(&paths, Setting::UsageRedPercent(100)).unwrap();
+    let config = Config::load(&paths).unwrap();
+    assert_eq!(config.cleanup.idle_hours, 12);
+    assert_eq!(thresholds(config), (1, 100));
+    let saved = fs::read_to_string(&paths.config_file).unwrap();
+    assert!(saved.contains("usage_yellow_percent = 1 # warning"));
+    assert!(saved.contains("usage_red_percent = 100"));
+    assert!(Config::save_setting(&paths, Setting::UsageYellowPercent(0)).is_err());
+    assert!(Config::save_setting(&paths, Setting::UsageRedPercent(101)).is_err());
+    assert_eq!(fs::read_to_string(&paths.config_file).unwrap(), saved);
+
+    for key in ["usage_yellow_percent", "usage_red_percent"] {
+        for invalid in [-1, 0, 101] {
+            fs::write(&paths.config_file, format!("{key} = {invalid}")).unwrap();
+            assert!(Config::load(&paths).is_err(), "{key} = {invalid}");
+        }
+    }
 }
 
 #[test]

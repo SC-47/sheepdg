@@ -240,6 +240,8 @@ pub mod text {
         USAGE_CORNER_OFF => "Show usage corner: off", "顯示右下角額度：關";
         USAGE_SHOWS_REMAINING => "Usage shows: remaining", "額度顯示：剩餘";
         USAGE_SHOWS_USED => "Usage shows: used", "額度顯示：已使用";
+        USAGE_YELLOW_PERCENT => "Usage turns yellow at (% used)", "額度用到幾 % 變黃";
+        USAGE_RED_PERCENT => "Usage turns red at (% used)", "額度用到幾 % 變紅";
         CLEANUP_IDLE_HOURS => "Close idle sessions after (hours)", "關閉閒置對話的時限（小時）";
         CLEANUP_LOW_MEMORY_MB => "Low memory threshold (MB)", "低記憶體門檻（MB）";
         CLEANUP_TRASH_DAYS => "Keep trash for (days)", "垃圾桶保留天數";
