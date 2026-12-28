@@ -630,7 +630,7 @@ fn usage_opens_claude_reset_in_the_selected_folder() {
     .unwrap();
     fs::set_permissions(claude, fs::Permissions::from_mode(0o700)).unwrap();
     let mut tui = fixture.start_at_width("Live Chat", 130);
-    tui.expect_screen("Remaining  Claude  Session  10% !!");
+    tui.expect_screen("Left  Claude  Session  10% !!");
     let codex_log = fixture.home.join("codex.log");
     assert!(!codex_log.exists());
     tui.send("m6jjjjj\r");

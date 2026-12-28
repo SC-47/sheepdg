@@ -262,8 +262,8 @@ pub mod text {
         USAGE_USED_TITLE => " Usage limits: used ", " 使用額度：已用 ";
         USAGE_HINT => "Enter/Space Switch left/used  r Refresh  Esc Back", "Enter／空白 切換剩餘／已用　r 更新　Esc 返回";
         NARROW_USAGE_KEY_HINT => "gu Usage  ", "gu 額度　";
-        USAGE_MODE_REMAINING => "Remaining", "剩餘";
-        USAGE_MODE_USED => "Used", "已使用";
+        USAGE_MODE_REMAINING => "Left", "剩餘";
+        USAGE_MODE_USED => "Used", "已用";
         USAGE_SHORT_SESSION => "Session", "階段";
         USAGE_SHORT_WEEK => "Week", "週";
         USAGE_SESSION => "5 hours", "5 小時";
