@@ -1060,6 +1060,40 @@ DEALINGS IN THE SOFTWARE.
 MIT License (MIT)
 
 Applies to these crates (with links to their source archives):
+- indexmap 2.14.2
+  https://static.crates.io/crates/indexmap/indexmap-2.14.2.crate
+
+Copyright (c) 2016--2017
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+===============================================================================
+MIT License (MIT)
+
+Applies to these crates (with links to their source archives):
 - equivalent 1.0.3
   https://static.crates.io/crates/equivalent/equivalent-1.0.3.crate
 
@@ -1755,6 +1789,8 @@ Applies to these crates (with links to their source archives):
   https://static.crates.io/crates/toml/toml-1.2.3+spec-1.1.0.crate
 - toml_datetime 1.1.3+spec-1.1.0
   https://static.crates.io/crates/toml_datetime/toml_datetime-1.1.3+spec-1.1.0.crate
+- toml_edit 0.25.22+spec-1.1.0
+  https://static.crates.io/crates/toml_edit/toml_edit-0.25.22+spec-1.1.0.crate
 - toml_parser 1.1.7+spec-1.1.0
   https://static.crates.io/crates/toml_parser/toml_parser-1.1.7+spec-1.1.0.crate
 - toml_writer 1.2.0+spec-1.1.0
