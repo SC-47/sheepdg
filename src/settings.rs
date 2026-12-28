@@ -97,6 +97,11 @@ pub struct Config {
     /// Keep the computer awake while an agent works.
     pub keep_awake: bool,
     pub usage_corner: bool,
+    /// Missing or unknown choices follow the usage page's order.
+    #[serde(deserialize_with = "usage_corner_agent")]
+    pub usage_corner_first: Option<UsageCornerAgent>,
+    #[serde(deserialize_with = "usage_corner_agent")]
+    pub usage_corner_second: Option<UsageCornerAgent>,
     #[serde(deserialize_with = "usage_percent")]
     pub usage_yellow_percent: u8,
     #[serde(deserialize_with = "usage_percent")]
@@ -113,6 +118,8 @@ impl Default for Config {
             language: Language::default(),
             keep_awake: false,
             usage_corner: true,
+            usage_corner_first: None,
+            usage_corner_second: None,
             usage_yellow_percent: 75,
             usage_red_percent: 90,
             cleanup: CleanupConfig::default(),
@@ -126,12 +133,42 @@ pub enum Setting {
     Language(Language),
     KeepAwake(bool),
     UsageCorner(bool),
+    UsageCornerFirst(UsageCornerAgent),
+    UsageCornerSecond(UsageCornerAgent),
     UsageYellowPercent(u8),
     UsageRedPercent(u8),
     IdleHours(u32),
     LowMemoryMb(Option<u64>),
     TrashDays(u32),
     CodexDays(u32),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UsageCornerAgent {
+    Agent(Agent),
+    None,
+}
+
+impl UsageCornerAgent {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Agent(agent) => agent.spec().id,
+            Self::None => "none",
+        }
+    }
+}
+
+fn usage_corner_agent<'de, D: Deserializer<'de>>(
+    config: D,
+) -> std::result::Result<Option<UsageCornerAgent>, D::Error> {
+    let name = String::deserialize(config)?;
+    Ok(if name == "none" {
+        Some(UsageCornerAgent::None)
+    } else {
+        crate::usage::agents()
+            .find(|agent| agent.spec().id == name)
+            .map(UsageCornerAgent::Agent)
+    })
 }
 
 pub(crate) fn valid_usage_percent(percent: &u8) -> bool {
@@ -210,6 +247,12 @@ impl Config {
                 Setting::Language(language) => (false, "language", value(language.code())),
                 Setting::KeepAwake(on) => (false, "keep_awake", value(on)),
                 Setting::UsageCorner(on) => (false, "usage_corner", value(on)),
+                Setting::UsageCornerFirst(choice) => {
+                    (false, "usage_corner_first", value(choice.id()))
+                }
+                Setting::UsageCornerSecond(choice) => {
+                    (false, "usage_corner_second", value(choice.id()))
+                }
                 Setting::UsageYellowPercent(percent) => {
                     (false, "usage_yellow_percent", percent_value(percent)?)
                 }

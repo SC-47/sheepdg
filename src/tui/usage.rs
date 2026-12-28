@@ -20,7 +20,7 @@ use super::{
 use crate::{
     i18n::{explain, text},
     usage::{self, Limit, Reset, ResetCredits, ResetOutcome, Usage as AgentUsage, Window},
-    Agent, Paths,
+    Agent, Paths, UsageCornerAgent,
 };
 
 mod corner;
@@ -35,6 +35,7 @@ pub(super) struct Limits {
     rows: Vec<AgentUsage>,
     loading: Option<Loading>,
     corner: corner::Corner,
+    pub(super) corner_choices: [Option<UsageCornerAgent>; 2],
     last_read: Option<Instant>,
     resetting: Option<(Receiver<ResetOutcome>, Paths)>,
     /// The key of a reset without a definite result, and how many were left.
@@ -55,6 +56,8 @@ impl Limits {
 struct Loading {
     receiver: Receiver<AgentUsage>,
     received: Vec<Agent>,
+    corner_only: bool,
+    pending_details: Option<Paths>,
 }
 
 /// The page itself.
@@ -93,9 +96,7 @@ impl Page for Usage {
 impl App {
     /// Set up the footer before the first frame, after applying settings.
     pub fn initialize_usage_corner(&mut self, paths: &Paths, path: &std::ffi::OsStr) {
-        if self.usage_corner {
-            self.usage.corner = corner::Corner::new(paths, path, true);
-        }
+        self.usage.corner = corner::Corner::new(paths, path, self.usage_corner);
     }
 
     pub(super) fn set_usage_corner(&mut self, paths: &Paths, on: bool) {
@@ -106,21 +107,33 @@ impl App {
         }
     }
 
+    pub(super) fn set_usage_corner_choice(&mut self, line: usize, choice: UsageCornerAgent) {
+        self.usage.corner_choices[line] = Some(choice);
+        self.usage.last_read = None;
+    }
+
     pub fn start_usage(&mut self, paths: &Paths) {
-        if !self.usage_working() {
+        if let Some(loading) = &mut self.usage.loading {
+            if loading.corner_only {
+                // Finish the partial read before starting a full detail refresh.
+                loading.pending_details = Some(paths.clone());
+            }
+        } else if !self.usage_working() {
             self.usage.reset_status = None;
             self.read_usage(paths, Instant::now());
         }
     }
 
     fn read_usage(&mut self, paths: &Paths, now: Instant) {
-        self.begin_usage(usage::start(paths), now);
+        self.begin_usage(usage::start(paths, usage::agents()), now, false);
     }
 
-    fn begin_usage(&mut self, receiver: Receiver<AgentUsage>, now: Instant) {
+    fn begin_usage(&mut self, receiver: Receiver<AgentUsage>, now: Instant, corner_only: bool) {
         self.usage.loading = Some(Loading {
             receiver,
             received: Vec::new(),
+            corner_only,
+            pending_details: None,
         });
         self.usage.last_read = Some(now);
     }
@@ -134,7 +147,13 @@ impl App {
         if next.is_some_and(|at| at > now) {
             return next;
         }
-        self.read_usage(paths, now);
+        let agents = self.usage.corner_agents();
+        let selected = agents.into_iter().flatten();
+        let count = selected.clone().count();
+        if count != 0 {
+            let corner_only = count < usage::agents().count();
+            self.begin_usage(usage::start(paths, selected), now, corner_only);
+        }
         None
     }
 
@@ -197,8 +216,8 @@ impl App {
                 }
             }
             self.usage.reset_status = Some(outcome);
-            let receiver = usage::start(paths);
-            self.begin_usage(receiver, Instant::now());
+            let receiver = usage::start(paths, usage::agents());
+            self.begin_usage(receiver, Instant::now(), false);
             self.usage.resetting = None;
             return true;
         }
@@ -222,6 +241,10 @@ impl App {
                         // The footer can still show the new values if the optional cache fails.
                         let _ = self.usage.corner.save();
                     }
+                }
+                if let Some(paths) = loading.pending_details {
+                    self.usage.reset_status = None;
+                    self.read_usage(&paths, Instant::now());
                 }
             }
         }
@@ -594,13 +617,67 @@ mod tests {
 
     fn corner_refresh(app: &mut App, rows: impl IntoIterator<Item = AgentUsage>) {
         let (sender, receiver) = mpsc::channel();
-        app.begin_usage(receiver, Instant::now());
+        app.begin_usage(receiver, Instant::now(), false);
         for row in rows {
             sender.send(row).unwrap();
             assert!(app.poll_usage());
         }
         drop(sender);
         assert!(app.poll_usage());
+    }
+
+    #[test]
+    fn usage_corner_choices_keep_their_lines_and_ignore_unknown_names() {
+        let dir = tempfile::tempdir_in(".").unwrap();
+        let home = dir.path().to_path_buf();
+        let paths = Paths::new(home.clone(), &home, &home);
+        for binary in ["claude", "codex"] {
+            fs::write(home.join(binary), "").unwrap();
+        }
+        fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
+        let cases = [
+            ("", [Some(Agent::Claude), Some(Agent::Codex)]),
+            (
+                "usage_corner_first = \"codex\"\nusage_corner_second = \"claude\"\n",
+                [Some(Agent::Codex), Some(Agent::Claude)],
+            ),
+            (
+                "usage_corner_first = \"none\"\n",
+                [None, Some(Agent::Codex)],
+            ),
+            (
+                "usage_corner_first = \"codex\"\nusage_corner_second = \"codex\"\n",
+                [Some(Agent::Codex), None],
+            ),
+            (
+                "usage_corner_first = \"unknown\"\nusage_corner_second = \"gemini\"\n",
+                [Some(Agent::Claude), Some(Agent::Codex)],
+            ),
+            (
+                "usage_corner_first = \"none\"\nusage_corner_second = \"none\"\n",
+                [None, None],
+            ),
+        ];
+        for (contents, agents) in cases {
+            fs::write(&paths.config_file, contents).unwrap();
+            let config = Config::load(&paths).unwrap();
+            let mut app = corner_app(&paths, true).with_config(&config);
+            assert_eq!(app.usage.corner_agents(), agents);
+            for (line, agent) in footer(&mut app).lines().zip(agents) {
+                for supported in usage::agents() {
+                    assert_eq!(line.contains(supported.name()), agent == Some(supported));
+                }
+                assert_eq!(
+                    line.matches("--%").count(),
+                    if agent.is_some() { 2 } else { 0 }
+                );
+            }
+            if agents == [None, None] {
+                assert_eq!(app.refresh_usage_corner(&paths, Instant::now()), None);
+                assert!(!app.usage_working());
+            }
+            assert_eq!(fs::read_to_string(&paths.config_file).unwrap(), contents);
+        }
     }
 
     #[test]
@@ -640,7 +717,7 @@ mod tests {
         assert!(!cache.exists());
 
         let (sender, receiver) = mpsc::channel();
-        app.begin_usage(receiver, Instant::now());
+        app.begin_usage(receiver, Instant::now(), false);
         sender.send(success(Agent::Codex, now + 60)).unwrap();
         assert!(app.poll_usage());
         assert_eq!(footer(&mut app), placeholder);
@@ -671,6 +748,15 @@ mod tests {
 
         let mut app = corner_app(&paths, true);
         assert_eq!(footer(&mut app), filled);
+        let mut swapped = corner_app(&paths, true).with_config(&Config {
+            usage_corner_first: Some(UsageCornerAgent::Agent(Agent::Codex)),
+            usage_corner_second: Some(UsageCornerAgent::Agent(Agent::Claude)),
+            ..Config::default()
+        });
+        let swapped_footer = footer(&mut swapped);
+        for (line, agent) in swapped_footer.lines().zip(["Codex", "Claude"]) {
+            assert!(line.contains(agent) && line.contains("8% !!") && line.contains("80%"));
+        }
         // A sentinel distinguishes leaving the file alone from rewriting it.
         fs::set_permissions(&cache, fs::Permissions::from_mode(0o640)).unwrap();
         corner_refresh(

@@ -19,7 +19,9 @@ use ratatui::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{screen, text, Agent, AgentUsage, App, Paths, Reset, Window};
+use super::{
+    screen, text, usage, Agent, AgentUsage, App, Limits, Paths, Reset, UsageCornerAgent, Window,
+};
 use crate::store::replace_file_with_permissions;
 
 const MAX_CACHE_BYTES: u64 = 64 * 1024;
@@ -68,13 +70,9 @@ impl CornerLimit {
 impl Corner {
     pub(super) fn new(paths: &Paths, path: &OsStr, load_saved: bool) -> Self {
         let file = paths.data_dir.join("usage-corner.json");
-        let installed = Agent::ALL
-            .iter()
-            .copied()
+        let installed = usage::agents()
             .filter(|agent| {
-                let spec = agent.spec();
-                spec.usage.is_some()
-                    && env::split_paths(path).any(|dir| dir.join(spec.start[0]).is_file())
+                env::split_paths(path).any(|dir| dir.join(agent.spec().start[0]).is_file())
             })
             .collect();
         Self {
@@ -192,6 +190,27 @@ fn local_reset(label: &str, now: i64) -> Option<i64> {
         })
 }
 
+impl Limits {
+    pub(in crate::tui) fn usage_corner_choices(&self) -> [Option<Agent>; 2] {
+        let mut defaults = usage::agents().filter(|agent| {
+            self.corner.rows.contains_key(agent) || self.corner.installed.contains(agent)
+        });
+        self.corner_choices.map(|choice| {
+            let default = defaults.next();
+            match choice {
+                Some(UsageCornerAgent::Agent(agent)) => Some(agent),
+                Some(UsageCornerAgent::None) => None,
+                None => default,
+            }
+        })
+    }
+
+    pub(super) fn corner_agents(&self) -> [Option<Agent>; 2] {
+        let [first, second] = self.usage_corner_choices();
+        [first, second.filter(|second| Some(*second) != first)]
+    }
+}
+
 impl App {
     pub(in crate::tui) fn draw_usage_corner(
         &self,
@@ -200,20 +219,14 @@ impl App {
         hints: [usize; 2],
     ) {
         let now = crate::now_ms() / 1000;
-        let corner = &self.usage.corner;
-        let mut rows = Agent::ALL.iter().filter_map(|&agent| {
-            if let Some(row) = corner.rows.get(&agent) {
-                Some((agent, row.limits.as_slice(), row.live))
-            } else if corner.installed.contains(&agent) {
-                Some((agent, PLACEHOLDERS.as_slice(), false))
-            } else {
-                None
-            }
+        let rows = self.usage.corner_agents().map(|agent| {
+            agent.map(|agent| {
+                let row = self.usage.corner.rows.get(&agent);
+                row.map_or((agent, PLACEHOLDERS.as_slice(), false), |row| {
+                    (agent, row.limits.as_slice(), row.live)
+                })
+            })
         });
-        let Some(first) = rows.next() else {
-            return;
-        };
-        let second = rows.next();
         let mode = if self.usage.show_used {
             text::USAGE_MODE_USED
         } else {
@@ -222,39 +235,38 @@ impl App {
         let mode = Line::from(vec![Span::raw(mode.get()).dim(), Span::raw("  ")]);
         let rooms = hints.map(|hint| usize::from(area.width).saturating_sub(hint + 2));
         let mode_width = mode.width();
-        let first_room = rooms[0].saturating_sub(mode_width);
-        let blocks = match second {
-            Some(second) => {
-                let name_width = Span::raw(first.0.name())
-                    .width()
-                    .max(Span::raw(second.0.name()).width());
-                let label_widths = (0..first.1.len().max(second.1.len()))
-                    .map(|index| {
-                        [first.1.get(index), second.1.get(index)]
-                            .into_iter()
-                            .flatten()
-                            .map(|limit| self.usage_label(limit).width())
-                            .max()
-                            .unwrap_or(0)
-                    })
-                    .collect::<Vec<_>>();
-                let first_block = self.usage_block(first, now, name_width, &label_widths);
-                let second_block = self.usage_block(second, now, name_width, &label_widths);
-                if first_block.width() <= first_room && second_block.width() <= rooms[1] {
-                    [Some(first_block), Some(second_block)]
-                } else if first_block.width() <= first_room {
-                    [Some(first_block), None]
-                } else if second_block.width() <= rooms[1].saturating_sub(mode_width) {
-                    [None, Some(second_block)]
-                } else {
-                    [None, None]
-                }
-            }
-            None => {
-                let block = self.usage_block(first, now, 0, &[]);
-                [((block.width() <= first_room).then_some(block)), None]
-            }
+        let name_width = rows
+            .iter()
+            .flatten()
+            .map(|(agent, _, _)| Span::raw(agent.name()).width())
+            .max()
+            .unwrap_or(0);
+        let count = rows
+            .iter()
+            .flatten()
+            .map(|(_, limits, _)| limits.len())
+            .max()
+            .unwrap_or(0);
+        let label_widths = (0..count)
+            .map(|index| {
+                rows.iter()
+                    .flatten()
+                    .filter_map(|(_, limits, _)| limits.get(index))
+                    .map(|limit| self.usage_label(limit).width())
+                    .max()
+                    .unwrap_or(0)
+            })
+            .collect::<Vec<_>>();
+        let [first, second] =
+            rows.map(|row| row.map(|row| self.usage_block(row, now, name_width, &label_widths)));
+        let first = first.filter(|block| block.width() <= rooms[0].saturating_sub(mode_width));
+        let second_room = if first.is_some() {
+            rooms[1]
+        } else {
+            rooms[1].saturating_sub(mode_width)
         };
+        let second = second.filter(|block| block.width() <= second_room);
+        let blocks = [first, second];
         let Some(width) = blocks.iter().flatten().map(Line::width).max() else {
             return;
         };

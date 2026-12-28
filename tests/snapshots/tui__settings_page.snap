@@ -1,6 +1,6 @@
 ---
 source: tests/tui.rs
-expression: "screen(&mut app, 80, 16)"
+expression: "screen(&mut app, 80, 18)"
 ---
 sheepdg
 
@@ -8,6 +8,8 @@ sheepdg
 │› Language: en                                                                │
 │  Stay awake while agents work: off                                           │
 │  Show usage corner: on                                                       │
+│  Usage corner line 1: Claude                                                 │
+│  Usage corner line 2: Codex                                                  │
 │  Usage shows: remaining                                                      │
 │  Usage turns yellow at (% used): 75                                          │
 │  Usage turns red at (% used): 90                                             │

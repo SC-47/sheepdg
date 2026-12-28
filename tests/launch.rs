@@ -616,6 +616,11 @@ esac
 #[test]
 fn usage_opens_claude_reset_in_the_selected_folder() {
     let fixture = Fixture::new();
+    fs::write(
+        &fixture.paths.config_file,
+        "usage_corner_first = \"claude\"\nusage_corner_second = \"none\"\n",
+    )
+    .unwrap();
     fs::create_dir(fixture.home.join("claude-cli")).unwrap();
     let claude = fixture.home.join("claude-cli/claude");
     fs::write(
@@ -626,12 +631,16 @@ fn usage_opens_claude_reset_in_the_selected_folder() {
     fs::set_permissions(claude, fs::Permissions::from_mode(0o700)).unwrap();
     let mut tui = fixture.start_at_width("Live Chat", 130);
     tui.expect_screen("Remaining  Claude  Session  10% !!");
-    tui.send("m6jjj\r");
+    let codex_log = fixture.home.join("codex.log");
+    assert!(!codex_log.exists());
+    tui.send("m6jjjjj\r");
     tui.expect_screen("Usage shows: used");
     tui.send("\x1b");
     tui.expect_screen("Used  Claude  Session  90% !!");
     tui.send("gu");
     tui.expect_screen("Usage limits: used");
+    tui.expect_screen("Codex");
+    assert_eq!(fs::read_to_string(codex_log).unwrap().trim(), "app-server");
     tui.expect_screen("2  Open Claude Code's limit reset");
     tui.send("2");
     tui.expect_screen("/limit-reset");

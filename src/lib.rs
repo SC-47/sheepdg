@@ -20,7 +20,7 @@ mod settings;
 mod store;
 
 pub use i18n::Language;
-pub use settings::{CleanupConfig, Config, Paths, Setting};
+pub use settings::{CleanupConfig, Config, Paths, Setting, UsageCornerAgent};
 pub use store::{State, Store};
 
 mod catalog;

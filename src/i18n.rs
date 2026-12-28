@@ -238,6 +238,9 @@ pub mod text {
         SETTING_LANGUAGE => "Language", "語言";
         USAGE_CORNER_ON => "Show usage corner: on", "顯示右下角額度：開";
         USAGE_CORNER_OFF => "Show usage corner: off", "顯示右下角額度：關";
+        USAGE_CORNER_FIRST => "Usage corner line 1", "右下角第一行";
+        USAGE_CORNER_SECOND => "Usage corner line 2", "右下角第二行";
+        USAGE_CORNER_NONE => "none", "不顯示";
         USAGE_SHOWS_REMAINING => "Usage shows: remaining", "額度顯示：剩餘";
         USAGE_SHOWS_USED => "Usage shows: used", "額度顯示：已使用";
         USAGE_YELLOW_PERCENT => "Usage turns yellow at (% used)", "額度用到幾 % 變黃";

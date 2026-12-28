@@ -64,10 +64,17 @@ pub(crate) enum ResetOutcome {
     Unconfirmed,
 }
 
-/// Reads every agent at once. The channel closes after the last one.
-pub(crate) fn start(paths: &Paths) -> Receiver<Usage> {
+pub(crate) fn agents() -> impl Iterator<Item = Agent> {
+    Agent::ALL
+        .iter()
+        .copied()
+        .filter(|agent| agent.spec().usage.is_some())
+}
+
+/// Reads the requested agents at once. The channel closes after the last one.
+pub(crate) fn start(paths: &Paths, agents: impl IntoIterator<Item = Agent>) -> Receiver<Usage> {
     let (results, receiver) = mpsc::channel();
-    for &agent in Agent::ALL {
+    for agent in agents {
         let Some(read) = agent.spec().usage else {
             continue;
         };

@@ -269,6 +269,7 @@ impl App {
     pub fn with_config(mut self, config: &Config) -> Self {
         self.keep_awake = config.keep_awake;
         self.usage_corner = config.usage_corner;
+        self.usage.corner_choices = [config.usage_corner_first, config.usage_corner_second];
         self.usage_yellow_percent = config.usage_yellow_percent;
         self.usage_red_percent = config.usage_red_percent;
         self.cleanup = config.cleanup;

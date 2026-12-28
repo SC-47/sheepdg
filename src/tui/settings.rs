@@ -6,14 +6,14 @@ use crate::{
     error::Result,
     i18n::{text, Language, Translation},
     settings::valid_usage_percent,
-    Config, Paths, Setting,
+    usage, Config, Paths, Setting, UsageCornerAgent,
 };
 
 pub(super) struct Settings;
 
 impl Page for Settings {
     fn len(&self, _: &App) -> usize {
-        10
+        12
     }
 
     fn key(&self, app: &mut App, shortcut: Shortcut, _: KeyCode) -> Option<Action> {
@@ -27,25 +27,27 @@ impl Page for Settings {
             }),
             1 => Setting::KeepAwake(!app.keep_awake),
             2 => Setting::UsageCorner(!app.usage_corner),
-            3 => return Some(app.toggle_usage_mode()),
+            3 => Setting::UsageCornerFirst(next_corner_choice(app, 0)),
+            4 => Setting::UsageCornerSecond(next_corner_choice(app, 1)),
+            5 => return Some(app.toggle_usage_mode()),
             row => {
                 app.menu = Some(match row {
-                    4 => percent(
+                    6 => percent(
                         text::USAGE_YELLOW_PERCENT,
                         app.usage_yellow_percent,
                         Setting::UsageYellowPercent,
                     ),
-                    5 => percent(
+                    7 => percent(
                         text::USAGE_RED_PERCENT,
                         app.usage_red_percent,
                         Setting::UsageRedPercent,
                     ),
-                    6 => number(
+                    8 => number(
                         text::CLEANUP_IDLE_HOURS,
                         app.cleanup.idle_hours,
                         Setting::IdleHours,
                     ),
-                    7 => Menu::new(text::CLEANUP_LOW_MEMORY_MB)
+                    9 => Menu::new(text::CLEANUP_LOW_MEMORY_MB)
                         .note(text::CLEAR_LOW_MEMORY)
                         .input(
                             app.cleanup
@@ -64,12 +66,12 @@ impl Page for Settings {
                                 checked(app, value.map(|mb| Setting::LowMemoryMb(Some(mb))))
                             },
                         ),
-                    8 => number(
+                    10 => number(
                         text::CLEANUP_TRASH_DAYS,
                         app.cleanup.trash_days,
                         Setting::TrashDays,
                     ),
-                    9 => number(
+                    11 => number(
                         text::CLEANUP_CODEX_DAYS,
                         app.cleanup.codex_days,
                         Setting::CodexDays,
@@ -103,6 +105,10 @@ impl Page for Settings {
             text::USAGE_SHOWS_REMAINING
         };
         let label = |name: Translation<&str>, value: &str| format!("{}: {value}", name.get());
+        let [first, second] = app
+            .usage
+            .usage_corner_choices()
+            .map(|agent| agent.map_or_else(|| text::USAGE_CORNER_NONE.get(), crate::Agent::name));
         let cleanup = app.cleanup;
         let memory = cleanup
             .low_memory_mb
@@ -111,6 +117,8 @@ impl Page for Settings {
             label(text::SETTING_LANGUAGE, Language::current().code()),
             awake.get().into(),
             corner.get().into(),
+            label(text::USAGE_CORNER_FIRST, first),
+            label(text::USAGE_CORNER_SECOND, second),
             mode.get().into(),
             label(
                 text::USAGE_YELLOW_PERCENT,
@@ -139,6 +147,8 @@ impl App {
             }
             Setting::KeepAwake(on) => self.keep_awake = on,
             Setting::UsageCorner(on) => self.set_usage_corner(paths, on),
+            Setting::UsageCornerFirst(choice) => self.set_usage_corner_choice(0, choice),
+            Setting::UsageCornerSecond(choice) => self.set_usage_corner_choice(1, choice),
             Setting::UsageYellowPercent(percent) => self.usage_yellow_percent = percent,
             Setting::UsageRedPercent(percent) => self.usage_red_percent = percent,
             Setting::IdleHours(hours) => self.cleanup.idle_hours = hours,
@@ -148,6 +158,17 @@ impl App {
         }
         Ok(())
     }
+}
+
+fn next_corner_choice(app: &App, line: usize) -> UsageCornerAgent {
+    let current = app.usage.usage_corner_choices()[line];
+    let mut agents = usage::agents();
+    if let Some(current) = current {
+        agents.find(|agent| *agent == current);
+    }
+    agents
+        .next()
+        .map_or(UsageCornerAgent::None, UsageCornerAgent::Agent)
 }
 
 fn number(label: Translation<&'static str>, value: u32, setting: fn(u32) -> Setting) -> Menu {

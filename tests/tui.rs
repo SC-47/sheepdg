@@ -13,7 +13,7 @@ use sheepdg::{
     stream::{Grid, StreamSource, TerminalStream, Update},
     tui::{Action, App, LaunchTarget, Program, Row},
     Agent, Catalog, Config, Conversation, HcTerminal, Herdr, Language, OpenedTerminal, Paths,
-    Setting, StartTerminal, State, Store,
+    Setting, StartTerminal, State, Store, UsageCornerAgent,
 };
 
 /// Writes messages into a file that lasts as long as the build folder.
@@ -1817,6 +1817,8 @@ fn usage_corner_fits_both_footer_hints_and_shares_the_saved_mode() {
             KeyCode::Down,
             KeyCode::Down,
             KeyCode::Down,
+            KeyCode::Down,
+            KeyCode::Down,
         ],
     );
     assert_eq!(app.key(KeyCode::Enter), Some(Action::SaveUsageMode(true)));
@@ -1851,10 +1853,58 @@ fn usage_corner_fits_both_footer_hints_and_shares_the_saved_mode() {
 
 #[test]
 fn settings_page_shows_current_values() {
+    let (_fixture, paths) = settings_paths();
+    for binary in ["claude", "codex"] {
+        fs::write(paths.home.join(binary), "").unwrap();
+    }
     let mut app = app(0, false, false);
+    app.initialize_usage_corner(&paths, paths.home.as_os_str());
     press(&mut app, [KeyCode::Char('m'), KeyCode::Char('6')]);
-    insta::assert_snapshot!("settings_page", screen(&mut app, 80, 16));
-    assert!(screen(&mut app, 80, 16).contains("Show usage corner: on"));
+    insta::assert_snapshot!("settings_page", screen(&mut app, 80, 18));
+    assert!(screen(&mut app, 80, 18).contains("Show usage corner: on"));
+}
+
+#[test]
+fn settings_cycles_and_saves_both_usage_corner_lines() {
+    let (_fixture, paths) = settings_paths();
+    for binary in ["claude", "codex"] {
+        fs::write(paths.home.join(binary), "").unwrap();
+    }
+    let mut app = app(0, false, false);
+    app.initialize_usage_corner(&paths, paths.home.as_os_str());
+    press(&mut app, [KeyCode::Char('m'), KeyCode::Char('6')]);
+    let page = screen(&mut app, 80, 18);
+    assert!(page.contains("Usage corner line 1: Claude"));
+    assert!(page.contains("Usage corner line 2: Codex"));
+    press(&mut app, [KeyCode::Down; 3]);
+    change_setting(
+        &mut app,
+        &paths,
+        Setting::UsageCornerFirst(UsageCornerAgent::Agent(Agent::Codex)),
+    );
+    press(&mut app, [KeyCode::Down]);
+    change_setting(
+        &mut app,
+        &paths,
+        Setting::UsageCornerSecond(UsageCornerAgent::None),
+    );
+
+    let saved = fs::read_to_string(&paths.config_file).unwrap();
+    assert!(saved.contains("usage_corner_first = \"codex\""));
+    assert!(saved.contains("usage_corner_second = \"none\""));
+    let config = Config::load(&paths).unwrap();
+    let mut reopened = app_with_state(
+        0,
+        false,
+        false,
+        State::default(),
+        Language::TraditionalChinese,
+    )
+    .with_config(&config);
+    press(&mut reopened, [KeyCode::Char('m'), KeyCode::Char('6')]);
+    let page = screen(&mut reopened, 80, 18);
+    assert!(page.contains("右下角第一行: Codex"));
+    assert!(page.contains("右下角第二行: 不顯示"));
 }
 
 #[test]
@@ -1862,7 +1912,7 @@ fn settings_edits_usage_thresholds_with_range_validation() {
     let (_fixture, paths) = settings_paths();
     let mut app = app(0, false, false);
     press(&mut app, [KeyCode::Char('m'), KeyCode::Char('6')]);
-    for _ in 0..4 {
+    for _ in 0..6 {
         press(&mut app, [KeyCode::Down]);
     }
     let replace_number = |app: &mut App, digit| {
@@ -1915,7 +1965,7 @@ fn settings_edits_save_individual_values_and_preserve_config_comments() {
         None
     );
     assert!(!app.usage_working());
-    press(&mut app, [KeyCode::Down, KeyCode::Down, KeyCode::Down]);
+    press(&mut app, [KeyCode::Down; 5]);
 
     press(
         &mut app,
