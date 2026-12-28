@@ -155,10 +155,15 @@ impl Corner {
     }
 }
 
-/// Claude gives a local date without a year. Use the closest occurrence to the
-/// read, so a reset just past does not become a reset next year.
+/// Claude gives a local date, with a year only when the reset falls in
+/// another year. Without one, use the closest occurrence to the read, so a
+/// reset just past does not become a reset next year.
 fn local_reset(label: &str, now: i64) -> Option<i64> {
     let (date, time) = label.split_once(',')?;
+    let (stated, time) = match time.split_once(',') {
+        Some((year, time)) => (Some(year.trim().parse::<i32>().ok()?), time),
+        None => (None, time),
+    };
     let time = time.trim();
     let (clock, meridiem) = time.split_at_checked(time.len().checked_sub(2)?)?;
     let clock = clock.trim_end();
@@ -166,7 +171,11 @@ fn local_reset(label: &str, now: i64) -> Option<i64> {
     let year = DateTime::from_timestamp(now, 0)?
         .with_timezone(&screen::local_offset(now))
         .year();
-    [year - 1, year, year + 1]
+    let years = match stated {
+        Some(year) => vec![year],
+        None => vec![year - 1, year, year + 1],
+    };
+    years
         .into_iter()
         .filter_map(|year| {
             NaiveDateTime::parse_from_str(
@@ -351,6 +360,11 @@ mod tests {
         assert_eq!(
             screen::local_date(past * 1000, "%Y-%m-%d %H:%M").as_deref(),
             Some("2026-12-30 21:00")
+        );
+        let stated = local_reset("Jan 2, 2027, 9pm", now).unwrap();
+        assert_eq!(
+            screen::local_date(stated * 1000, "%Y-%m-%d %H:%M").as_deref(),
+            Some("2027-01-02 21:00")
         );
         assert_eq!(local_reset("next week", now), None);
     }
