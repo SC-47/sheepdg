@@ -201,15 +201,11 @@ impl App {
                 .copied()
                 .unwrap_or_else(|| label.width());
             let (percent, remaining) = self.usage_shares(limit);
-            let (warning, accent) = usage_warning(remaining);
             let label_padding = label_width.saturating_sub(label.width());
             spans.extend([Span::raw("  "), label, Span::raw(" ".repeat(label_padding))]);
-            spans.push(Span::styled(format!("{percent:>4}%"), Style::default()));
-            // The last marker is not padded, so that the line ends at its text.
-            let width = if index + 1 == limits.len() { 0 } else { 3 };
             spans.push(Span::styled(
-                format!("{warning:<width$}"),
-                match accent {
+                format!("{percent:>4}%"),
+                match usage_accent(remaining) {
                     Some(color) => Style::new().fg(color).bold(),
                     None => Style::default(),
                 },
@@ -509,7 +505,7 @@ impl App {
         };
         let window = limit_window(limit);
         let padding = 10_usize.saturating_sub(Line::from(window.as_str()).width());
-        let (warning, accent) = usage_warning(remaining);
+        let accent = usage_accent(remaining);
         let low = accent.is_some();
         let mut spans = vec![
             Span::styled(
@@ -522,7 +518,7 @@ impl App {
             ),
             usage_bar(BAR, percent, accent),
             Span::styled(
-                format!("  {}{warning}", label.get()),
+                format!("  {}", label.get()),
                 if low {
                     Style::new().bold()
                 } else {
@@ -556,15 +552,13 @@ fn usage_bar(cells: usize, percent: u8, accent: Option<Color>) -> Span<'static> 
     }
 }
 
-/// The marker after a window that is running out, and the colour that goes
-/// with it: yellow while some is left, red once none is. The marker and the
-/// number say the same without colour.
-fn usage_warning(remaining: u8) -> (&'static str, Option<Color>) {
+/// The colour of a window that is running out: yellow while some is left,
+/// red once none is.
+fn usage_accent(remaining: u8) -> Option<Color> {
     match remaining {
-        0 => (" !!", Some(Color::Red)),
-        1..10 => (" !!", Some(Color::Yellow)),
-        10..25 => (" !", Some(Color::Yellow)),
-        _ => ("", None),
+        0 => Some(Color::Red),
+        1..25 => Some(Color::Yellow),
+        _ => None,
     }
 }
 
@@ -615,9 +609,9 @@ mod warning_tests {
 
     #[test]
     fn yellow_warns_and_red_means_none_left() {
-        assert_eq!(usage_warning(25), ("", None));
-        assert_eq!(usage_warning(24), (" !", Some(Color::Yellow)));
-        assert_eq!(usage_warning(9), (" !!", Some(Color::Yellow)));
-        assert_eq!(usage_warning(0), (" !!", Some(Color::Red)));
+        assert_eq!(usage_accent(25), None);
+        assert_eq!(usage_accent(24), Some(Color::Yellow));
+        assert_eq!(usage_accent(1), Some(Color::Yellow));
+        assert_eq!(usage_accent(0), Some(Color::Red));
     }
 }

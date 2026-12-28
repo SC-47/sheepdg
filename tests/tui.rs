@@ -1796,17 +1796,16 @@ fn usage_corner_fits_both_footer_hints_and_shares_the_saved_mode() {
         agent: Agent::Gemini,
         ..codex()
     });
-    assert!(footer(&mut app, 145).contains("7% !!"));
-    assert!(footer(&mut app, 145).contains("18% !"));
+    assert!(footer(&mut app, 145).contains("7%"));
     insta::assert_snapshot!("usage_corner", footer(&mut app, 145));
-    insta::assert_snapshot!("usage_corner_narrow", footer(&mut app, 124));
+    insta::assert_snapshot!("usage_corner_narrow", footer(&mut app, 116));
     let single = footer(&mut app, 88);
     assert!(!single.lines().next().unwrap().contains("Claude"));
     assert!(single
         .lines()
         .last()
         .unwrap()
-        .ends_with("剩餘  Codex   階段  21% !   週  88%"));
+        .ends_with("剩餘  Codex   階段  21%  週  88%"));
     assert_eq!(footer(&mut app, 62), empty_narrow);
 
     press(
@@ -1959,7 +1958,7 @@ fn usage_page_separates_model_limits_and_switches_between_left_and_used() {
     });
     let page = screen(&mut app, 80, 16);
     assert!(page.contains("89% left"), "{page}");
-    assert!(page.contains("0% left !!"), "{page}");
+    assert!(page.contains("0% left"), "{page}");
     insta::assert_snapshot!("usage_left", screen(&mut app, 80, 16));
     assert_eq!(app.key(KeyCode::Enter), Some(Action::SaveUsageMode(true)));
     let used = screen(&mut app, 80, 16);
