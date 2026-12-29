@@ -77,7 +77,7 @@ If you use custom agent or XDG paths, make those environment variables available
 
 ## Usage
 
-sheepdg shows two panes. The conversation list is on the left. The right pane shows the selected conversation: a running one shows its live terminal at once, fitted to the pane, and any other shows its messages. Keys stay with the list until you open the conversation or click its terminal. Your keys, paste and mouse then go to the agent. Press F12 or click the list to return to the list. The conversation keeps running in hc when you pick another one. Drag the divider, or press `<` and `>`, to resize the panes. sheepdg remembers the width.
+sheepdg shows two panes. The conversation list is on the left. The right pane shows the selected conversation: a running one shows its live terminal at once, and any other shows its messages. Keys stay with the list until you open the conversation or click its terminal. Your keys, paste and mouse then go to the agent. Press F12 or click the list to return to the list. The conversation keeps running in hc when you pick another one. Drag the divider, or press `<` and `>`, to resize the panes. sheepdg remembers the width. Watching never changes the terminal's size; when the terminal and the pane differ in size, the Watching title shows the terminal's size and explains that it follows the device using it. Opening the conversation fits the terminal to the pane.
 
 ### Keys
 

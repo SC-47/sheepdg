@@ -571,7 +571,7 @@ fn running_conversation() {
 }
 
 #[test]
-fn selecting_a_running_conversation_attaches_at_the_pane_size_without_the_keyboard() {
+fn selecting_a_running_conversation_observes_until_it_has_the_keyboard() {
     let mut app = app(2, true, false);
     let area = Rect::new(0, 0, 80, 16);
     let source = PaintFixture {
@@ -585,7 +585,7 @@ fn selecting_a_running_conversation_attaches_at_the_pane_size_without_the_keyboa
     let inner = Block::bordered().inner(app.panes(area).1);
     assert_eq!(
         *source.sizes.borrow(),
-        [Grid::new(inner.width, inner.height)]
+        [(Grid::new(inner.width, inner.height), true)]
     );
     let watching = screen(&mut app, 80, 16);
     assert!(watching.contains("Watching ·") && watching.contains("Running tests"));
@@ -597,8 +597,15 @@ fn selecting_a_running_conversation_attaches_at_the_pane_size_without_the_keyboa
     let typing = screen(&mut app, 80, 16);
     assert!(typing.contains("Input ·") && typing.contains("Running tests"));
     press(&mut app, [KeyCode::Char('z')]);
+    assert!(app.poll_stream().0);
     assert_eq!(*source.inputs.borrow(), [b"z".to_vec()]);
-    assert_eq!(source.sizes.borrow().len(), 1);
+    assert_eq!(
+        *source.sizes.borrow(),
+        [
+            (Grid::new(inner.width, inner.height), true),
+            (Grid::new(inner.width, inner.height), false)
+        ]
+    );
 }
 
 #[test]
@@ -613,6 +620,7 @@ fn input_before_the_first_paint_is_sent_in_order_using_its_modes() {
     press(&mut app, [KeyCode::Down]);
     app.sync_stream(&source, area);
     assert_eq!(app.key(KeyCode::Enter), None);
+    app.sync_stream(&source, area);
 
     press(&mut app, [KeyCode::Up]);
     app.paste("text");
@@ -838,7 +846,12 @@ fn switching_the_language_retranslates_an_existing_connection_error() {
 
     struct FailedConnection;
     impl StreamSource for FailedConnection {
-        fn connect(&self, _: &str, _: Grid) -> sheepdg::error::Result<Box<dyn TerminalStream>> {
+        fn connect(
+            &self,
+            _: &str,
+            _: Grid,
+            _: bool,
+        ) -> sheepdg::error::Result<Box<dyn TerminalStream>> {
             sheepdg::bail!("fixture")
         }
     }
@@ -863,7 +876,12 @@ fn switching_the_language_retranslates_an_existing_connection_error() {
 fn opening_a_conversation_retries_a_failed_connection() {
     struct FailedConnection;
     impl StreamSource for FailedConnection {
-        fn connect(&self, _: &str, _: Grid) -> sheepdg::error::Result<Box<dyn TerminalStream>> {
+        fn connect(
+            &self,
+            _: &str,
+            _: Grid,
+            _: bool,
+        ) -> sheepdg::error::Result<Box<dyn TerminalStream>> {
             sheepdg::bail!("fixture")
         }
     }
@@ -1247,7 +1265,7 @@ fn divider_drag_and_keys_resize_and_preserve_both_panes() {
 struct PaintFixture {
     address: &'static str,
     paint: &'static str,
-    sizes: RefCell<Vec<Grid>>,
+    sizes: RefCell<Vec<(Grid, bool)>>,
     inputs: Rc<RefCell<Vec<Vec<u8>>>>,
 }
 
@@ -1256,9 +1274,10 @@ impl StreamSource for PaintFixture {
         &self,
         address: &str,
         size: Grid,
+        observe: bool,
     ) -> sheepdg::error::Result<Box<dyn TerminalStream>> {
         assert_eq!(address, self.address);
-        self.sizes.borrow_mut().push(size);
+        self.sizes.borrow_mut().push((size, observe));
         Ok(Box::new(FixtureStream {
             paint: Cell::new(Some(self.paint)),
             inputs: self.inputs.clone(),

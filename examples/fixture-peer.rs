@@ -88,7 +88,20 @@ fn connect(path: Option<&Path>, links: bool) -> Result<()> {
     let request: Value = serde_json::from_slice(&payload)?;
     ensure!(channel == 0 && kind == DATA && request["method"] == "terminal.attach");
     let params = &request["params"];
-    let attached = reply(&request, r#"{"channel": 7}"#);
+    let observe = params["observe"] == true;
+    let (cols, rows) = if observe {
+        ensure!(params["resize_notifications"] == true);
+        (44, 14)
+    } else {
+        (
+            params["cols"].as_u64().ok_or("missing cols")?,
+            params["rows"].as_u64().ok_or("missing rows")?,
+        )
+    };
+    let attached = reply(
+        &request,
+        &format!(r#"{{"channel":7,"terminal":{{"cols":{cols},"rows":{rows}}}}}"#),
+    );
     send(&mut writer, 0, DATA, attached.as_bytes())?;
     send(
         &mut writer,
@@ -99,10 +112,8 @@ fn connect(path: Option<&Path>, links: bool) -> Result<()> {
     let first_paint = match path {
         Some(path) => transcript(path)?,
         None => format!(
-            "LIVE {} {}x{}",
+            "LIVE {} {cols}x{rows}",
             params["terminal"].as_str().ok_or("missing terminal")?,
-            params["cols"],
-            params["rows"],
         ),
     };
     send(&mut writer, TERMINAL, DATA, first_paint.as_bytes())?;
@@ -123,6 +134,7 @@ fn connect(path: Option<&Path>, links: bool) -> Result<()> {
             CLOSE => break,
             _ => {}
         }
+        ensure!(!observe, "observer sent frame kind {kind}");
         if kind == RESIZE {
             let [a, b, c, d] = payload[..] else {
                 bail!("invalid resize payload");

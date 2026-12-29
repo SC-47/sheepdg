@@ -969,11 +969,13 @@ fn watch_focus_input_resize_and_switch_in_place() {
     let fixture = Fixture::new();
     let mut tui = fixture.start();
     tui.send("j");
-    tui.expect_screen("LIVE t1 56x18");
+    tui.expect_screen("LIVE t1 44x14");
+    tui.expect_screen("Watching · live-chat · 44×14");
     tui.send(">");
-    tui.expect_screen("SIZE 51x18"); // it fits the pane before it has the keyboard
+    tui.expect_screen("LIVE t1 44x14");
     tui.send("\x1b[<0;55;6M"); // click the terminal
     tui.expect_screen("Input ·");
+    tui.expect_screen("LIVE t1 51x18");
     for (input, bytes) in [
         ("q", "71"),
         ("\r", "0d"),
@@ -1006,7 +1008,7 @@ fn watch_focus_input_resize_and_switch_in_place() {
     assert_eq!(state["list_width_percent"], 60);
     let mut tui = fixture.start();
     tui.send("j");
-    tui.expect_screen("LIVE t1 38x18");
+    tui.expect_screen("LIVE t1 44x14");
     tui.quit();
 }
 

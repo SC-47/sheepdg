@@ -384,6 +384,7 @@ pub mod text {
         BASH => "bash", "bash";
         UNTITLED => "Untitled conversation", "未命名對話";
         WATCH => "Watching", "監看";
+        WATCH_SIZE_REASON => "sized by the device using it", "尺寸跟隨操作中的裝置";
         INPUT => "Input", "輸入";
         CLOSED => "closed", "連線已關閉";
         USAGE => "Usage: sheepdg [--version | cleanup [--dry-run]]", "用法：sheepdg [--version | cleanup [--dry-run]]";

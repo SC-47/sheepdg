@@ -36,6 +36,7 @@ impl Grid {
 
 pub enum Update {
     Paint(Vec<u8>),
+    Size(Grid),
     End(String),
 }
 
@@ -46,7 +47,7 @@ pub trait TerminalStream {
 }
 
 pub trait StreamSource {
-    fn connect(&self, address: &str, size: Grid) -> Result<Box<dyn TerminalStream>>;
+    fn connect(&self, address: &str, size: Grid, observe: bool) -> Result<Box<dyn TerminalStream>>;
 }
 
 /// Delivers what a terminal does, and wakes the thread that polls it.
@@ -72,7 +73,7 @@ struct Connection {
 }
 
 impl StreamSource for HcClient {
-    fn connect(&self, address: &str, size: Grid) -> Result<Box<dyn TerminalStream>> {
+    fn connect(&self, address: &str, size: Grid, observe: bool) -> Result<Box<dyn TerminalStream>> {
         let mut command = Command::new(&self.executable);
         command
             .arg("connect")
@@ -86,7 +87,11 @@ impl StreamSource for HcClient {
             wake: self.wake.clone(),
         };
         let (commands, pending) = mpsc::channel();
-        let attach = json!({"terminal":address, "cols":size.cols, "rows":size.rows});
+        let mut attach = json!({"terminal":address, "cols":size.cols, "rows":size.rows});
+        if observe {
+            attach["observe"] = json!(true);
+            attach["resize_notifications"] = json!(true);
+        }
         let credits = commands.clone();
         std::thread::Builder::new()
             .stack_size(512 * 1024)
@@ -212,6 +217,7 @@ fn pump(
         .take(MAX_FRAME as u64)
         .read_until(b'\n', &mut hello)?;
     result(&hello, 1)?;
+    let observe = attach["observe"] == true;
     write_frame(
         &mut out,
         0,
@@ -230,6 +236,16 @@ fn pump(
             .localized_context(|| text::MISSING_STREAM_ID)?,
     )?;
     ensure!(stream != 0, text::INVALID_STREAM_ID.diagnostic());
+    if observe {
+        let terminal = &reply["terminal"];
+        let size = terminal["cols"]
+            .as_u64()
+            .zip(terminal["rows"].as_u64())
+            .and_then(|(cols, rows)| grid(cols.try_into().ok()?, rows.try_into().ok()?));
+        if let Some(size) = size {
+            events.send(Ok(Update::Size(size)))?;
+        }
+    }
     let failures = events.clone();
     crate::worker::spawn(128 * 1024, move || {
         for (kind, bytes) in commands {
@@ -249,6 +265,14 @@ fn pump(
         let length = bytes.len() as u32;
         let update = match kind {
             DATA => Update::Paint(bytes),
+            RESIZE if observe => {
+                let [a, b, c, d] = bytes[..] else { continue };
+                let Some(size) = grid(u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d]))
+                else {
+                    continue;
+                };
+                Update::Size(size)
+            }
             CLOSE => {
                 let reason = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
                 Update::End(reason["reason"].as_str().unwrap_or("closed").into())
@@ -263,4 +287,51 @@ fn pump(
         }
     }
     Ok(())
+}
+
+fn grid(cols: u16, rows: u16) -> Option<Grid> {
+    (cols > 0 && rows > 0).then_some(Grid { cols, rows })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn observer_reports_the_attach_grid_and_resize_before_each_paint() {
+        let mut input = b"{\"id\":1,\"result\":{}}\n".to_vec();
+        write_frame(
+            &mut input,
+            0,
+            DATA,
+            br#"{"id":2,"result":{"channel":7,"terminal":{"cols":44,"rows":17}}}"#,
+        )
+        .unwrap();
+        write_frame(&mut input, 7, DATA, b"initial").unwrap();
+        write_frame(&mut input, 7, RESIZE, &[90, 0, 30, 0]).unwrap();
+        write_frame(&mut input, 7, DATA, b"replacement").unwrap();
+        write_frame(&mut input, 7, CLOSE, b"{}").unwrap();
+        let (credits, commands) = mpsc::channel();
+        let (queue, updates) = mpsc::sync_channel(16);
+        let events = Events {
+            queue,
+            wake: Waker::noop().clone(),
+        };
+        pump(
+            Cursor::new(input),
+            Vec::new(),
+            json!({"observe": true, "resize_notifications": true}),
+            commands,
+            credits,
+            &events,
+        )
+        .unwrap();
+        let next = || updates.try_recv().unwrap().unwrap();
+        assert!(matches!(next(), Update::Size(Grid { cols: 44, rows: 17 })));
+        assert!(matches!(next(), Update::Paint(bytes) if bytes == b"initial"));
+        assert!(matches!(next(), Update::Size(Grid { cols: 90, rows: 30 })));
+        assert!(matches!(next(), Update::Paint(bytes) if bytes == b"replacement"));
+        assert!(matches!(next(), Update::End(_)));
+    }
 }

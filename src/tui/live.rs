@@ -4,6 +4,7 @@ use crossterm::event::{KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     layout::{Position, Rect},
     style::{Color, Modifier, Style},
+    text::Span,
     widgets::{Block, Paragraph},
     Frame,
 };
@@ -21,6 +22,9 @@ pub(super) struct LivePane {
     name: String,
     cwd: Option<PathBuf>,
     size: Grid,
+    observe: bool,
+    observed_size: Option<Grid>,
+    next_paint_size: Option<Grid>,
     stream: Option<Box<dyn TerminalStream>>,
     parser: vt100::Parser,
     /// What was typed before the first paint, which sets the program's input modes.
@@ -138,8 +142,7 @@ impl App {
         self.focus = Focus::Terminal;
     }
 
-    /// Attach to the selected terminal at the size of the pane. Its program
-    /// then fits the pane even while the keyboard stays on the list.
+    /// Watch the selected terminal until the user moves the keyboard into it.
     pub fn sync_stream(&mut self, source: &impl StreamSource, area: Rect) {
         let Some(target) = self.selected_terminal() else {
             self.live = None;
@@ -150,14 +153,21 @@ impl App {
             right.width.saturating_sub(2),
             right.height.saturating_sub(2),
         );
+        let observe = self.focus != Focus::Terminal;
         if let Some(live) = &mut self.live {
-            if live.address == target.address {
+            if live.address == target.address && live.observe == observe {
                 live.cwd = target.cwd;
                 live.resize(size);
                 return;
             }
         }
-        let (stream, error) = match source.connect(&target.address, size) {
+        // Keep showing the last screen while the new attachment sends its first paint.
+        let parser = self
+            .live
+            .take()
+            .filter(|live| live.address == target.address)
+            .map_or_else(|| new_parser(size), |live| live.parser);
+        let (stream, error) = match source.connect(&target.address, size, observe) {
             Ok(stream) => (Some(stream), None),
             Err(error) => (None, Some(error)),
         };
@@ -166,8 +176,11 @@ impl App {
             name: target.name,
             cwd: target.cwd,
             size,
+            observe,
+            observed_size: None,
+            next_paint_size: Some(size),
             stream,
-            parser: new_parser(size),
+            parser,
             early_input: Some(Vec::new()),
             link_press: None,
             keyboard: input::Keyboard::default(),
@@ -185,6 +198,11 @@ impl App {
             match live.poll() {
                 Ok(Some(Update::Paint(bytes))) => {
                     live.paint(&bytes);
+                    changed = true;
+                }
+                Ok(Some(Update::Size(size))) => {
+                    live.observed_size = Some(size);
+                    live.next_paint_size = Some(size);
                     changed = true;
                 }
                 Ok(Some(Update::End(reason))) => {
@@ -213,10 +231,14 @@ impl App {
 
 impl LivePane {
     fn paint(&mut self, bytes: &[u8]) {
+        if let Some(size) = self.next_paint_size.take() {
+            self.parser = new_parser(size);
+            self.keyboard = input::Keyboard::default();
+        }
         self.keyboard.process(bytes);
         self.parser.process(bytes);
         if let Some(early) = self.early_input.take() {
-            if self.parser.screen().size() != parser_dimensions(self.size) {
+            if !self.observe && self.parser.screen().size() != parser_dimensions(self.size) {
                 self.claim_size();
                 self.resize_parser();
             }
@@ -232,7 +254,7 @@ impl LivePane {
         }
         self.size = size;
         // The first paint is drawn for the size of the attach request.
-        if self.early_input.is_none() {
+        if !self.observe && self.early_input.is_none() {
             self.claim_size();
             self.resize_parser();
         }
@@ -244,7 +266,7 @@ impl LivePane {
     }
 
     fn claim_size(&self) {
-        if let Some(stream) = &self.stream {
+        if let Some(stream) = self.stream.as_ref().filter(|_| !self.observe) {
             stream.resize(self.size);
         }
     }
@@ -342,17 +364,20 @@ impl LivePane {
 
     pub(super) fn render(&self, frame: &mut Frame<'_>, area: Rect, block: Block, typing: bool) {
         let inner = block.inner(area);
-        let mode = if typing { text::INPUT } else { text::WATCH }.get();
-        frame.render_widget(block.title(format!(" {mode} · {} ", self.name)), area);
+        let title = pane_title(&self.name, typing, inner, self.observed_size);
+        frame.render_widget(block.title(title), area);
         if let Some(error) = &self.error {
             let message = text::connect_failed(explain(error)).get();
             frame.render_widget(Paragraph::new(message).wrap(Default::default()), inner);
             return;
         }
         let screen = self.parser.screen();
+        // A watched terminal taller than the pane shows its last rows, where
+        // the program's prompt and newest output are.
+        let top = screen.size().0.get().saturating_sub(inner.height);
         for y in 0..inner.height {
             for x in 0..inner.width {
-                let Some(cell) = screen.cell(y, x) else {
+                let Some(cell) = screen.cell(top + y, x) else {
                     continue;
                 };
                 if cell.is_wide_continuation() {
@@ -382,6 +407,30 @@ impl LivePane {
             ));
         }
     }
+}
+
+fn pane_title(name: &str, typing: bool, inner: Rect, observed_size: Option<Grid>) -> String {
+    let mode = if typing { text::INPUT } else { text::WATCH }.get();
+    let mut title = format!(" {mode} · {name} ");
+    let Some(size) = observed_size.filter(|size| {
+        !typing && (inner.width.abs_diff(size.cols) > 2 || inner.height.abs_diff(size.rows) > 2)
+    }) else {
+        return title;
+    };
+    let dimensions = format!("· {}×{} ", size.cols, size.rows);
+    let width = Span::raw(title.as_str()).width() + Span::raw(dimensions.as_str()).width();
+    let available = usize::from(inner.width);
+    if width <= available {
+        title.push_str(&dimensions);
+        let reason = text::WATCH_SIZE_REASON.get();
+        let reason_width = Span::raw("·  ").width() + Span::raw(reason).width();
+        if width + reason_width <= available {
+            title.push_str("· ");
+            title.push_str(reason);
+            title.push(' ');
+        }
+    }
+    title
 }
 
 fn running_terminal(entry: &ListedConversation<'_>) -> Option<OpenedTerminal> {
@@ -428,13 +477,58 @@ mod tests {
     use crossterm::event::KeyModifiers;
     use std::{cell::RefCell, rc::Rc};
 
+    #[test]
+    fn watching_title_uses_the_grid_and_fits_optional_text_in_both_languages() {
+        use crate::i18n::Language;
+
+        for (language, base, reason) in [
+            (
+                Language::English,
+                "Watching · claude-2",
+                "sized by the device using it",
+            ),
+            (
+                Language::TraditionalChinese,
+                "監看 · claude-2",
+                "尺寸跟隨操作中的裝置",
+            ),
+        ] {
+            language.show();
+            let title = |width, height, size| {
+                pane_title("claude-2", false, Rect::new(0, 0, width, height), size)
+            };
+            assert_eq!(title(70, 24, Some(Grid::new(70, 24))), format!(" {base} "));
+            assert_eq!(title(70, 24, Some(Grid::new(68, 22))), format!(" {base} "));
+            assert_eq!(title(70, 24, None), format!(" {base} "));
+            // A terminal larger than the pane is cut off, so it is noted too.
+            assert_eq!(
+                title(70, 24, Some(Grid::new(200, 120))),
+                format!(" {base} · 200×120 · {reason} ")
+            );
+            assert_eq!(
+                title(70, 24, Some(Grid::new(44, 17))),
+                format!(" {base} · 44×17 · {reason} ")
+            );
+
+            // Height alone can trigger the note, even on a narrow pane.
+            let size = Some(Grid::new(44, 17));
+            let with_size = format!(" {base} · 44×17 ");
+            let full = format!(" {base} · 44×17 · {reason} ");
+            let width = |text: &str| unicode_width::UnicodeWidthStr::width(text) as u16;
+            assert_eq!(title(width(&full), 24, size), full);
+            assert_eq!(title(width(&full) - 1, 24, size), with_size);
+            assert_eq!(title(width(&with_size), 24, size), with_size);
+            assert_eq!(title(width(&with_size) - 1, 24, size), format!(" {base} "));
+        }
+    }
+
     struct PaintFixture {
         paint: &'static [u8],
         inputs: Rc<RefCell<Vec<Vec<u8>>>>,
     }
 
     impl StreamSource for PaintFixture {
-        fn connect(&self, address: &str, _: Grid) -> Result<Box<dyn TerminalStream>> {
+        fn connect(&self, address: &str, _: Grid, _: bool) -> Result<Box<dyn TerminalStream>> {
             assert_eq!(address, "t1");
             Ok(Box::new(PaintedStream {
                 paint: std::cell::Cell::new(Some(self.paint)),
