@@ -314,7 +314,8 @@ pub mod text {
         SCHEDULE_LOG => " Latest log ", " 最近紀錄 ";
         NO_SCHEDULE_LOG => "No log entries", "沒有紀錄";
         SCHEDULE_STARTED => "Started. Press r to refresh its status.", "已開始執行，按 r 更新狀態。";
-        READ_SCHEDULES => "Could not read systemd timers", "無法讀取 systemd 計時器";
+        READ_SCHEDULES => "Could not read schedules", "無法讀取排程";
+        LAUNCHD_TIME => "On macOS, change the time in the agent's plist file in ~/Library/LaunchAgents", "macOS 上請在 ~/Library/LaunchAgents 修改該排程的 plist 檔時間";
         CHANGE_SCHEDULE => "Could not change the systemd timer", "無法變更 systemd 計時器";
         NO_SYSTEMD => "systemd was not found", "找不到 systemd";
         SCHEDULE_UPDATED => "Schedule updated", "已更新排程";
@@ -434,6 +435,7 @@ pub mod text {
         agent_unreadable(agent, error) => "Cannot read the conversations of {agent}: {error}", "無法讀取 {agent} 的對話：{error}";
         closed_idle(count) => "Closed {count} idle conversations", "已關閉 {count} 個閒置對話";
         systemd_failed(detail) => "systemd reported: {detail}", "systemd 回報：{detail}";
+        launchctl_failed(detail) => "launchctl reported: {detail}", "launchctl 回報：{detail}";
         invalid_schedule_time(time) => "systemd does not accept the time \"{time}\"", "systemd 不接受時間「{time}」";
         usage_left(percent) => "{percent}% left", "剩餘 {percent}%";
         usage_used(percent) => "{percent}% used", "已用 {percent}%";

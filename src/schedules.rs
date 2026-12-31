@@ -20,6 +20,10 @@ use crate::{
     Paths,
 };
 
+/// macOS has no systemd: its user agents are read from launchd instead.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod launchd;
+
 /// Journal messages about a service: it is starting, it started or finished,
 /// it could not start, and it failed later on.
 const STARTING: &str = "7d4958e842da4a758f6c1cdc7b36dcc5";
@@ -64,16 +68,26 @@ pub fn list(paths: &Paths) -> Result<Vec<Schedule>> {
 }
 
 pub fn change(key: &ScheduleKey, change: ScheduleChange) -> Result<()> {
+    if cfg!(target_os = "macos") {
+        return launchd::change(&key.directory, &key.timer, change)
+            .localized_context(|| text::CHANGE_SCHEDULE);
+    }
     apply(&key.directory, &key.timer, change).localized_context(|| text::CHANGE_SCHEDULE)
 }
 
 /// Changes when a timer runs. An empty time restores its original one.
 pub fn set_time(key: &ScheduleKey, time: &str) -> Result<()> {
+    if cfg!(target_os = "macos") {
+        return launchd::set_time().localized_context(|| text::CHANGE_SCHEDULE);
+    }
     write_time(&key.directory, &key.timer, time.trim()).localized_context(|| text::CHANGE_SCHEDULE)
 }
 
 /// The latest output of a timer's service.
 pub fn log(key: &ScheduleKey) -> Result<Vec<String>> {
+    if cfg!(target_os = "macos") {
+        return launchd::log(&key.directory, &key.timer).localized_context(|| text::READ_SCHEDULES);
+    }
     read_log(&key.timer).localized_context(|| text::READ_SCHEDULES)
 }
 
@@ -150,6 +164,9 @@ fn show_timer(name: &str) -> Result<Properties> {
 }
 
 fn read(paths: &Paths) -> Result<Vec<Schedule>> {
+    if cfg!(target_os = "macos") {
+        return launchd::read(paths);
+    }
     let Some(directory) = directory(paths) else {
         return Ok(Vec::new());
     };
