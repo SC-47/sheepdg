@@ -266,6 +266,7 @@ pub mod text {
         USAGE_MODE_USED => "Used", "已用";
         USAGE_SHORT_SESSION => "Session", "階段";
         USAGE_SHORT_WEEK => "Week", "週";
+        USAGE_LOCKED => "Locked", "無權限";
         USAGE_SESSION => "5 hours", "5 小時";
         USAGE_WEEK => "Week", "本週";
         USAGE_SEPARATE => "counted separately", "獨立計算";

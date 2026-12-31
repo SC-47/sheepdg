@@ -25,6 +25,9 @@ use super::{
 use crate::store::replace_file_with_permissions;
 
 const MAX_CACHE_BYTES: u64 = 64 * 1024;
+/// Claude's model limit that appears only after a live read. Its column is kept
+/// from the start so the footer does not shift when it first shows up.
+const RESERVED_MODEL: &str = "Fable";
 static PLACEHOLDERS: [CornerLimit; 2] = [placeholder(Window::Session), placeholder(Window::Week)];
 
 const fn placeholder(window: Window) -> CornerLimit {
@@ -33,7 +36,28 @@ const fn placeholder(window: Window) -> CornerLimit {
         model: None,
         used: 0,
         reset_at: None,
+        unavailable: false,
     }
+}
+
+/// Adds the reserved model column to Claude when it is missing. Until any
+/// successful read is known, it shows `--%`. Once one is known (saved or live),
+/// a missing Fable limit means this account has no access to it, so the
+/// column says so. Only successful reads are saved, so this holds after a restart.
+fn reserve_model(agent: Agent, mut limits: Vec<CornerLimit>, known: bool) -> Vec<CornerLimit> {
+    let reserved = limits
+        .iter()
+        .any(|limit| limit.model.as_deref() == Some(RESERVED_MODEL));
+    if agent == Agent::Claude && !reserved {
+        limits.push(CornerLimit {
+            window: Window::Week,
+            model: Some(RESERVED_MODEL.to_owned()),
+            used: 0,
+            reset_at: Some(0),
+            unavailable: known,
+        });
+    }
+    limits
 }
 
 #[derive(Default)]
@@ -50,7 +74,7 @@ struct CornerRow {
     live: bool,
 }
 
-#[derive(Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 struct CornerLimit {
     window: Window,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -58,6 +82,9 @@ struct CornerLimit {
     used: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     reset_at: Option<i64>,
+    /// Set for a limit this account cannot use, shown in place of a value.
+    #[serde(skip)]
+    unavailable: bool,
 }
 
 impl CornerLimit {
@@ -127,6 +154,7 @@ impl Corner {
                     Some(Reset::Text(at)) => local_reset(at, now),
                     None => None,
                 },
+                unavailable: false,
             })
             .collect();
         if let Some(old) = self.rows.get_mut(&row.agent) {
@@ -230,10 +258,12 @@ impl App {
         let now = crate::now_ms() / 1000;
         let rows = self.usage.corner_agents().map(|agent| {
             agent.map(|agent| {
-                let row = self.usage.corner.rows.get(&agent);
-                row.map_or((agent, PLACEHOLDERS.as_slice(), false), |row| {
-                    (agent, row.limits.as_slice(), row.live)
-                })
+                let (limits, live) = match self.usage.corner.rows.get(&agent) {
+                    Some(row) => (row.limits.clone(), row.live),
+                    None => (PLACEHOLDERS.to_vec(), false),
+                };
+                let known = self.usage.corner.rows.contains_key(&agent);
+                (agent, reserve_model(agent, limits, known), live)
             })
         });
         let mode = if self.usage.show_used {
@@ -266,8 +296,12 @@ impl App {
                     .unwrap_or(0)
             })
             .collect::<Vec<_>>();
-        let [first, second] =
-            rows.map(|row| row.map(|row| self.usage_block(row, now, name_width, &label_widths)));
+        let [first, second] = [0, 1].map(|index| {
+            rows[index].as_ref().map(|(agent, limits, live)| {
+                let row = (*agent, limits.as_slice(), *live);
+                self.usage_block(row, now, name_width, &label_widths)
+            })
+        });
         let first = first.filter(|block| block.width() <= rooms[0].saturating_sub(mode_width));
         let second_room = if first.is_some() {
             rooms[1]
@@ -320,6 +354,11 @@ impl App {
                 spans.push(Span::styled(format!("{percent:>4}%"), style));
                 // Reserve the marker columns even at the right edge.
                 spans.push(Span::styled(format!("{warning:<3}"), style));
+            } else if limit.unavailable {
+                // Fill the same eight columns as a value, so the footer keeps its width.
+                let text = text::USAGE_LOCKED.get();
+                let padding = 8usize.saturating_sub(Span::raw(text).width());
+                spans.push(Span::raw(format!("{}{text}", " ".repeat(padding))).dim());
             } else {
                 spans.push(Span::raw("  --%").dim());
                 spans.push(Span::raw("   "));

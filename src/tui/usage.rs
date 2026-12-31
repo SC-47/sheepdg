@@ -667,10 +667,13 @@ mod tests {
                 for supported in usage::agents() {
                     assert_eq!(line.contains(supported.name()), agent == Some(supported));
                 }
-                assert_eq!(
-                    line.matches("--%").count(),
-                    if agent.is_some() { 2 } else { 0 }
-                );
+                // Claude also keeps its Fable column while that limit is unread.
+                let slots = match agent {
+                    Some(Agent::Claude) => 3,
+                    Some(_) => 2,
+                    None => 0,
+                };
+                assert_eq!(line.matches("--%").count(), slots);
             }
             if agents == [None, None] {
                 assert_eq!(app.refresh_usage_corner(&paths, Instant::now()), None);
@@ -713,7 +716,7 @@ mod tests {
         };
         let mut app = corner_app(&paths, true);
         let placeholder = footer(&mut app);
-        assert_eq!(placeholder.matches("--%").count(), 4);
+        assert_eq!(placeholder.matches("--%").count(), 5);
         assert!(!cache.exists());
 
         let (sender, receiver) = mpsc::channel();
@@ -729,7 +732,9 @@ mod tests {
         let filled = footer(&mut app);
         assert_eq!(filled.matches("8% !!").count(), 2);
         assert_eq!(filled.matches("80%").count(), 2);
-        for label in ["Claude", "Codex", "%"] {
+        // After a live read, Claude's missing Fable column reads Locked instead of --%.
+        assert_eq!(filled.matches("Locked").count(), 1);
+        for label in ["Claude", "Codex"] {
             assert_eq!(
                 placeholder
                     .match_indices(label)
@@ -793,7 +798,9 @@ mod tests {
             0o600
         );
         let stale = footer(&mut corner_app(&paths, true));
+        // Only the expired session limit shows `--%`; Fable is known to be locked.
         assert_eq!(stale.matches("--%").count(), 1);
+        assert_eq!(stale.matches("Locked").count(), 1);
         assert_eq!(stale.matches("80%").count(), 2);
         fs::write(cache, "bad json").unwrap();
         assert_eq!(footer(&mut corner_app(&paths, true)), placeholder);
