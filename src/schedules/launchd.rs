@@ -1,6 +1,7 @@
 //! The user's launchd agents on macOS, such as a job that runs every morning.
 //!
-//! Only plists in `~/Library/LaunchAgents` are listed. Their files are never
+//! Only plists in `~/Library/LaunchAgents` that start at set times or intervals
+//! are listed. Their files are never
 //! edited: a running or stopped agent is changed with `launchctl`.
 
 use std::{
@@ -41,7 +42,7 @@ pub(super) fn read(paths: &Paths) -> Result<Vec<Schedule>> {
         .into_iter()
         .filter_map(|name| {
             let plist = plist(&directory.join(&name))?;
-            Some(schedule(&directory, &domain, name, &plist))
+            is_scheduled(&plist).then(|| schedule(&directory, &domain, name, &plist))
         })
         .collect())
 }
@@ -54,10 +55,13 @@ pub(super) fn change(directory: &Path, timer: &str, change: ScheduleChange) -> R
     let target = format!("{domain}/{}", label(&plist, timer));
     let file = file.to_string_lossy();
     match change {
+        // `disable` and `enable` are kept across restarts, as systemd's are.
         ScheduleChange::Toggle if status(&target)?.loaded => {
+            launchctl(&["disable", &target])?;
             launchctl(&["bootout", &domain, &file])?;
         }
         ScheduleChange::Toggle => {
+            launchctl(&["enable", &target])?;
             launchctl(&["bootstrap", &domain, &file])?;
         }
         ScheduleChange::Run => {
@@ -109,6 +113,12 @@ fn plist(file: &Path) -> Option<Value> {
         .success()
         .then(|| serde_json::from_slice(&output.stdout).ok())
         .flatten()
+}
+
+/// Only agents that start at set times or intervals are schedules. Agents
+/// that run at login or stay up are left out, as on Linux.
+fn is_scheduled(plist: &Value) -> bool {
+    plist.get("StartCalendarInterval").is_some() || plist.get("StartInterval").is_some()
 }
 
 fn label(plist: &Value, timer: &str) -> String {
