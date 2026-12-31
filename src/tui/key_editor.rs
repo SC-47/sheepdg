@@ -166,7 +166,8 @@ impl App {
             self.keys.assign(shortcut, keys);
             return self.save_keys();
         }
-        let names: Vec<_> = keys.iter().map(|key| key.label()).collect();
+        let enter = self.keys.enter_name();
+        let names: Vec<_> = keys.iter().map(|key| key.label(enter)).collect();
         let mut menu =
             Menu::new(text::KEY_CONFLICT).about(&text::key_taken(names.join(" / ")).get());
         for other in &others {

@@ -35,9 +35,10 @@ impl Binding {
         }
     }
 
-    pub(super) fn label(&self) -> String {
+    pub(super) fn label(&self, enter: &str) -> String {
         match self {
             Plain(Char(' ')) => text::SPACE_KEY.get().into(),
+            Plain(KeyCode::Enter) => enter.into(),
             Plain(Up) => "↑".into(),
             Plain(Down) => "↓".into(),
             Plain(Left) => "←".into(),
@@ -131,7 +132,8 @@ pub(super) enum Problem {
 
 /// The keys in effect: the defaults with the user's changes.
 #[derive(Clone)]
-pub(super) struct Keymap(Vec<(Shortcut, Vec<Binding>)>);
+/// The shortcuts in effect, and the name the system gives the Enter key.
+pub(super) struct Keymap(Vec<(Shortcut, Vec<Binding>)>, String);
 
 impl Default for Keymap {
     fn default() -> Self {
@@ -140,6 +142,8 @@ impl Default for Keymap {
                 .iter()
                 .map(|(shortcut, keys, _)| (*shortcut, keys.to_vec()))
                 .collect(),
+            // Tests and other callers keep this; the app passes the system's name.
+            "Enter".into(),
         )
     }
 }
@@ -278,7 +282,16 @@ impl Keymap {
     }
 
     pub(super) fn label(&self, shortcut: Shortcut) -> String {
-        labels(self.keys(shortcut))
+        labels(self.keys(shortcut), &self.1)
+    }
+
+    /// The name the system gives the Enter key.
+    pub(super) fn enter_name(&self) -> &str {
+        &self.1
+    }
+
+    pub(super) fn set_enter_name(&mut self, name: &str) {
+        self.1 = name.to_owned();
     }
 
     /// Replaces a default key named in a hint with the one in effect.
@@ -286,7 +299,7 @@ impl Keymap {
         let current = |key: &str| {
             let (shortcut, position) = SHORTCUTS.iter().find_map(|(shortcut, keys, _)| {
                 let position = keys.iter().position(|default| {
-                    let label = default.label();
+                    let label = default.label(&self.1);
                     label.eq_ignore_ascii_case(key) && (key.len() > 1 || label == key)
                 })?;
                 Some((*shortcut, position))
@@ -298,7 +311,7 @@ impl Keymap {
             Some(
                 keys.get(position)
                     .or(keys.first())
-                    .map_or_else(|| "—".into(), |key| key.label()),
+                    .map_or_else(|| "—".into(), |key| key.label(&self.1)),
             )
         };
         match key {
@@ -385,12 +398,12 @@ impl Shortcut {
     }
 }
 
-fn labels(keys: &[Binding]) -> String {
+fn labels(keys: &[Binding], enter: &str) -> String {
     if keys.is_empty() {
         return "—".into();
     }
     keys.iter()
-        .map(|key| key.label())
+        .map(|key| key.label(enter))
         .collect::<Vec<_>>()
         .join(" / ")
 }

@@ -264,6 +264,12 @@ impl App {
         }
     }
 
+    /// Names the Enter key as the system does, such as "Return" on macOS.
+    pub fn with_enter_name(mut self, name: &str) -> Self {
+        self.keys.set_enter_name(name);
+        self
+    }
+
     /// Uses the saved settings, with a warning for shortcuts that are invalid
     /// or conflict with another.
     pub fn with_config(mut self, config: &Config) -> Self {

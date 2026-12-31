@@ -114,6 +114,8 @@ fn run(paths: &Paths, herdr: &HcClient, config: Result<Config>) -> Result<()> {
         pending: VecDeque::new(),
     };
     let mut app = App::new(catalog, paths.home.clone());
+    // The system's own name for the Enter key, such as "Return" on macOS.
+    app = app.with_enter_name(&crossterm::event::KeyCode::Enter.to_string());
     let path = env::var_os("PATH").unwrap_or_default();
     app.agents = Agent::installed(&path);
     match config {
