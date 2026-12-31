@@ -51,6 +51,8 @@ pub(crate) struct History {
 pub(crate) enum Source {
     /// One file for each conversation, in these folders below the agent's own.
     Files {
+        // Only the Linux watcher reads these folders.
+        #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
         folders: &'static [&'static str],
         list: ListFiles,
         format: Format,
@@ -290,6 +292,7 @@ pub fn read_conversations(
 
 /// The folders whose files `read_conversations` reads: those to watch
 /// themselves, and those to watch with everything below them.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn watched_folders(paths: &Paths) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let (mut homes, mut nested) = (Vec::new(), Vec::new());
     for &agent in Agent::ALL {
